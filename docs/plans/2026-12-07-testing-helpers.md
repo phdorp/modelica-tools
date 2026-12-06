@@ -1,0 +1,37 @@
+# Testing Helpers Implementation Plan
+
+**Goal:** `mtools.testing` offers the helpers that test definitions share, so a test module holds only its scenarios and acceptance conditions.
+
+**Architecture:** Four public functions at the end of `src/mtools/testing.py`: `signal_values` and `vector_values` read a signal of a solution table, optionally resampled onto another time grid; `replace_parameters` returns a copy of a dataclass parameter tree with fields replaced by dotted parameter path; `experiment_parameters` returns the parameters an experiment's composed run config sets, cached per registry and name. No change to the experiment base classes.
+
+**Tech Stack:** Python 3.11, numpy, pandas, omegaconf, pytest.
+
+**Spec:** the Agent Brief on [phdorp/flight-physics#16](https://github.com/phdorp/flight-physics/issues/16) (general-purpose helpers go to `mtools.testing`, with unit tests here). The project-side plan is `docs/plans/2026-12-07-shared-test-helpers.md` in flight-physics.
+
+## Global Constraints
+
+- Independent of open PR #115 (`Repeated`, `assert_solutions_identical`): new code at the end of `src/mtools/testing.py`; the only shared hunk is `__all__`.
+- No simulation in the unit tests.
+- Checks: `uv run pytest tests` (and `examples`), `uv run mypy src tests`, `uv run isort --check-only src tests examples`.
+
+## Review Focus
+
+- A sweep case with several axes gets every axis: `test_replace_parameters_applies_every_path`.
+- Sibling fields of a replaced nested field keep their values: `test_replace_parameters_keeps_unnamed_fields`.
+- The input tree is never modified: `test_replace_parameters_leaves_input_unchanged`.
+- Runs on different time grids are compared after resampling: `test_signal_values_resamples_onto_time`, `test_vector_values_resamples_onto_time`.
+- The cache keys on registry and name: `test_experiment_parameters_composes_once_per_name`.
+
+## Task 1: Helpers and their unit tests
+
+**Files:** Modify `src/mtools/testing.py`; Create `tests/session_tools/test_testing_helpers.py`.
+
+**Produces:**
+- `signal_values(results: pd.DataFrame, name: str, *, time: ArrayLike | None = None) -> np.ndarray`
+- `vector_values(results: pd.DataFrame, name: str, size: int, *, time: ArrayLike | None = None) -> np.ndarray`, shape `(n, size)` from `name[1]..name[size]`
+- `replace_parameters(params: T, values: Mapping[str, Any]) -> T`
+- `experiment_parameters(registry: Registry, name: str) -> Any`
+
+- [ ] **Step 1:** One slice per function: write its tests, run `uv run pytest tests/session_tools/test_testing_helpers.py -n0 -q` and see them fail with `AttributeError`, implement, see them pass.
+- [ ] **Step 2:** Run the checks in Global Constraints. Expected: all pass.
+- [ ] **Step 3:** Commit `feat(testing): add signal, parameter-path and experiment-parameter helpers`.
