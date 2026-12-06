@@ -29,6 +29,11 @@ Which fixtures each alias needs:
 - :data:`ExperimentSweepReference` / :data:`ExperimentSweepsReference`:
   ``registry`` + ``reference_run_config``.
 
+Feature mixin :class:`Repeated` (``class TestX(Repeated, Experiment)``) runs
+an :data:`Experiment`/:data:`Experiments` a second time with a fresh build and
+provides ``assert_matches_repeat()``, which compares both runs bit for bit
+with :func:`assert_solutions_identical`.
+
 A run config holds exactly one ``build.model_name``, so each base reads the
 simulated model's name from its composed config instead of a separate fixture.
 The reference comparison bases simulate the candidate model composed from the
@@ -62,6 +67,7 @@ import pytest
 
 import mtools.internal.testing as _internal
 from mtools import sim_tools
+from mtools.internal.omc import workdir as _workdir
 from mtools.internal.testing import assert_solutions_identical
 
 if TYPE_CHECKING:
@@ -81,6 +87,7 @@ __all__ = [
     "Experiments",
     "ExperimentsReference",
     "Registry",
+    "Repeated",
     "SweepScalar",
     "SweepValue",
     "assert_solutions_identical",
@@ -255,6 +262,68 @@ class ExperimentT(ExperimentBase, Generic[NameType, ResultType]):
 Experiment = ExperimentT[str, pd.DataFrame]
 # Multiple experiments: ``name`` is a list of names, ``results`` maps name to solution table.
 Experiments = ExperimentT[list[str], dict[str, pd.DataFrame]]
+
+
+class Repeated:
+    """Feature mixin: run an :data:`Experiment`/:data:`Experiments` twice and compare bit for bit.
+
+    List it before the experiment base::
+
+        class TestReproducible(Repeated, Experiment):
+            name = "default"
+
+            def test_outputs_identical(self):
+                self.assert_matches_repeat()
+
+    The class-scoped ``run_repeat`` fixture runs after ``run_experiment`` and
+    stores the second run in ``repeat_results``; ``results`` keeps the first.
+    The second run builds its model afresh, bypassing the build cache, unless
+    ``rebuild_repeat`` is ``False``.
+    """
+
+    #: Solution table(s) of the repeat run, same structure as ``results``.
+    repeat_results: ClassVar[Any]
+    #: Build the model afresh for the repeat instead of reusing the cached build.
+    rebuild_repeat: ClassVar[bool] = True
+
+    if TYPE_CHECKING:
+        name: Any
+        results: Any
+
+        @classmethod
+        def fetch_experiment(cls, registry: Registry) -> None: ...
+
+    @classmethod
+    def fetch_repeat(cls, registry: Registry) -> None:
+        """Run the experiment again into ``repeat_results``, leaving ``results`` untouched.
+
+        With ``rebuild_repeat`` the build cache is disabled for this fetch only;
+        the process environment is restored afterwards, also when the fetch
+        raises.
+        """
+        first = cls.results
+        try:
+            with pytest.MonkeyPatch.context() as patch:
+                if cls.rebuild_repeat:
+                    patch.setenv(_workdir.NO_CACHE_VARIABLE, "1")
+                cls.fetch_experiment(registry)
+            cls.repeat_results = cls.results
+        finally:
+            cls.results = first
+
+    @pytest.fixture(autouse=True, scope="class")
+    @classmethod
+    def run_repeat(cls, registry: Registry, run_experiment: None):
+        """Class-scoped fixture: repeat the experiment after ``run_experiment``."""
+        cls.fetch_repeat(registry)
+
+    def assert_matches_repeat(self) -> None:
+        """Assert the repeat run equals the first run in every bit (tolerance: none)."""
+        assert_solutions_identical(
+            self.results,
+            self.repeat_results,
+            context=f"{type(self).__name__}(name={self.name!r})",
+        )
 
 
 class ExperimentReferenceT(
