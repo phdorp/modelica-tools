@@ -45,11 +45,19 @@ reference) and read the selected model name from the composed config; sweeps
 use ``registry.get_experiment_run_config(name)`` (and the
 ``run_config=reference_run_config`` overload) as multirun base and read each
 job's model name from its composed config.
+
+Helpers shared by test definitions, so a test states its scenario and
+acceptance condition and not the mechanics: :func:`signal_values` and
+:func:`vector_values` read a signal of a solution table, optionally resampled
+onto another time grid; :func:`experiment_parameters` returns the parameters
+an experiment's run config sets; :func:`replace_parameters` derives a variant
+of them by parameter path, such as the parameters of one sweep case.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import functools
 from abc import ABC
 from collections.abc import Hashable, Mapping, Sequence
 from contextlib import AbstractContextManager
@@ -59,6 +67,8 @@ from typing import (TYPE_CHECKING, Any, ClassVar, Generic, Protocol, TypeAlias,
 import numpy as np
 import pandas as pd
 import pytest
+from numpy.typing import ArrayLike
+from omegaconf import OmegaConf
 
 import mtools.internal.testing as _internal
 from mtools import sim_tools
@@ -82,6 +92,10 @@ __all__ = [
     "Registry",
     "SweepScalar",
     "SweepValue",
+    "experiment_parameters",
+    "replace_parameters",
+    "signal_values",
+    "vector_values",
 ]
 
 #: Scalar types expressible as Hydra override primitives.
@@ -102,6 +116,7 @@ SweepValue: TypeAlias = (
     SweepScalar | DataclassInstance | list["SweepValue"] | tuple["SweepValue", ...] | dict[str, "SweepValue"]
 )
 
+ParamsType = TypeVar("ParamsType")
 NameType = TypeVar("NameType", bound="str | list[str]")
 ResultType = TypeVar("ResultType")
 SweepResultType = TypeVar("SweepResultType")
@@ -518,3 +533,104 @@ ExperimentSweepReference = ExperimentSweepReferenceT[str, dict[tuple[Hashable, .
 ExperimentSweepsReference = ExperimentSweepReferenceT[
     list[str], dict[str, dict[tuple[Hashable, ...], pd.DataFrame]]
 ]
+
+
+def signal_values(
+    results: pd.DataFrame, name: str, *, time: ArrayLike | None = None
+) -> np.ndarray:
+    """Return the signal ``name`` of a solution table as an array.
+
+    Args:
+        results: Solution table with a ``time`` column.
+        name: Column name of the signal.
+        time: Optional time points to resample the signal onto, by linear
+            interpolation over ``results["time"]``; use it to compare runs
+            that were sampled on different grids.
+
+    Returns:
+        The signal's values, one per row of ``results`` or per entry of ``time``.
+
+    Raises:
+        KeyError: If ``results`` has no column ``name``.
+    """
+    values = results[name].to_numpy()
+    if time is None:
+        return values
+    return np.interp(np.asarray(time, dtype=float), results["time"].to_numpy(), values)
+
+
+def vector_values(
+    results: pd.DataFrame, name: str, size: int, *, time: ArrayLike | None = None
+) -> np.ndarray:
+    """Return the vector signal ``name`` of a solution table as an ``(n, size)`` array.
+
+    A Modelica vector ``name`` is stored as the columns ``name[1]`` to
+    ``name[size]``; column ``k`` of the result holds ``name[k + 1]``.
+
+    Args:
+        results: Solution table with a ``time`` column.
+        name: Name of the vector signal, without index.
+        size: Number of components to read.
+        time: Optional time points to resample onto (see :func:`signal_values`).
+
+    Raises:
+        KeyError: If a component column is missing.
+    """
+    return np.stack(
+        [signal_values(results, f"{name}[{i}]", time=time) for i in range(1, size + 1)],
+        axis=1,
+    )
+
+
+def replace_parameters(params: ParamsType, values: Mapping[str, Any]) -> ParamsType:
+    """Return a copy of a dataclass parameter tree with fields replaced by parameter path.
+
+    Each key of ``values`` is a dotted path through nested dataclasses, as in
+    ``sweep_params`` (``"vehicle.thrust.p"``); its value replaces that field.
+    Every field not named keeps its value, and ``params`` is left unchanged,
+    so the parameters of one sweep case follow from the experiment's
+    parameters as ``replace_parameters(params, dict(zip(cls.sweep_params, key)))``.
+
+    Args:
+        params: Dataclass instance at the root of the parameter tree.
+        values: Mapping of dotted parameter path to its new value.
+
+    Returns:
+        The new parameter tree, built with ``dataclasses.replace``.
+
+    Raises:
+        TypeError: If a path names a field the dataclass does not have.
+        AttributeError: If an intermediate path element does not exist.
+    """
+    for path, value in values.items():
+        params = _replace_parameter(params, path.split("."), value)
+    return params
+
+
+def _replace_parameter(params: Any, path: Sequence[str], value: Any) -> Any:
+    """Replace the field at ``path`` (split into its elements) below ``params``."""
+    head, *tail = path
+    if tail:
+        value = _replace_parameter(getattr(params, head), tail, value)
+    return dataclasses.replace(params, **{head: value})
+
+
+@functools.cache
+def experiment_parameters(registry: Registry, name: str) -> Any:
+    """Return the parameters experiment ``name`` runs with, as the dataclass they were declared with.
+
+    The parameters are read from the composed run config
+    (``registry.compose_experiment(name).settings.parameters``), so a test's
+    expectation follows the run config rather than a module-level default.
+    Each ``(registry, name)`` is composed once per process; the returned
+    instance is shared, so treat it as read-only and derive variants with
+    :func:`replace_parameters`.
+
+    Args:
+        registry: Registry the experiment is registered in.
+        name: Experiment name.
+
+    Returns:
+        The ``settings.parameters`` node converted with ``OmegaConf.to_object``.
+    """
+    return OmegaConf.to_object(registry.compose_experiment(name).settings.parameters)

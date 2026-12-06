@@ -1,0 +1,129 @@
+"""Tests for the helpers of ``mtools.testing`` that test definitions share.
+
+No simulation runs: the helpers read solution tables built here, replace
+fields of dataclass parameter trees, and compose parameters through a fake
+registry. Covered behavior:
+
+- ``signal_values`` / ``vector_values``: read one signal, or the indexed
+  columns ``name[1]..name[size]`` of a vector signal, optionally resampled
+  onto another time grid.
+- ``replace_parameters``: return a copy of a dataclass parameter tree with
+  fields replaced by dotted parameter path.
+- ``experiment_parameters``: the parameters an experiment's composed run
+  config sets, as the dataclass instance they were declared with.
+"""
+
+import dataclasses
+
+import numpy as np
+import pandas as pd
+import pytest
+from omegaconf import OmegaConf
+
+import mtools.testing as testing
+
+
+def _results() -> pd.DataFrame:
+    """A solution table on the grid 0, 1, 2 s with a scalar and a 3-vector signal."""
+    return pd.DataFrame(
+        {
+            "time": [0.0, 1.0, 2.0],
+            "x": [0.0, 10.0, 30.0],
+            "v[1]": [1.0, 2.0, 3.0],
+            "v[2]": [4.0, 5.0, 6.0],
+            "v[3]": [7.0, 8.0, 9.0],
+        }
+    )
+
+
+def test_signal_values_reads_column():
+    np.testing.assert_array_equal(testing.signal_values(_results(), "x"), [0.0, 10.0, 30.0])
+
+
+def test_signal_values_resamples_onto_time():
+    np.testing.assert_array_equal(
+        testing.signal_values(_results(), "x", time=[0.5, 1.5]), [5.0, 20.0]
+    )
+
+
+def test_vector_values_stacks_indexed_columns():
+    np.testing.assert_array_equal(
+        testing.vector_values(_results(), "v", 3),
+        [[1.0, 4.0, 7.0], [2.0, 5.0, 8.0], [3.0, 6.0, 9.0]],
+    )
+
+
+def test_vector_values_resamples_onto_time():
+    np.testing.assert_array_equal(
+        testing.vector_values(_results(), "v", 2, time=[0.5]), [[1.5, 4.5]]
+    )
+
+
+def test_vector_values_missing_column_raises_key_error():
+    with pytest.raises(KeyError, match=r"v\[4\]"):
+        testing.vector_values(_results(), "v", 4)
+
+
+@dataclasses.dataclass
+class _Engine:
+    thrust: float = 1.0
+    impulse: float = 2.0
+
+
+@dataclasses.dataclass
+class _Vehicle:
+    mass: float = 10.0
+    engine: _Engine = dataclasses.field(default_factory=_Engine)
+
+
+def test_replace_parameters_replaces_top_level_field():
+    assert testing.replace_parameters(_Vehicle(), {"mass": 20.0}) == _Vehicle(mass=20.0)
+
+
+def test_replace_parameters_replaces_nested_field():
+    assert testing.replace_parameters(_Vehicle(), {"engine.thrust": 5.0}).engine.thrust == 5.0
+
+
+def test_replace_parameters_applies_every_path():
+    replaced = testing.replace_parameters(_Vehicle(), {"engine.thrust": 5.0, "mass": 20.0})
+    assert (replaced.engine.thrust, replaced.mass) == (5.0, 20.0)
+
+
+def test_replace_parameters_keeps_unnamed_fields():
+    replaced = testing.replace_parameters(_Vehicle(), {"engine.thrust": 5.0})
+    assert (replaced.engine.impulse, replaced.mass) == (2.0, 10.0)
+
+
+def test_replace_parameters_leaves_input_unchanged():
+    params = _Vehicle()
+    testing.replace_parameters(params, {"engine.thrust": 5.0})
+    assert params == _Vehicle()
+
+
+def test_replace_parameters_unknown_field_raises():
+    with pytest.raises(TypeError, match="drag"):
+        testing.replace_parameters(_Vehicle(), {"engine.drag": 5.0})
+
+
+class _ParameterRegistry:
+    """Registry double: composes each experiment to ``settings.parameters`` of a ``_Vehicle``."""
+
+    def __init__(self):
+        self.composed: list[str] = []
+
+    def compose_experiment(self, name, run_config=None, overrides=None):
+        self.composed.append(name)
+        return OmegaConf.create({"settings": {"parameters": OmegaConf.structured(_Vehicle(mass=len(name)))}})
+
+
+def test_experiment_parameters_converts_composed_parameters():
+    params = testing.experiment_parameters(_ParameterRegistry(), "heavy")
+    assert params == _Vehicle(mass=5.0)
+
+
+def test_experiment_parameters_composes_once_per_name():
+    registry = _ParameterRegistry()
+    testing.experiment_parameters(registry, "a")
+    testing.experiment_parameters(registry, "a")
+    testing.experiment_parameters(registry, "bb")
+    assert registry.composed == ["a", "bb"]
