@@ -62,6 +62,7 @@ import pytest
 
 import mtools.internal.testing as _internal
 from mtools import sim_tools
+from mtools.internal.testing import assert_solutions_identical
 
 if TYPE_CHECKING:
     from omegaconf import DictConfig
@@ -82,6 +83,7 @@ __all__ = [
     "Registry",
     "SweepScalar",
     "SweepValue",
+    "assert_solutions_identical",
 ]
 
 #: Scalar types expressible as Hydra override primitives.

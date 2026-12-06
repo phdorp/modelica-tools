@@ -284,6 +284,75 @@ def assert_solutions_match(
     raise TypeError(f"{context}: unsupported reference solution type {type(reference).__name__!r}")
 
 
+def assert_solutions_identical(actual: Solution, reference: Solution, *, context: str) -> None:
+    """Recursively assert that solutions are equal in every bit.
+
+    The exact counterpart of :func:`assert_solutions_match`, for checks such
+    as "two runs of the same config give identical results". Data frames must
+    have the same columns in the same order, the same row count and, per
+    column, the same dtype and values. Float and complex columns are also
+    compared by their raw bytes, so NaN equals NaN only with the same payload
+    and ``0.0`` differs from ``-0.0``. Dict solutions require the same key set
+    and are compared recursively; ``context`` is extended with each key.
+
+    Args:
+        actual: Candidate solution structure (data frame or dict of them).
+        reference: Reference solution structure to compare against.
+        context: Human-readable location prefix used in failure messages.
+
+    Raises:
+        AssertionError: If the structures, signal sets or their order,
+            lengths, dtypes or any bit of the values differ.
+        TypeError: If ``reference`` is not a supported solution structure, or
+            ``actual`` is not the same shape as ``reference``.
+    """
+    if isinstance(reference, pd.DataFrame):
+        _assert_tables_identical(actual, reference, context=context)
+        return
+    if isinstance(reference, dict):
+        if not isinstance(actual, dict):
+            raise TypeError(f"{context}: expected a result mapping, got {type(actual).__name__!r}")
+        missing_keys = [key for key in reference if key not in actual]
+        extra_keys = [key for key in actual if key not in reference]
+        if missing_keys or extra_keys:
+            raise AssertionError(
+                f"{context}: result keys differ; missing {missing_keys!r}, unexpected {extra_keys!r}"
+            )
+        for key, reference_solution in reference.items():
+            assert_solutions_identical(actual[key], reference_solution, context=f"{context}[{key!r}]")
+        return
+    raise TypeError(f"{context}: unsupported reference solution type {type(reference).__name__!r}")
+
+
+def _assert_tables_identical(actual: object, reference: pd.DataFrame, *, context: str) -> None:
+    """Assert two solution tables are equal in every bit; see :func:`assert_solutions_identical`."""
+    if not isinstance(actual, pd.DataFrame):
+        raise TypeError(f"{context}: expected a solution table, got {type(actual).__name__!r}")
+    missing = [column for column in reference.columns if column not in actual.columns]
+    extra = [column for column in actual.columns if column not in reference.columns]
+    if missing or extra:
+        raise AssertionError(f"{context}: output signals differ; missing {missing!r}, unexpected {extra!r}")
+    if list(actual.columns) != list(reference.columns):
+        raise AssertionError(
+            f"{context}: output signal order differs; {list(actual.columns)!r} != {list(reference.columns)!r}"
+        )
+    if len(actual) != len(reference):
+        raise AssertionError(f"{context}: solution length differs ({len(actual)} != {len(reference)})")
+    for column in reference.columns:
+        actual_values = actual[column].to_numpy()
+        reference_values = reference[column].to_numpy()
+        np.testing.assert_array_equal(
+            actual_values, reference_values, strict=True, err_msg=f"{context}: signal {column!r} differs"
+        )
+        if reference_values.dtype.kind in "fc":
+            np.testing.assert_array_equal(
+                np.ascontiguousarray(actual_values).view(np.uint8),
+                np.ascontiguousarray(reference_values).view(np.uint8),
+                strict=True,
+                err_msg=f"{context}: signal {column!r} differs in its bit pattern",
+            )
+
+
 class _SweepPlan:
     """Per-sweep state and steps for one multirun parameter sweep.
 
