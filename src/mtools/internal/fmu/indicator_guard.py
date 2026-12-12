@@ -7,9 +7,9 @@ processes CVODE sees a fake root on almost every step and the same FMU gives a d
 output grid and accuracy from run to run.
 
 FMI 2.0 requires ``fmi2GetEventIndicators`` to set all values, so zeroing the buffer first
-changes nothing for a conforming FMU. Drop this guard once OpenModelica fixes the export.
-
-Only FMI 2.0 is wrapped: OpenModelica can't export FMI 3.0 FMUs.
+changes nothing for a conforming FMU. FMI 3.0 Model Exchange FMUs get the same guard
+(``fmi3GetEventIndicators``), so a given FMU that leaves an indicator unwritten runs
+deterministically too. Drop this guard once OpenModelica fixes the export.
 """
 
 from __future__ import annotations
@@ -22,10 +22,18 @@ _INSTALLED_MARK = "_mtools_indicator_guard"
 
 
 def install() -> None:
-    """Wrap ``fmpy.fmi2.FMU2Model.getEventIndicators`` to zero its buffer first; idempotent."""
+    """Wrap ``getEventIndicators`` of ``fmpy.fmi2.FMU2Model`` and ``fmpy.fmi3.FMU3Model`` to zero
+    the buffer first; idempotent."""
     from fmpy.fmi2 import FMU2Model
+    from fmpy.fmi3 import FMU3Model
 
-    original = FMU2Model.getEventIndicators
+    for model_class in (FMU2Model, FMU3Model):
+        _wrap(model_class)
+
+
+def _wrap(model_class: Any) -> None:
+    """Wrap ``model_class.getEventIndicators(self, buffer, size)`` unless it is wrapped already."""
+    original = model_class.getEventIndicators
     if getattr(original, _INSTALLED_MARK, False):
         return
 
@@ -35,4 +43,4 @@ def install() -> None:
         return original(self, z, nz)
 
     setattr(get_event_indicators, _INSTALLED_MARK, True)
-    FMU2Model.getEventIndicators = get_event_indicators
+    model_class.getEventIndicators = get_event_indicators

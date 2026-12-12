@@ -152,7 +152,7 @@ The kinematic vehicle example compares two exported FMUs; see [`examples/README.
 ## Known limits
 
 - **Co-Simulation CVODE "tout too close"** ([FMPy #882](https://github.com/CATIA-Systems/FMPy/issues/882)). A `sample()` event within one float step of the communication grid can fail inside the FMU's own CVODE. When a failed Co-Simulation run's diagnostics show it, mtools adds a hint line naming the fixes: `fmu_type="me"`, an export without `--fmiFlags=s:cvode` (Euler), or another interval. It applies to given FMUs too.
-- **Two workarounds for FMPy and OMC defects.** On Model Exchange runs with `solver="cvode"`, mtools skips the steps CVODE would refuse (FMPy #882, again). On every FMI 2.0 Model Exchange run, it zeroes the event-indicator buffer before each call: OMC 1.27.2's Cpp export declares more event indicators than it writes, so unwritten values made results nondeterministic. FMUs that set every indicator are unaffected. Both are dropped once fixed upstream.
+- **Two workarounds for FMPy and OMC defects.** On Model Exchange runs with `solver="cvode"`, mtools skips the steps CVODE would refuse (FMPy #882, again). On every Model Exchange run, FMI 2.0 or 3.0, it zeroes the event-indicator buffer before each call: OMC 1.27.2's Cpp export declares more event indicators than it writes, so unwritten values made results nondeterministic, and a given FMU that leaves one unwritten gets the same protection. FMUs that set every indicator are unaffected. Both are dropped once fixed upstream.
 - **Cpp FMUs.** Model Exchange only. Time events (`when sample(...)`) don't fire under FMPy. Resources and shared libraries aren't copied.
 - **Linux FMUs only**, see [Given FMUs](#given-fmus).
 - **No FMU inputs.**
