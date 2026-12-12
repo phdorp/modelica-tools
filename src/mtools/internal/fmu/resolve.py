@@ -140,6 +140,7 @@ def resolve(
     )
     problems.extend(run_problems)
     if build_values:
+        # The call above only served its checks: the nested variant run applies the start values.
         values = {}
     if problems:
         raise ConfigError(
