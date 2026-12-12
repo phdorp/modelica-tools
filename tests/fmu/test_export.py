@@ -15,7 +15,8 @@ from mtools.hydra_registry import HydraZenRegistry
 from mtools.internal.omc import workdir
 from mtools.session_config import FmuExport, RunSettings
 from tests.fmu.fmu_models import MODEL_PATH
-from tests.fmu.helpers import build_messages, simulate_exported
+from tests.fmu.helpers import (build_messages, count_description_reads,
+                               simulate_exported)
 
 
 def test_exported_fmu_runs_and_matches_the_analytic_solution(exported_fmu):
@@ -27,6 +28,14 @@ def test_exported_fmu_runs_and_matches_the_analytic_solution(exported_fmu):
     assert list(result.columns) == ["time", *order]
     assert result[["x", "count", "positive"]].dtypes.tolist() == ["float64", "int64", "bool"]
     np.testing.assert_allclose(result["x"], np.exp(-result["time"]), rtol=1e-4)
+
+
+def test_a_run_reads_the_model_description_once(monkeypatch):
+    reads = count_description_reads(monkeypatch)
+
+    simulate_exported("FmuTests.Decay")
+
+    assert len(reads) == 1
 
 
 def test_missing_fmpy_raises_before_export(monkeypatch, caplog):

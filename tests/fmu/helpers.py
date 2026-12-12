@@ -96,6 +96,21 @@ def capture_request(monkeypatch: pytest.MonkeyPatch, fmu_path: Path, **kwargs: A
     return request
 
 
+def count_description_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record every parse of a model description in this process; return the parsed paths."""
+    import fmpy
+
+    reads: list[str] = []
+    original = fmpy.read_model_description
+
+    def counting_read(filename: Any, *args: Any, **kwargs: Any) -> Any:
+        reads.append(str(filename))
+        return original(filename, *args, **kwargs)
+
+    monkeypatch.setattr(fmpy, "read_model_description", counting_read)
+    return reads
+
+
 def write(path: Path, content: bytes) -> Path:
     """Write ``content`` to ``path`` and return the path."""
     path.write_bytes(content)

@@ -23,8 +23,7 @@ import mtools.session_config as session_config
 from mtools.errors import ConfigError
 from mtools.internal import result_files
 from mtools.internal.fmu.config import FmuFileConfig
-from mtools.internal.fmu.description import (FMU_TYPES, file_problems,
-                                             require_fmpy)
+from mtools.internal.fmu.description import FMU_TYPES, read_file, require_fmpy
 from mtools.internal.omc import run_cpp
 
 TARGETS = ("C", "Cpp")
@@ -108,7 +107,8 @@ def validate_fmu_file(run: session_config.SimulationRun) -> tuple[FmuFileConfig,
 
     Checks that FMPy is installed, that the FMU file can be run (an archive with a
     readable model description and a Linux binary), the run settings and the output
-    format. Checks against the model description happen when the run starts.
+    format. Checks against the model description happen when the run starts, with the
+    description read here, which the FMU config carries.
 
     Raises:
         ImportError: FMPy isn't installed.
@@ -120,10 +120,10 @@ def validate_fmu_file(run: session_config.SimulationRun) -> tuple[FmuFileConfig,
         raise TypeError(f"validate_fmu_file takes a run of an FmuFile, got {type(build).__name__}")
     if isinstance(build.fmu_path, (str, os.PathLike)):
         model_name = build.model_name or Path(build.fmu_path).stem
-        problems = file_problems(Path(build.fmu_path))
+        description, problems = read_file(Path(build.fmu_path))
     else:
         model_name = build.model_name or ""
-        problems = [f"build.fmu_path: expected a path, got {build.fmu_path!r}"]
+        description, problems = None, [f"build.fmu_path: expected a path, got {build.fmu_path!r}"]
     problems.extend(_settings_problems(settings))
     if build.fmu_type is not None and build.fmu_type not in FMU_TYPES:
         expected = ", ".join(map(repr, FMU_TYPES))
@@ -136,11 +136,13 @@ def validate_fmu_file(run: session_config.SimulationRun) -> tuple[FmuFileConfig,
         problems.append(format_problem)
     if problems:
         raise ConfigError(_HEADER.format(model_name), model_name=model_name, diagnostics="\n".join(problems))
+    assert description is not None  # read_file returns it when the file has no problems
     fmu_config = FmuFileConfig(
         fmu_path=Path(build.fmu_path),
         model_name=build.model_name,
         fmu_type=build.fmu_type,
         name_map=dict(build.name_map),
+        description=description,
     )
     return fmu_config, _run_settings(settings)
 

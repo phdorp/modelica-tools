@@ -98,37 +98,46 @@ def require_fmpy() -> None:
         raise ImportError(FMPY_MISSING) from None
 
 
-def file_problems(path: Path, config_path: str = "build.fmu_path") -> list[str]:
-    """Return why the file at ``path`` can't be run as an FMU, naming ``config_path``.
+def read_file(path: Path, config_path: str = "build.fmu_path") -> tuple[FmuDescription | None, list[str]]:
+    """Read the model description of the FMU file at ``path``, if it can be run.
 
     It must be a zip archive with a readable ``modelDescription.xml`` and a shared
     library for 64-bit Linux: ``binaries/linux64/*.so`` for FMI 2.0,
     ``binaries/x86_64-linux/*.so`` for FMI 3.0.
+
+    Returns:
+        The model description and no problems, or ``None`` and why the file can't be
+        run, naming ``config_path``.
     """
     from fmpy import read_model_description
 
     location = path.absolute()
     if not path.is_file():
-        return [f"{config_path}: no such file '{location}'"]
+        return None, [f"{config_path}: no such file '{location}'"]
     if not zipfile.is_zipfile(path):
-        return [f"{config_path}: not an FMU archive '{location}'"]
+        return None, [f"{config_path}: not an FMU archive '{location}'"]
     try:
-        description = read_model_description(str(path), validate=False)
+        raw = read_model_description(str(path), validate=False)
     except Exception as error:  # FMPy raises whatever zipfile, lxml or its own parser raise
-        return [f"{config_path}: no readable modelDescription.xml in '{location}': {error}"]
-    platform = LINUX_PLATFORMS.get(description.fmiVersion.split(".")[0], LINUX_PLATFORMS["2"])
+        return None, [f"{config_path}: no readable modelDescription.xml in '{location}': {error}"]
+    description = _description(raw)
+    platform = LINUX_PLATFORMS.get(description.fmi_version.split(".")[0], LINUX_PLATFORMS["2"])
     with zipfile.ZipFile(path) as archive:
         entries = [PurePosixPath(name) for name in archive.namelist()]
     if not any(entry.parent == PurePosixPath("binaries", platform) and entry.suffix == ".so" for entry in entries):
-        return [f"{config_path}: no {platform} binary in '{location}'"]
-    return []
+        return None, [f"{config_path}: no {platform} binary in '{location}'"]
+    return description, []
 
 
 def read_description(path: Path) -> FmuDescription:
     """Read the model description of the FMU at ``path``."""
     from fmpy import read_model_description
 
-    description = read_model_description(str(path), validate=False)
+    return _description(read_model_description(str(path), validate=False))
+
+
+def _description(description: Any) -> FmuDescription:
+    """Take what a run needs from FMPy's model description."""
     experiment = description.defaultExperiment
     co_simulation = description.coSimulation
     interfaces = {"me": description.modelExchange, "cs": co_simulation}

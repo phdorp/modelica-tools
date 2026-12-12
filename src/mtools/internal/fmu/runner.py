@@ -39,11 +39,10 @@ def simulate_file(config: FmuFileConfig, settings: RunSettings) -> tuple[str, pd
         ConfigError: The settings don't fit the FMU's model description.
         SimulationError: The run failed.
     """
-    description = read_description(config.fmu_path)
     run = resolve(
-        description,
+        config.description,
         settings,
-        model_name=config.model_name or description.model_name,
+        model_name=config.model_name or config.description.model_name,
         fmu_type=config.fmu_type,
         name_map=config.name_map,
         exported=False,

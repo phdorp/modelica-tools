@@ -15,8 +15,9 @@ from mtools.hydra_registry import HydraZenRegistry
 from mtools.internal import run_config
 from mtools.internal.omc.workdir import KEEP_RUNS_VARIABLE, WORK_DIR_VARIABLE
 from mtools.session_config import FmuFile, RunSettings, SimulationRun
-from tests.fmu.helpers import (capture_request, edited_fmu, reference_fmu,
-                               simulate_given, write, zip_without)
+from tests.fmu.helpers import (capture_request, count_description_reads,
+                               edited_fmu, reference_fmu, simulate_given,
+                               write, zip_without)
 
 
 def test_dahlquist_runs_with_its_default_experiment():
@@ -35,6 +36,14 @@ def test_result_columns_follow_the_model_description():
 
     assert list(result.columns) == ["time", "h", "der(h)", "v", "der(v)"]  # g, e, v_min dropped
     assert all(result.dtypes == "float64")
+
+
+def test_a_run_reads_the_model_description_once(monkeypatch):
+    reads = count_description_reads(monkeypatch)
+
+    simulate_given(reference_fmu("Dahlquist"))
+
+    assert len(reads) == 1
 
 
 def test_unset_tolerance_takes_omc_default(monkeypatch):  # Dahlquist has no tolerance attribute
