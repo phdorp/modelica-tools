@@ -261,10 +261,12 @@ One set of rules for every reference test, FMU or native.
   - The `examples` FMU reference test sits on this seam.
 
   Prior art: `tests/session_tools/test_testing.py`, `examples/tests/test_reference_comparison.py`.
-- **Two internal checks, without a simulation:**
+- **Internal checks, below the public seam:**
   - Cache-key unit tests: the FMU fields change the key; native keys are unchanged. Prior art: `tests/omc_backend/test_cache_key.py`.
   - A check that fails if `fmpy.sundials.CVodeSolver.step` is missing or its signature changes, so an FMPy upgrade can't silently drop the CVODE guard.
   - A check that fails if `fmpy.fmi2.FMU2Model.getEventIndicators` is missing or its parameters are no longer `self, z, nz`, so an FMPy upgrade can't silently drop the event-indicator guard.
+  - A check that fails if `fmpy.fmi3.FMU3Model.getEventIndicators` is missing or its parameters are no longer `self, eventIndicators, nEventIndicators`, so an FMPy upgrade can't silently drop the FMI 3.0 event-indicator guard.
+  - An event-indicator guard run: the FMI 3.0 BouncingBall Reference-FMU, Model Exchange with CVODE and with Euler, run by the child in-process. Every indicator buffer reaches the FMU zeroed, and the result equals an unguarded FMPy run with the same settings.
 
 ## Out of Scope
 
