@@ -47,8 +47,8 @@ def test_unknown_name_with_a_build_time_parameter_is_reported_by_the_variant(fre
 
 def test_conditional_parameter_a_build_time_parameter_adds_is_set_on_the_variant(fresh_work_dir, caplog):
     model = "FmuTests.ConditionalParameter"
-    result = simulate_exported(model, parameters={"useK": True, "k": 5.0})[model]
-    assert result["x"].iloc[-1] == pytest.approx(1.0)
+    result = simulate_exported(model, parameters={"useK": True, "k": 5.0, "ramp.k": 4.0})[model]
+    assert result["ramp.y"].iloc[-1] == pytest.approx(4.0)
     assert [m.split(" ")[0] for m in build_messages(caplog)] == ["Built", "Built"]
 
 

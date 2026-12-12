@@ -88,9 +88,14 @@ package FmuTests "Models the FMU tests export and run"
     parameter Real hp = 3;
   end BuildTime;
 
-  model ConditionalParameter "A conditional parameter that only a build-time Boolean adds"
+  model ConditionalParameter "Conditional parameters that only a build-time Boolean adds"
+    block Ramp "Its output shows the value of its parameter"
+      parameter Real k = 2;
+      output Real y = k*time;
+    end Ramp;
     parameter Boolean useK = false annotation(Evaluate = true);
-    parameter Real k = 2 if useK;
+    parameter Real k = 2 if useK "A conditional component can't be used in equations, so k never shows";
+    Ramp ramp if useK;
     Real x(start = 0, fixed = true);
   equation
     der(x) = 1;
