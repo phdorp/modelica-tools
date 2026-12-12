@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numbers
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 import numpy as np
@@ -42,8 +42,9 @@ def start_values(
     variant FMU (ADR 0001), and the other keys are set on the variant. They are checked
     against ``variables`` first, so that their problems are reported before the variant
     is built, except for a name ``variables`` lacks that the variant may list: an
-    array element, as a build-time parameter may size the array. The variant's model
-    description checks those.
+    array element, as a build-time parameter may size the array, or a name in a
+    component no variable is in, as a build-time parameter may enable a conditional
+    component. The variant's model description checks those.
 
     Args:
         parameters: The run settings' parameters (dataclass instance or mapping).
@@ -78,7 +79,7 @@ def start_values(
                 problems.extend(f"{path}: {problem}" for problem in added)
                 continue
         run_keys.append((path, key, value))
-    may_appear = _may_appear_in_variant if build_values else _never
+    may_appear = _variant_may_list(variables) if build_values else _never
     for path, key, value in run_keys:
         added = _add_start_values(key, value, variables, model_name, to_fmu, exported, values, may_appear)
         problems.extend(f"{path}: {problem}" for problem in added)
@@ -127,10 +128,19 @@ def _never(name: str) -> bool:
     return False
 
 
-def _may_appear_in_variant(name: str) -> bool:
-    """Whether a variant FMU may list ``name`` though the plain export doesn't: an array
-    element, as a build-time parameter may size the array."""
-    return "[" in name
+def _variant_may_list(variables: Iterable[str]) -> Callable[[str], bool]:
+    """Return whether a variant FMU may list a name the plain export's ``variables``
+    lack: an array element, as a build-time parameter may size the array, or a name in
+    a component none of ``variables`` is in, as a build-time parameter may enable a
+    conditional component."""
+    components = {component for name in variables for component in _components(name)}
+    return lambda name: "[" in name or any(component not in components for component in _components(name))
+
+
+def _components(name: str) -> list[str]:
+    """Return the components ``name`` lies in, outermost first: ``a`` and ``a.b`` for ``a.b.c``."""
+    parts = name.split(".")
+    return [".".join(parts[:end]) for end in range(1, len(parts))]
 
 
 def _add_build_value(

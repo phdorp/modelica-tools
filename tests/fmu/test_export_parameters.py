@@ -157,3 +157,24 @@ def test_calculated_parameter_missing_from_model_init_xml_is_fixed_not_build_tim
     assert (problems, build_values) == (
         ["settings.parameters.n: 'FmuTests.BuildTime' parameter 'n' is fixed in the FMU (calculatedParameter)"], {}
     )
+
+
+def test_name_in_a_component_the_plain_export_lacks_is_left_to_the_variant():
+    # A build-time Boolean may enable a conditional component `b`, whose parameters only the variant lists.
+    def real(name: str) -> FmuVariable:
+        return FmuVariable(name, "Real", "parameter", "fixed", "exact", declared_type=None, items={})
+
+    build_variables = {
+        "useB": Variable("useB", "Boolean", "parameter", "calculatedParameter", changeable=False, protected=False),
+        "sub.k": Variable("sub.k", "Real", "parameter", "parameter", changeable=True, protected=False),
+    }
+    _, problems, build_values = start_values(
+        {"useB": True, "b.k": 1.0, "sub.kk": 1.0},
+        {"sub.k": real("sub.k")},
+        model_name=MODEL,
+        to_fmu=lambda name: name,
+        exported=True,
+        build_variables=build_variables,
+    )
+    assert problems == ["settings.parameters.sub.kk: 'FmuTests.BuildTime' has no parameter 'sub.kk'"]
+    assert build_values == {"useB": "true"}
