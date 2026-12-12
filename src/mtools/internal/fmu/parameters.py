@@ -24,68 +24,87 @@ def is_settable(variable: FmuVariable) -> bool:
     return variable.variability != "constant" and variable.initial == "exact" and variable.causality != "input"
 
 
-def start_values(
+def build_time_parameters(
     parameters: Any,
     variables: Mapping[str, FmuVariable],
     *,
     model_name: str,
     to_fmu: Callable[[str], str],
-    exported: bool,
     build_variables: Mapping[str, Variable],
-) -> tuple[dict[str, Any], list[str], dict[str, str]]:
-    """Check ``parameters`` against ``variables`` and return what a run sets.
+) -> tuple[dict[str, str], dict[str, Any], list[str]]:
+    """Split the parameters of an exported FMU into build-time and run-time ones.
 
-    For an exported FMU, a requested name is first protected, as ``build_variables``
-    marks it (the model description doesn't tell), then fixed at build time, when the
-    model description makes it a ``calculatedParameter`` or leaves it out while
-    ``build_variables`` lists it as a non-changeable parameter. Its key then needs a
-    variant FMU (ADR 0001), and the other keys are set on the variant. They are checked
-    against ``variables`` first, so that their problems are reported before the variant
-    is built, except for a name ``variables`` lacks that the variant may list: an
-    array element, as a build-time parameter may size the array, or a name in a
-    component no variable is in, as a build-time parameter may enable a conditional
-    component. The variant's model description checks those.
+    A requested name is first protected, as ``build_variables`` marks it (the model
+    description doesn't tell), then fixed at build time, when the model description
+    makes it a ``calculatedParameter`` or leaves it out while ``build_variables`` lists
+    it as a non-changeable parameter. Its key then needs a variant FMU (ADR 0001).
 
     Args:
         parameters: The run settings' parameters (dataclass instance or mapping).
         variables: The FMU's variables by name.
         model_name: The model, for the messages.
         to_fmu: Translates an experiment name to the FMU's name.
-        exported: Whether the FMU was exported by this run.
-        build_variables: For an exported FMU, the variables of the build that exported
-            it (``model_init.xml``) by name; empty for a given FMU.
+        build_variables: The variables of the build that exported the FMU
+            (``model_init.xml``) by name.
 
     Returns:
-        The start values by FMU name, the problems by config path, and the modifier text
-        by key of the build-time parameters (none for a given FMU). With build-time
-        parameters, the start values are empty, and names the variant may list aren't
-        problems.
+        The modifier text by key of the build-time parameters, the other (run-time)
+        parameters by key, and the problems by config path of the build-time ones.
+    """
+    build_values: dict[str, str] = {}
+    run_parameters: dict[str, Any] = {}
+    problems: list[str] = []
+    for key, value in flatten_parameters(parameters).items():
+        path = _path(key, to_fmu)
+        names = _names(key, value)
+        if protected := [name for name in names if name in build_variables and build_variables[name].protected]:
+            problems.append(f"{path}: '{model_name}' parameter '{protected[0]}' is protected")
+        elif any(_is_build_time(variables.get(to_fmu(name)), build_variables.get(name)) for name in names):
+            added = _add_build_value(key, value, variables, to_fmu, build_variables, build_values)
+            problems.extend(f"{path}: {problem}" for problem in added)
+        else:
+            run_parameters[key] = value
+    return build_values, run_parameters, problems
+
+
+def start_values(
+    parameters: Mapping[str, Any],
+    variables: Mapping[str, FmuVariable],
+    *,
+    model_name: str,
+    to_fmu: Callable[[str], str],
+    exported: bool,
+    may_appear: Callable[[str], bool] = lambda name: False,
+) -> tuple[dict[str, Any], list[str]]:
+    """Check the run-time ``parameters`` against ``variables`` and return what a run sets.
+
+    Args:
+        parameters: The parameters to set by key, flat (see :func:`build_time_parameters`).
+        variables: The FMU's variables by name.
+        model_name: The model, for the messages.
+        to_fmu: Translates an experiment name to the FMU's name.
+        exported: Whether the FMU was exported by this run.
+        may_appear: Whether a variant FMU may list a name ``variables`` lacks; such a name
+            isn't a problem, as the variant's model description checks it (see
+            :func:`variant_may_list`).
+
+    Returns:
+        The start values by FMU name and the problems by config path.
     """
     values: dict[str, Any] = {}
     problems: list[str] = []
-    run_keys: list[tuple[str, str, Any]] = []
-    build_values: dict[str, str] = {}
-    for key, value in flatten_parameters(parameters).items():
-        path = f"settings.parameters.{key}"
-        if (fmu_name := to_fmu(key)) != key:
-            path += f" (FMU name '{fmu_name}')"
-        if exported:
-            names = _names(key, value)
-            if protected := [name for name in names if name in build_variables and build_variables[name].protected]:
-                problems.append(f"{path}: '{model_name}' parameter '{protected[0]}' is protected")
-                continue
-            if any(_is_build_time(variables.get(to_fmu(name)), build_variables.get(name)) for name in names):
-                added = _add_build_value(key, value, variables, to_fmu, build_variables, build_values)
-                problems.extend(f"{path}: {problem}" for problem in added)
-                continue
-        run_keys.append((path, key, value))
-    may_appear = _variant_may_list(variables) if build_values else _never
-    for path, key, value in run_keys:
+    for key, value in parameters.items():
         added = _add_start_values(key, value, variables, model_name, to_fmu, exported, values, may_appear)
-        problems.extend(f"{path}: {problem}" for problem in added)
-    if build_values:
-        return {}, problems, build_values
-    return values, problems, build_values
+        problems.extend(f"{_path(key, to_fmu)}: {problem}" for problem in added)
+    return values, problems
+
+
+def _path(key: str, to_fmu: Callable[[str], str]) -> str:
+    """Return the config path of the parameter ``key``, with its FMU name if that differs."""
+    path = f"settings.parameters.{key}"
+    if (fmu_name := to_fmu(key)) != key:
+        path += f" (FMU name '{fmu_name}')"
+    return path
 
 
 def _add_start_values(
@@ -124,15 +143,11 @@ def _add_start_values(
     return problems
 
 
-def _never(name: str) -> bool:
-    return False
-
-
-def _variant_may_list(variables: Iterable[str]) -> Callable[[str], bool]:
-    """Return whether a variant FMU may list a name the plain export's ``variables``
-    lack: an array element, as a build-time parameter may size the array, or a name in
-    a component none of ``variables`` is in, as a build-time parameter may enable a
-    conditional component."""
+def variant_may_list(variables: Iterable[str]) -> Callable[[str], bool]:
+    """Return a test of whether a variant FMU may list a name the plain export's
+    ``variables`` lack: an array element, as a build-time parameter may size the array,
+    or a name in a component none of ``variables`` is in, as a build-time parameter may
+    enable a conditional component."""
     components = {component for name in variables for component in _components(name)}
     return lambda name: "[" in name or any(component not in components for component in _components(name))
 

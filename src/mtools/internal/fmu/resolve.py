@@ -13,9 +13,11 @@ from mtools.internal.fmu.description import (INTERFACE_NAMES, FmuDescription,
                                              FmuVariable)
 from mtools.internal.fmu.name_map import problems as name_map_problems
 from mtools.internal.fmu.name_map import to_experiment, to_fmu
-from mtools.internal.fmu.parameters import start_values
+from mtools.internal.fmu.parameters import (build_time_parameters,
+                                            start_values, variant_may_list)
 from mtools.internal.omc.config import RunSettings
 from mtools.internal.omc.init_xml import Variable
+from mtools.internal.omc.parameters import flatten_parameters
 
 logger = logging.getLogger(__name__)
 
@@ -112,15 +114,31 @@ def resolve(
     variables = {variable.name: variable for variable in description.variables}
     problems.extend(name_map_problems(name_map, variables.keys(), model_name=model_name))
     experiment_name = to_experiment(name_map)
-    values, parameter_problems, build_values = start_values(
-        settings.parameters,
+    to_fmu_name = to_fmu(name_map)
+    build_values: dict[str, str] = {}
+    run_parameters = flatten_parameters(settings.parameters)
+    if exported:
+        build_values, run_parameters, build_problems = build_time_parameters(
+            settings.parameters,
+            variables,
+            model_name=model_name,
+            to_fmu=to_fmu_name,
+            build_variables=build_variables,
+        )
+        problems.extend(build_problems)
+    # With build-time parameters, the run-time ones are set on the variant FMU: they are checked
+    # here, except for names the variant may list, but not set on the plain export.
+    values, run_problems = start_values(
+        run_parameters,
         variables,
         model_name=model_name,
-        to_fmu=to_fmu(name_map),
+        to_fmu=to_fmu_name,
         exported=exported,
-        build_variables=build_variables,
+        may_appear=variant_may_list(variables) if build_values else lambda name: False,
     )
-    problems.extend(parameter_problems)
+    problems.extend(run_problems)
+    if build_values:
+        values = {}
     if problems:
         raise ConfigError(
             f"Invalid run settings for '{model_name}':", model_name=model_name, diagnostics="\n".join(problems)

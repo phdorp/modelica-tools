@@ -6,7 +6,8 @@ import pytest
 
 from mtools.errors import ConfigError, TranslationError
 from mtools.internal.fmu.description import FmuVariable
-from mtools.internal.fmu.parameters import start_values
+from mtools.internal.fmu.parameters import (build_time_parameters,
+                                            start_values, variant_may_list)
 from mtools.internal.omc.init_xml import Variable
 from tests.fmu.helpers import build_messages, simulate_exported
 
@@ -75,6 +76,22 @@ def test_derivative_of_an_exported_fmu_is_fixed_without_the_given_fmu_hint():
     )
 
 
+def _check_exported(parameters, variables, *, model_name, to_fmu, build_variables):
+    """Return the problems and the build-time modifier text of an exported FMU's parameters, as `resolve` does."""
+    build_values, run_parameters, problems = build_time_parameters(
+        parameters, variables, model_name=model_name, to_fmu=to_fmu, build_variables=build_variables
+    )
+    _, run_problems = start_values(
+        run_parameters,
+        variables,
+        model_name=model_name,
+        to_fmu=to_fmu,
+        exported=True,
+        may_appear=variant_may_list(variables) if build_values else lambda name: False,
+    )
+    return problems + run_problems, build_values
+
+
 def test_parameter_evaluated_out_of_the_model_description_is_build_time():
     # OMC can leave an evaluated parameter out of the model description; the export's
     # model_init.xml still lists it as a public non-changeable parameter.
@@ -85,12 +102,11 @@ def test_parameter_evaluated_out_of_the_model_description_is_build_time():
         "n": Variable("n", "Integer", "parameter", "calculatedParameter", changeable=False, protected=False),
         "k": Variable("k", "Real", "parameter", "parameter", changeable=True, protected=False),
     }
-    _, problems, build_values = start_values(
+    problems, build_values = _check_exported(
         {"n": 3, "k": 2.0},
         {"k": k},
         model_name=MODEL,
         to_fmu=lambda name: name,
-        exported=True,
         build_variables=build_variables,
     )
     assert (problems, build_values) == ([], {"n": "3"})
@@ -102,12 +118,11 @@ def test_parameter_evaluated_out_of_the_model_description_is_type_checked_agains
         name: Variable(name, type_name, "parameter", "calculatedParameter", changeable=False, protected=False)
         for name, type_name in [("n", "Integer"), ("on", "Boolean"), ("mode", "Integer"), ("k", "Real")]
     }
-    _, problems, build_values = start_values(
+    problems, build_values = _check_exported(
         {"n": 2.7, "on": "false", "mode": "Mode.high", "k": 2},
         {},
         model_name=MODEL,
         to_fmu=lambda name: name,
-        exported=True,
         build_variables=build_variables,
     )
     assert problems == [
@@ -122,12 +137,11 @@ def test_build_time_value_that_is_no_literal_of_its_type_is_a_problem():
     build_variables = {
         "mode": Variable("mode", "Integer", "parameter", "calculatedParameter", changeable=False, protected=False)
     }
-    _, problems, build_values = start_values(
+    problems, build_values = _check_exported(
         {"mode": "high"},
         {},
         model_name=MODEL,
         to_fmu=lambda name: name,
-        exported=True,
         build_variables=build_variables,
     )
     assert (problems, build_values) == (
@@ -146,12 +160,11 @@ def test_calculated_parameter_missing_from_model_init_xml_is_fixed_not_build_tim
         declared_type=None,
         items={},
     )
-    _, problems, build_values = start_values(
+    problems, build_values = _check_exported(
         {"n": 3},
         {"n": n},
         model_name=MODEL,
         to_fmu=lambda name: name,
-        exported=True,
         build_variables={},
     )
     assert (problems, build_values) == (
@@ -168,12 +181,11 @@ def test_name_in_a_component_the_plain_export_lacks_is_left_to_the_variant():
         "useB": Variable("useB", "Boolean", "parameter", "calculatedParameter", changeable=False, protected=False),
         "sub.k": Variable("sub.k", "Real", "parameter", "parameter", changeable=True, protected=False),
     }
-    _, problems, build_values = start_values(
+    problems, build_values = _check_exported(
         {"useB": True, "b.k": 1.0, "sub.kk": 1.0},
         {"sub.k": real("sub.k")},
         model_name=MODEL,
         to_fmu=lambda name: name,
-        exported=True,
         build_variables=build_variables,
     )
     assert problems == ["settings.parameters.sub.kk: 'FmuTests.BuildTime' has no parameter 'sub.kk'"]
