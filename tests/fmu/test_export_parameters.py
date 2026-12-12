@@ -6,8 +6,7 @@ import pytest
 
 from mtools.errors import ConfigError, TranslationError
 from mtools.internal.fmu.description import FmuVariable
-from mtools.internal.fmu.parameters import (build_time_parameters,
-                                            start_values, variant_may_list)
+from mtools.internal.fmu.parameters import build_time_parameters, start_values
 from mtools.internal.omc.init_xml import Variable
 from tests.fmu.helpers import build_messages, simulate_exported
 
@@ -30,13 +29,27 @@ def test_other_parameters_are_checked_against_the_variant():
 def test_run_time_problems_are_reported_with_a_build_time_parameter_before_any_variant(fresh_work_dir, caplog):
     # y0[3] exists only in the variant with n=3, so only the wrong-typed y0[2] is a problem.
     with pytest.raises(ConfigError) as error:
-        simulate_exported(MODEL, parameters={"n": 3, "y0": [1.0, "a", 3.0], "nope": 1.0})
+        simulate_exported(MODEL, parameters={"n": 3, "y0": [1.0, "a", 3.0], "der(y[1])": 1.0})
     assert error.value.diagnostics.splitlines() == [
         "settings.parameters.y0: expected a Real, got 'a'",
-        "settings.parameters.nope: 'FmuTests.BuildTime' has no parameter 'nope'",
+        "settings.parameters.der(y[1]): 'FmuTests.BuildTime' parameter 'der(y[1])' is fixed in the FMU (continuous)",
     ]
     assert [m.split(" ")[0] for m in build_messages(caplog)] == ["Built"]
     assert "Building a variant" not in caplog.text
+
+
+def test_unknown_name_with_a_build_time_parameter_is_reported_by_the_variant(fresh_work_dir, caplog):
+    with pytest.raises(ConfigError) as error:
+        simulate_exported(MODEL, parameters={"n": 3, "nope": 1.0})
+    assert error.value.diagnostics == "settings.parameters.nope: 'FmuTests.BuildTime' has no parameter 'nope'"
+    assert [m.split(" ")[0] for m in build_messages(caplog)] == ["Built", "Built"]
+
+
+def test_conditional_parameter_a_build_time_parameter_adds_is_set_on_the_variant(fresh_work_dir, caplog):
+    model = "FmuTests.ConditionalParameter"
+    result = simulate_exported(model, parameters={"useK": True, "k": 5.0})[model]
+    assert result["x"].iloc[-1] == pytest.approx(1.0)
+    assert [m.split(" ")[0] for m in build_messages(caplog)] == ["Built", "Built"]
 
 
 def test_evaluate_true_parameter_exports_a_variant(caplog):
@@ -87,7 +100,7 @@ def _check_exported(parameters, variables, *, model_name, to_fmu, build_variable
         model_name=model_name,
         to_fmu=to_fmu,
         exported=True,
-        may_appear=variant_may_list(variables) if build_values else lambda name: False,
+        on_variant=bool(build_values),
     )
     return problems + run_problems, build_values
 
@@ -171,22 +184,3 @@ def test_calculated_parameter_missing_from_model_init_xml_is_fixed_not_build_tim
         ["settings.parameters.n: 'FmuTests.BuildTime' parameter 'n' is fixed in the FMU (calculatedParameter)"], {}
     )
 
-
-def test_name_in_a_component_the_plain_export_lacks_is_left_to_the_variant():
-    # A build-time Boolean may enable a conditional component `b`, whose parameters only the variant lists.
-    def real(name: str) -> FmuVariable:
-        return FmuVariable(name, "Real", "parameter", "fixed", "exact", declared_type=None, items={})
-
-    build_variables = {
-        "useB": Variable("useB", "Boolean", "parameter", "calculatedParameter", changeable=False, protected=False),
-        "sub.k": Variable("sub.k", "Real", "parameter", "parameter", changeable=True, protected=False),
-    }
-    problems, build_values = _check_exported(
-        {"useB": True, "b.k": 1.0, "sub.kk": 1.0},
-        {"sub.k": real("sub.k")},
-        model_name=MODEL,
-        to_fmu=lambda name: name,
-        build_variables=build_variables,
-    )
-    assert problems == ["settings.parameters.sub.kk: 'FmuTests.BuildTime' has no parameter 'sub.kk'"]
-    assert build_values == {"useB": "true"}

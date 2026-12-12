@@ -88,6 +88,14 @@ package FmuTests "Models the FMU tests export and run"
     parameter Real hp = 3;
   end BuildTime;
 
+  model ConditionalParameter "A conditional parameter that only a build-time Boolean adds"
+    parameter Boolean useK = false annotation(Evaluate = true);
+    parameter Real k = 2 if useK;
+    Real x(start = 0, fixed = true);
+  equation
+    der(x) = 1;
+  end ConditionalParameter;
+
   model Segfault "Raises SIGSEGV once time passes 0.5"
     function crash
       input Real t;

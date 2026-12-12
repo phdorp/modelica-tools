@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numbers
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import numpy as np
@@ -74,7 +74,7 @@ def start_values(
     model_name: str,
     to_fmu: Callable[[str], str],
     exported: bool,
-    may_appear: Callable[[str], bool] = lambda name: False,
+    on_variant: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     """Check the run-time ``parameters`` against ``variables`` and return what a run sets.
 
@@ -84,9 +84,9 @@ def start_values(
         model_name: The model, for the messages.
         to_fmu: Translates an experiment name to the FMU's name.
         exported: Whether the FMU was exported by this run.
-        may_appear: Whether a variant FMU may list a name ``variables`` lacks; such a name
-            isn't a problem, as the variant's model description checks it (see
-            :func:`variant_may_list`).
+        on_variant: Whether the parameters are set on a variant FMU built for build-time
+            parameters. A name ``variables`` lacks then isn't a problem: the variant may
+            list it, and its model description checks it.
 
     Returns:
         The start values by FMU name and the problems by config path.
@@ -94,7 +94,7 @@ def start_values(
     values: dict[str, Any] = {}
     problems: list[str] = []
     for key, value in parameters.items():
-        added = _add_start_values(key, value, variables, model_name, to_fmu, exported, values, may_appear)
+        added = _add_start_values(key, value, variables, model_name, to_fmu, exported, values, on_variant)
         problems.extend(f"{_path(key, to_fmu)}: {problem}" for problem in added)
     return values, problems
 
@@ -115,11 +115,11 @@ def _add_start_values(
     to_fmu: Callable[[str], str],
     exported: bool,
     values: dict[str, Any],
-    may_appear: Callable[[str], bool],
+    on_variant: bool,
 ) -> list[str]:
     """Add the start values of ``key`` to ``values`` by FMU name; return why they can't be set.
 
-    A name ``variables`` lacks is unknown unless ``may_appear`` says a variant FMU may list it."""
+    A name ``variables`` lacks is unknown unless the values are set ``on_variant``."""
     variable = variables.get(to_fmu(key))
     if variable is not None and is_array_like(value):
         return [f"expected {_expectation(variable)}, got {value!r}"]
@@ -128,7 +128,7 @@ def _add_start_values(
     except ValueError:
         return [f"'{key}' has an empty array value; nothing to set"]
     problems: list[str] = []
-    if unknown := [name for name in expanded if to_fmu(name) not in variables and not may_appear(to_fmu(name))]:
+    if not on_variant and (unknown := [name for name in expanded if to_fmu(name) not in variables]):
         listed = ", ".join(f"'{name}'" for name in unknown)
         problems.append(f"'{model_name}' has no parameter {listed}")
     for name, element in expanded.items():
@@ -141,21 +141,6 @@ def _add_start_values(
         else:
             problems.append(problem)
     return problems
-
-
-def variant_may_list(variables: Iterable[str]) -> Callable[[str], bool]:
-    """Return a test of whether a variant FMU may list a name the plain export's
-    ``variables`` lack: an array element, as a build-time parameter may size the array,
-    or a name in a component none of ``variables`` is in, as a build-time parameter may
-    enable a conditional component."""
-    components = {component for name in variables for component in _components(name)}
-    return lambda name: "[" in name or any(component not in components for component in _components(name))
-
-
-def _components(name: str) -> list[str]:
-    """Return the components ``name`` lies in, outermost first: ``a`` and ``a.b`` for ``a.b.c``."""
-    parts = name.split(".")
-    return [".".join(parts[:end]) for end in range(1, len(parts))]
 
 
 def _add_build_value(

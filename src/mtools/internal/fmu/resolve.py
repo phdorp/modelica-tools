@@ -13,8 +13,7 @@ from mtools.internal.fmu.description import (INTERFACE_NAMES, FmuDescription,
                                              FmuVariable)
 from mtools.internal.fmu.name_map import problems as name_map_problems
 from mtools.internal.fmu.name_map import to_experiment, to_fmu
-from mtools.internal.fmu.parameters import (build_time_parameters,
-                                            start_values, variant_may_list)
+from mtools.internal.fmu.parameters import build_time_parameters, start_values
 from mtools.internal.omc.config import RunSettings
 from mtools.internal.omc.init_xml import Variable
 from mtools.internal.omc.parameters import flatten_parameters
@@ -126,15 +125,16 @@ def resolve(
             build_variables=build_variables,
         )
         problems.extend(build_problems)
-    # With build-time parameters, the run-time ones are set on the variant FMU: they are checked
-    # here, except for names the variant may list, but not set on the plain export.
+    # With build-time parameters, the run-time ones are set on the variant FMU, not on the plain
+    # export. They are checked here first, except for names the plain export lacks: the variant's
+    # model description checks those.
     values, run_problems = start_values(
         run_parameters,
         variables,
         model_name=model_name,
         to_fmu=to_fmu_name,
         exported=exported,
-        may_appear=variant_may_list(variables) if build_values else lambda name: False,
+        on_variant=bool(build_values),
     )
     problems.extend(run_problems)
     if build_values:
