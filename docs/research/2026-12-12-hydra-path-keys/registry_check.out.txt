@@ -1,0 +1,3 @@
+first group : choice/guidance
+second group: ValueError Hydra package name 'build/class_choices' is already registered
+normalized package: build.slots.processing_unit.guidance

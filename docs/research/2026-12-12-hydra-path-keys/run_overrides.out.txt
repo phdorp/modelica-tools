@@ -1,0 +1,435 @@
+
+### defaults only
+$ app.py    (exit 0)
+--- job - override_dirname=''
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### flat: path, no prefix (existing key)
+$ app.py 'build.class_choices.processing_unit.guidance=X'   (exit 1)
+Could not override 'build.class_choices.processing_unit.guidance'.
+To append to your config use +build.class_choices.processing_unit.guidance=X
+Key 'processing_unit' is not in struct
+    full_key: build.class_choices.processing_unit
+    reference_type=Dict[str, str]
+    object_type=dict
+
+### flat: path, + (new key)
+$ app.py '+build.class_choices.processing_unit.thrust=X'   (exit 1)
+Error merging override +build.class_choices.processing_unit.thrust=X
+Cannot convert 'dict' to string: '{}'
+    full_key: build.class_choices.processing_unit
+    reference_type=Dict[str, str]
+    object_type=dict
+
+### flat: path, ++
+$ app.py '++build.class_choices.processing_unit.guidance=X'   (exit 1)
+Error merging override ++build.class_choices.processing_unit.guidance=X
+Cannot convert 'dict' to string: '{}'
+    full_key: build.class_choices.processing_unit
+    reference_type=Dict[str, str]
+    object_type=dict
+
+### flat: path, quoted key
+$ app.py "build.class_choices.'processing_unit.guidance'=X"   (exit 1)
+LexerNoViableAltException: build.class_choices.'processing_unit.guidance'=X
+                                              ^
+See https://hydra.cc/docs/1.2/advanced/override_grammar/basic for details
+
+### flat: path, bracket key
+$ app.py 'build.class_choices[processing_unit.guidance]=X'   (exit 1)
+LexerNoViableAltException: build.class_choices[processing_unit.guidance]=X
+                                              ^
+See https://hydra.cc/docs/1.2/advanced/override_grammar/basic for details
+
+### flat: dict value, no prefix
+$ app.py 'build.class_choices={processing_unit.guidance:X}'   (exit 0)
+--- job - override_dirname='build.class_choices={processing_unit.guidance:X}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'X', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'X', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### flat: dict value, +
+$ app.py '+build.class_choices={processing_unit.guidance:X}'   (exit 0)
+--- job - override_dirname='+build.class_choices={processing_unit.guidance:X}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'X', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'X', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### flat: dict value, ++ (existing key)
+$ app.py '++build.class_choices={processing_unit.guidance:X}'   (exit 0)
+--- job - override_dirname='++build.class_choices={processing_unit.guidance:X}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'X', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'X', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### flat: dict value, ++ (new key)
+$ app.py '++build.class_choices={processing_unit.thrust:Y}'   (exit 0)
+--- job - override_dirname='++build.class_choices={processing_unit.thrust:Y}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'processing_unit.thrust': 'Y'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'processing_unit.thrust': 'Y'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### flat: dict value, ++ index key a.b[2].c
+$ app.py '++build.class_choices={a.b[2].c:X}'   (exit 1)
+no viable alternative at input '{a.b['
+See https://hydra.cc/docs/1.2/advanced/override_grammar/basic for details
+
+### flat: dict value, ++ quoted index key
+$ app.py "++build.class_choices={'a.b[2].c':X}"   (exit 1)
+no viable alternative at input '{'a.b[2].c''
+See https://hydra.cc/docs/1.2/advanced/override_grammar/basic for details
+
+### flat: dict value, ++ escaped index key a.b\[2\].c
+$ app.py '++build.class_choices={a.b\\[2\\].c:X}'   (exit 0)
+--- job - override_dirname='++build.class_choices={a.b\\[2\\].c:X}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'a.b[2].c': 'X'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'a.b[2].c': 'X'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### flat: dict value, ++ escaped 2-D index key
+$ app.py '++build.class_choices={a.b\\[1\\,2\\].c:X}'   (exit 0)
+--- job - override_dirname='++build.class_choices={a.b\\[1\\,2\\].c:X}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'a.b[1,2].c': 'X'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'a.b[1,2].c': 'X'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### flat: dict value, no prefix (new key)
+$ app.py 'build.class_choices={processing_unit.thrust:Y}'   (exit 1)
+Could not override 'build.class_choices'.
+To append to your config use +build.class_choices={processing_unit.thrust:Y}
+Key 'processing_unit.thrust' is not in struct
+    full_key: build.class_choices.processing_unit.thrust
+    reference_type=Dict[str, str]
+    object_type=dict
+
+### flat: dict value, + (new key)
+$ app.py '+build.class_choices={processing_unit.thrust:Y}'   (exit 0)
+--- job - override_dirname='+build.class_choices={processing_unit.thrust:Y}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'processing_unit.thrust': 'Y'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'processing_unit.thrust': 'Y'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### flat: dict value, ++ key unit._target_
+$ app.py '++build.class_choices={unit._target_:X}'   (exit 0)
+--- job - override_dirname='++build.class_choices={unit._target_:X}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'unit._target_': 'X'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'unit._target_': 'X'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### flat: dict value, ++ key unit.keys / unit.hydra
+$ app.py '++build.class_choices={unit.keys:X,unit.hydra:Y}'   (exit 0)
+--- job - override_dirname='++build.class_choices={unit.keys:X,unit.hydra:Y}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'unit.keys': 'X', 'unit.hydra': 'Y'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'unit.keys': 'X', 'unit.hydra': 'Y'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### flat: top-level slot named _target_
+$ app.py '++build.class_choices={_target_:builtins.dict}'   (exit 0)
+--- job - override_dirname='++build.class_choices={_target_:builtins.dict}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', '_target_': 'builtins.dict'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### flat: top-level slot named _target_ (Modelica class)
+$ app.py '++build.class_choices={_target_:flight_physics.Vehicle}'   (exit 0)
+--- job - override_dirname='++build.class_choices={_target_:flight_physics.Vehicle}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', '_target_': 'flight_physics.Vehicle'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> InstantiationException Error locating target 'flight_physics.Vehicle', set env var HYDRA_FULL_ERROR=1 to see chained exception.
+
+### flat: slot and child slot on one path
+$ app.py '++build.class_choices={processing_unit:pkg.Unit2}'   (exit 0)
+--- job - override_dirname='++build.class_choices={processing_unit:pkg.Unit2}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'processing_unit': 'pkg.Unit2'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'processing_unit': 'pkg.Unit2'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### flat: delete entry with ~path
+$ app.py '~build.class_choices.processing_unit.guidance'   (exit 1)
+Could not delete from config. 'build.class_choices.processing_unit.guidance' does not exist.
+
+### flat: assign {} (merges, does not clear)
+$ app.py 'build.class_choices={}'   (exit 0)
+--- job - override_dirname='build.class_choices={}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### flat: delete whole dict with ~
+$ app.py '~build.class_choices'   (exit 1)
+Error merging override ~build.class_choices
+Build (DictConfig) does not support deletion
+    full_key: build.class_choices
+    reference_type=Build
+    object_type=Build
+
+### flat: replace whole dict: ~ then +
+$ app.py '~build.class_choices' '+build.class_choices={a.b:X}'   (exit 1)
+Error merging override ~build.class_choices
+Build (DictConfig) does not support deletion
+    full_key: build.class_choices
+    reference_type=Build
+    object_type=Build
+
+### flat: two dict overrides, single run
+$ app.py '++build.class_choices={processing_unit.guidance:A}' '++build.class_choices={processing_unit.navigation:C}'   (exit 0)
+--- job - override_dirname='++build.class_choices={processing_unit.guidance:A},++build.class_choices={processing_unit.navigation:C}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'A', 'processing_unit.navigation': 'C'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'A', 'processing_unit.navigation': 'C'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### group: choose other option
+$ app.py 'choice/guidance=pure'   (exit 0)
+--- job - override_dirname='choice/guidance=pure'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePure', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePure', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### group: two groups, same entry (later wins)
+$ app.py '+choice/guidance_alt=alt'   (exit 0)
+--- job - override_dirname='+choice/guidance_alt=alt'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidanceAlt', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidanceAlt', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### group: drop one group
+$ app.py '~choice/navigation'   (exit 0)
+--- job - override_dirname='~choice/navigation'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### group: group named by Modelica path
+$ app.py '+slotpath/processing_unit.guidance=pure'   (exit 1)
+mismatched input 'processing_unit.guidance' expecting ID
+See https://hydra.cc/docs/1.2/advanced/override_grammar/basic for details
+
+### nested: path, no prefix (existing key)
+$ app.py 'build.slots.processing_unit.guidance=X'   (exit 0)
+--- job - override_dirname='build.slots.processing_unit.guidance=X'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'X', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'X', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### nested: path, no prefix (new key)
+$ app.py 'build.slots.processing_unit.thrust=X'   (exit 1)
+Could not override 'build.slots.processing_unit.thrust'.
+To append to your config use +build.slots.processing_unit.thrust=X
+Key 'thrust' is not in struct
+    full_key: build.slots.processing_unit.thrust
+    object_type=dict
+
+### nested: path, + (new key)
+$ app.py '+build.slots.processing_unit.thrust=X'   (exit 0)
+--- job - override_dirname='+build.slots.processing_unit.thrust=X'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF', 'thrust': 'X'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF', 'thrust': 'X'}}
+
+### nested: path, + index a.b[2].c
+$ app.py '+build.slots.a.b[2].c=X'   (exit 1)
+LexerNoViableAltException: +build.slots.a.b[2].c=X
+                                           ^
+See https://hydra.cc/docs/1.2/advanced/override_grammar/basic for details
+
+### nested: path, + index as a.b.2.c
+$ app.py '+build.slots.a.b.2.c=X'   (exit 0)
+--- job - override_dirname='+build.slots.a.b.2.c=X'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}, 'a': {'b': {'2': {'c': 'X'}}}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}, 'a': {'b': {'2': {'c': 'X'}}}}
+
+### nested: path, + unit.keys
+$ app.py '+build.slots.unit.keys=X'   (exit 0)
+--- job - override_dirname='+build.slots.unit.keys=X'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}, 'unit': {'keys': 'X'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}, 'unit': {'keys': 'X'}}
+
+### nested: path, + unit.hydra / unit.defaults
+$ app.py '+build.slots.unit.hydra=X' '+build.slots.unit.defaults=Y'   (exit 0)
+--- job - override_dirname='+build.slots.unit.defaults=Y,+build.slots.unit.hydra=X'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}, 'unit': {'hydra': 'X', 'defaults': 'Y'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}, 'unit': {'hydra': 'X', 'defaults': 'Y'}}
+
+### nested: path, + unit._target_
+$ app.py '+build.slots.unit._target_=builtins.dict'   (exit 0)
+--- job - override_dirname='+build.slots.unit._target_=builtins.dict'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}, 'unit': {'_target_': 'builtins.dict'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}, 'unit': {}}
+
+### nested: delete entry with ~path
+$ app.py '~build.slots.processing_unit.guidance'   (exit 0)
+--- job - override_dirname='~build.slots.processing_unit.guidance'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### nested: slot and child slot on one path
+$ app.py '++build.slots.processing_unit=X'   (exit 0)
+--- job - override_dirname='++build.slots.processing_unit=X'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': 'X'}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': 'X'}
+
+### sweep: group options
+$ app.py '-m' 'choice/guidance=pn,pure'   (exit 0)
+--- job 0 override_dirname='choice/guidance=pn'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+--- job 1 override_dirname='choice/guidance=pure'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePure', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePure', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### sweep: flat dict values with ++
+$ app.py '-m' '++build.class_choices={processing_unit.guidance:A},{processing_unit.guidance:B}'   (exit 0)
+--- job 0 override_dirname='++build.class_choices={processing_unit.guidance:A}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'A', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'A', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+--- job 1 override_dirname='++build.class_choices={processing_unit.guidance:B}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'B', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'B', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### sweep: flat dict values via choice()
+$ app.py '-m' '++build.class_choices=choice({processing_unit.guidance:A},{processing_unit.guidance:B})'   (exit 0)
+--- job 0 override_dirname='++build.class_choices={processing_unit.guidance:A}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'A', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'A', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+--- job 1 override_dirname='++build.class_choices={processing_unit.guidance:B}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'B', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'B', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### sweep: flat escaped index key
+$ app.py '-m' '++build.class_choices={a.b\\[2\\].c:A},{a.b\\[2\\].c:B}'   (exit 0)
+--- job 0 override_dirname='++build.class_choices={a.b\\[2\\].c:A}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'a.b[2].c': 'A'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'a.b[2].c': 'A'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+--- job 1 override_dirname='++build.class_choices={a.b\\[2\\].c:B}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'a.b[2].c': 'B'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF', 'a.b[2].c': 'B'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### sweep: two entries, cartesian product
+$ app.py '-m' '++build.class_choices={processing_unit.guidance:A},{processing_unit.guidance:B}' 'choice/navigation=ekf,ukf'   (exit 0)
+--- job 0 override_dirname='++build.class_choices={processing_unit.guidance:A},choice/navigation=ekf'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'A', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'A', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+--- job 1 override_dirname='++build.class_choices={processing_unit.guidance:A},choice/navigation=ukf'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'A', 'processing_unit.navigation': 'flight_physics.gnc.navigation.UKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'A', 'processing_unit.navigation': 'flight_physics.gnc.navigation.UKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+--- job 2 override_dirname='++build.class_choices={processing_unit.guidance:B},choice/navigation=ekf'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'B', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'B', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+--- job 3 override_dirname='++build.class_choices={processing_unit.guidance:B},choice/navigation=ukf'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'B', 'processing_unit.navigation': 'flight_physics.gnc.navigation.UKF'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'B', 'processing_unit.navigation': 'flight_physics.gnc.navigation.UKF'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### sweep: two flat entries in two dict overrides
+$ app.py '-m' '++build.class_choices={processing_unit.guidance:A},{processing_unit.guidance:B}' '++build.class_choices={processing_unit.navigation:C},{processing_unit.navigation:D}'   (exit 0)
+--- job 0 override_dirname='++build.class_choices={processing_unit.navigation:C}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'C'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'C'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+--- job 1 override_dirname='++build.class_choices={processing_unit.navigation:D}'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'D'}
+slots = {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'D'} slots: {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### sweep: flat path with ++
+$ app.py '-m' '++build.class_choices.processing_unit.guidance=A,B'   (exit 1)
+Error merging override ++build.class_choices.processing_unit.guidance=A
+Cannot convert 'dict' to string: '{}'
+    full_key: build.class_choices.processing_unit
+    reference_type=Dict[str, str]
+    object_type=dict
+
+### sweep: nested path
+$ app.py '-m' 'build.slots.processing_unit.guidance=A,B'   (exit 0)
+--- job 0 override_dirname='build.slots.processing_unit.guidance=A'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'A', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'A', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+--- job 1 override_dirname='build.slots.processing_unit.guidance=B'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'B', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'B', 'navigation': 'flight_physics.gnc.navigation.EKF'}}
+
+### sweep: two nested entries
+$ app.py '-m' 'build.slots.processing_unit.guidance=A,B' 'build.slots.processing_unit.navigation=C,D'   (exit 0)
+--- job 0 override_dirname='build.slots.processing_unit.guidance=A,build.slots.processing_unit.navigation=C'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'A', 'navigation': 'C'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'A', 'navigation': 'C'}}
+--- job 1 override_dirname='build.slots.processing_unit.guidance=A,build.slots.processing_unit.navigation=D'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'A', 'navigation': 'D'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'A', 'navigation': 'D'}}
+--- job 2 override_dirname='build.slots.processing_unit.guidance=B,build.slots.processing_unit.navigation=C'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'B', 'navigation': 'C'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'B', 'navigation': 'C'}}
+--- job 3 override_dirname='build.slots.processing_unit.guidance=B,build.slots.processing_unit.navigation=D'
+struct(build.class_choices) = True
+class_choices = {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'}
+slots = {'processing_unit': {'guidance': 'B', 'navigation': 'D'}}
+instantiate -> Build class_choices: {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'flight_physics.gnc.navigation.EKF'} slots: {'processing_unit': {'guidance': 'B', 'navigation': 'D'}}

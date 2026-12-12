@@ -1,0 +1,63 @@
+struct flag set on root: False
+== dict[str, str]: flat dotted key ==
+struct flag on class_choices                                 -> None
+item assignment cfg.build.class_choices[K] = V               -> None
+  keys after                                                 -> ['processing_unit.guidance']
+  container                                                  -> {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN'}
+OmegaConf.select(cfg, 'build.class_choices.' + K)            -> None
+OmegaConf.select(cfg, 'build.class_choices[' + K + ']')      -> 'flight_physics.gnc.guidance.GuidancePN'
+interpolation ${build.class_choices[processing_unit.guidance]} -> GrammarParseError: missing BRACKET_CLOSE at '.'
+index with brackets key a.b[2].c                             -> None
+  keys after                                                 -> ['processing_unit.guidance', 'a.b[2].c']
+assign non-str value (int 3)                                 -> None
+  value stored                                               -> '3'
+assign a dict value (nesting) into dict[str, str]            -> ValidationError: Cannot convert 'dict' to string: '{'guidance': 'flight_physics.gnc.guidance.GuidancePN'}'
+
+== merge keeps flat keys; two partial dicts combine ==
+merge(Run, a, b).build.class_choices                         -> {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN', 'processing_unit.navigation': 'pkg.EKF'}
+merge(Run, a, c): same key, later wins                       -> {'processing_unit.guidance': 'pkg.GuidancePure'}
+
+== dotted paths ARE split by update / from_dotlist (the mechanism Hydra overrides use) ==
+OmegaConf.update(cfg, 'build.class_choices.' + K, V)         -> ValidationError: Cannot convert 'dict' to string: '{}'
+OmegaConf.update(cfg, 'build.class_choices', {K: V}, merge=True) -> None
+  container                                                  -> {'processing_unit.guidance': 'flight_physics.gnc.guidance.GuidancePN'}
+OmegaConf.from_dotlist(['build.class_choices.' + K + '=' + V]) -> {'build': {'class_choices': {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN'}}}}
+
+== dict[str, Any] nested alternative ==
+OmegaConf.update(cfg, 'build.slots.processing_unit.guidance', V) -> None
+  container                                                  -> {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN'}}
+OmegaConf.select(cfg, 'build.slots.processing_unit.guidance') -> 'flight_physics.gnc.guidance.GuidancePN'
+OmegaConf.update(cfg, 'build.slots.a.b[2].c', V)             -> None
+  container                                                  -> {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN'}, 'a': {'b': {'2': {'c': 'flight_physics.gnc.guidance.GuidancePN'}}}}
+ambiguity: slot at a node that also has children             -> None
+  container                                                  -> {'processing_unit': 'pkg.Unit2', 'a': {'b': {'2': {'c': 'flight_physics.gnc.guidance.GuidancePN'}}}}
+
+== reserved / colliding names as keys ==
+flat  class_choices['unit.keys'] = V                         -> ['unit.keys']
+nested update build.slots.unit.keys = V                      -> {'unit': {'keys': 'flight_physics.gnc.guidance.GuidancePN'}}
+flat  class_choices['unit.items'] = V                        -> ['unit.items']
+nested update build.slots.unit.items = V                     -> {'unit': {'items': 'flight_physics.gnc.guidance.GuidancePN'}}
+flat  class_choices['unit.get'] = V                          -> ['unit.get']
+nested update build.slots.unit.get = V                       -> {'unit': {'get': 'flight_physics.gnc.guidance.GuidancePN'}}
+flat  class_choices['unit.pop'] = V                          -> ['unit.pop']
+nested update build.slots.unit.pop = V                       -> {'unit': {'pop': 'flight_physics.gnc.guidance.GuidancePN'}}
+flat  class_choices['unit.values'] = V                       -> ['unit.values']
+nested update build.slots.unit.values = V                    -> {'unit': {'values': 'flight_physics.gnc.guidance.GuidancePN'}}
+flat  class_choices['unit.copy'] = V                         -> ['unit.copy']
+nested update build.slots.unit.copy = V                      -> {'unit': {'copy': 'flight_physics.gnc.guidance.GuidancePN'}}
+flat  class_choices['unit._target_'] = V                     -> ['unit._target_']
+nested update build.slots.unit._target_ = V                  -> {'unit': {'_target_': 'flight_physics.gnc.guidance.GuidancePN'}}
+flat  class_choices['unit._partial_'] = V                    -> ['unit._partial_']
+nested update build.slots.unit._partial_ = V                 -> {'unit': {'_partial_': 'flight_physics.gnc.guidance.GuidancePN'}}
+flat  class_choices['unit.defaults'] = V                     -> ['unit.defaults']
+nested update build.slots.unit.defaults = V                  -> {'unit': {'defaults': 'flight_physics.gnc.guidance.GuidancePN'}}
+flat  class_choices['unit.hydra'] = V                        -> ['unit.hydra']
+nested update build.slots.unit.hydra = V                     -> {'unit': {'hydra': 'flight_physics.gnc.guidance.GuidancePN'}}
+flat  class_choices['unit._content'] = V                     -> ['unit._content']
+nested update build.slots.unit._content = V                  -> {'unit': {'_content': 'flight_physics.gnc.guidance.GuidancePN'}}
+flat  class_choices['unit._metadata'] = V                    -> ['unit._metadata']
+nested update build.slots.unit._metadata = V                 -> {'unit': {'_metadata': 'flight_physics.gnc.guidance.GuidancePN'}}
+flat  class_choices['unit._parent'] = V                      -> ['unit._parent']
+nested update build.slots.unit._parent = V                   -> {'unit': {'_parent': 'flight_physics.gnc.guidance.GuidancePN'}}
+attribute access cfg.build.slots.unit.keys                   -> <bound method DictConfig.keys of {'keys': 'flight_physics.gnc.guidance.GuidancePN'}>
+item access cfg.build.slots.unit['keys']                     -> 'flight_physics.gnc.guidance.GuidancePN'

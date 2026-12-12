@@ -1,0 +1,63 @@
+struct flag set on root: True
+== dict[str, str]: flat dotted key ==
+struct flag on class_choices                                 -> True
+item assignment cfg.build.class_choices[K] = V               -> ConfigKeyError: Key 'processing_unit.guidance' is not in struct
+  keys after                                                 -> []
+  container                                                  -> {}
+OmegaConf.select(cfg, 'build.class_choices.' + K)            -> None
+OmegaConf.select(cfg, 'build.class_choices[' + K + ']')      -> None
+interpolation ${build.class_choices[processing_unit.guidance]} -> GrammarParseError: missing BRACKET_CLOSE at '.'
+index with brackets key a.b[2].c                             -> ConfigKeyError: Key 'a.b[2].c' is not in struct
+  keys after                                                 -> []
+assign non-str value (int 3)                                 -> ConfigKeyError: Key 'x.y' is not in struct
+  value stored                                               -> ConfigKeyError: Key 'x.y' is not in struct
+assign a dict value (nesting) into dict[str, str]            -> ConfigKeyError: Key 'processing_unit' is not in struct
+
+== merge keeps flat keys; two partial dicts combine ==
+merge(Run, a, b).build.class_choices                         -> ConfigKeyError: Key 'processing_unit.guidance' is not in struct
+merge(Run, a, c): same key, later wins                       -> ConfigKeyError: Key 'processing_unit.guidance' is not in struct
+
+== dotted paths ARE split by update / from_dotlist (the mechanism Hydra overrides use) ==
+OmegaConf.update(cfg, 'build.class_choices.' + K, V)         -> ConfigKeyError: Key 'processing_unit' is not in struct
+OmegaConf.update(cfg, 'build.class_choices', {K: V}, merge=True) -> ConfigKeyError: Key 'processing_unit.guidance' is not in struct
+  container                                                  -> {}
+OmegaConf.from_dotlist(['build.class_choices.' + K + '=' + V]) -> {'build': {'class_choices': {'processing_unit': {'guidance': 'flight_physics.gnc.guidance.GuidancePN'}}}}
+
+== dict[str, Any] nested alternative ==
+OmegaConf.update(cfg, 'build.slots.processing_unit.guidance', V) -> ConfigKeyError: Key 'processing_unit' is not in struct
+  container                                                  -> {}
+OmegaConf.select(cfg, 'build.slots.processing_unit.guidance') -> None
+OmegaConf.update(cfg, 'build.slots.a.b[2].c', V)             -> ConfigKeyError: Key 'a' is not in struct
+  container                                                  -> {}
+ambiguity: slot at a node that also has children             -> ConfigAttributeError: Key 'processing_unit' is not in struct
+  container                                                  -> {}
+
+== reserved / colliding names as keys ==
+flat  class_choices['unit.keys'] = V                         -> ConfigKeyError: Key 'unit.keys' is not in struct
+nested update build.slots.unit.keys = V                      -> ConfigKeyError: Key 'unit' is not in struct
+flat  class_choices['unit.items'] = V                        -> ConfigKeyError: Key 'unit.items' is not in struct
+nested update build.slots.unit.items = V                     -> ConfigKeyError: Key 'unit' is not in struct
+flat  class_choices['unit.get'] = V                          -> ConfigKeyError: Key 'unit.get' is not in struct
+nested update build.slots.unit.get = V                       -> ConfigKeyError: Key 'unit' is not in struct
+flat  class_choices['unit.pop'] = V                          -> ConfigKeyError: Key 'unit.pop' is not in struct
+nested update build.slots.unit.pop = V                       -> ConfigKeyError: Key 'unit' is not in struct
+flat  class_choices['unit.values'] = V                       -> ConfigKeyError: Key 'unit.values' is not in struct
+nested update build.slots.unit.values = V                    -> ConfigKeyError: Key 'unit' is not in struct
+flat  class_choices['unit.copy'] = V                         -> ConfigKeyError: Key 'unit.copy' is not in struct
+nested update build.slots.unit.copy = V                      -> ConfigKeyError: Key 'unit' is not in struct
+flat  class_choices['unit._target_'] = V                     -> ConfigKeyError: Key 'unit._target_' is not in struct
+nested update build.slots.unit._target_ = V                  -> ConfigKeyError: Key 'unit' is not in struct
+flat  class_choices['unit._partial_'] = V                    -> ConfigKeyError: Key 'unit._partial_' is not in struct
+nested update build.slots.unit._partial_ = V                 -> ConfigKeyError: Key 'unit' is not in struct
+flat  class_choices['unit.defaults'] = V                     -> ConfigKeyError: Key 'unit.defaults' is not in struct
+nested update build.slots.unit.defaults = V                  -> ConfigKeyError: Key 'unit' is not in struct
+flat  class_choices['unit.hydra'] = V                        -> ConfigKeyError: Key 'unit.hydra' is not in struct
+nested update build.slots.unit.hydra = V                     -> ConfigKeyError: Key 'unit' is not in struct
+flat  class_choices['unit._content'] = V                     -> ConfigKeyError: Key 'unit._content' is not in struct
+nested update build.slots.unit._content = V                  -> ConfigKeyError: Key 'unit' is not in struct
+flat  class_choices['unit._metadata'] = V                    -> ConfigKeyError: Key 'unit._metadata' is not in struct
+nested update build.slots.unit._metadata = V                 -> ConfigKeyError: Key 'unit' is not in struct
+flat  class_choices['unit._parent'] = V                      -> ConfigKeyError: Key 'unit._parent' is not in struct
+nested update build.slots.unit._parent = V                   -> ConfigKeyError: Key 'unit' is not in struct
+attribute access cfg.build.slots.unit.keys                   -> <bound method DictConfig.keys of {'keys': 'flight_physics.gnc.guidance.GuidancePN'}>
+item access cfg.build.slots.unit['keys']                     -> 'flight_physics.gnc.guidance.GuidancePN'
