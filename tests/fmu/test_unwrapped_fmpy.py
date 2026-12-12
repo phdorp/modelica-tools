@@ -9,7 +9,7 @@ import fmpy.sundials
 import pytest
 
 from mtools.internal.fmu import cvode_guard, indicator_guard, status_logging
-from tests.fmu.conftest import unwrapped_fmpy
+from tests.fmu.conftest import unwrap_fmpy
 
 PATCHED = (
     (fmpy.fmi2.FMU2Model, "getEventIndicators"),
@@ -38,7 +38,7 @@ def test_teardown_restores_every_wrapper_and_status_logging_list(monkeypatch: py
         wrapped: list[Any] = [getattr(owner, name) for owner, name in PATCHED]
 
         with pytest.MonkeyPatch.context() as fixture_patch:
-            unwrapped_fmpy._get_wrapped_function()(fixture_patch)
+            unwrap_fmpy(fixture_patch)
 
             for (owner, name), before in zip(PATCHED, wrapped):
                 assert getattr(owner, name) is not before, f"{owner.__name__}.{name} is still wrapped"

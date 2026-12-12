@@ -45,13 +45,10 @@ def fresh_work_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pyte
     caplog.set_level(logging.INFO)
 
 
-@pytest.fixture
-def unwrapped_fmpy(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Undo the wrappers an in-process ``child.main`` installs on FMPy, and restore them at teardown.
+def unwrap_fmpy(patch: pytest.MonkeyPatch) -> None:
+    """Strip mtools' wrappers from FMPy and empty the status-logging lists, through ``patch``.
 
-    The child installs its guards and status logging process-wide and never removes them, so
-    without this fixture one in-process child would leave them on for every later test on the
-    worker, and a test of an unguarded run would silently be guarded.
+    Undoing ``patch`` puts back exactly what was found.
     """
     import fmpy.fmi2
     import fmpy.fmi3
@@ -67,6 +64,17 @@ def unwrapped_fmpy(monkeypatch: pytest.MonkeyPatch) -> None:
         method = getattr(owner, name)
         while any(getattr(method, mark, False) for mark in marks):
             method = method.__wrapped__
-        monkeypatch.setattr(owner, name, method)
-    monkeypatch.setattr(status_logging, "_selected", [])
-    monkeypatch.setattr(status_logging, "_reporter", [])
+        patch.setattr(owner, name, method)
+    patch.setattr(status_logging, "_selected", [])
+    patch.setattr(status_logging, "_reporter", [])
+
+
+@pytest.fixture
+def unwrapped_fmpy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo the wrappers an in-process ``child.main`` installs on FMPy, and restore them at teardown.
+
+    The child installs its guards and status logging process-wide and never removes them, so
+    without this fixture one in-process child would leave them on for every later test on the
+    worker, and a test of an unguarded run would silently be guarded.
+    """
+    unwrap_fmpy(monkeypatch)
