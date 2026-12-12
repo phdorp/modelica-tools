@@ -100,7 +100,8 @@ def _run(directory: Path) -> int:
 
     request = RunRequest.read(directory)
     fmpy.extract(request.fmu_path, unzipdir=request.unzip_dir)
-    status_logging.install(category.name for category in fmpy.read_model_description(request.unzip_dir).logCategories)
+    description = fmpy.read_model_description(request.unzip_dir, validate=False)
+    status_logging.install(category.name for category in description.logCategories)
     if request.fmi_type == "ModelExchange":
         indicator_guard.install()
     if request.cvode_guard:

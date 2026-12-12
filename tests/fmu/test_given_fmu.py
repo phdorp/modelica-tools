@@ -161,3 +161,12 @@ def test_independent_variable_of_any_name_becomes_the_time_column(tmp_path):
     result = simulate_given(fmu)["Dahlquist"]
 
     assert list(result.columns) == ["time", "x", "der(x)"]  # no column for 't'
+
+
+def test_fmu_whose_description_fails_the_schema_runs(tmp_path):
+    # FMPy parses the description but its XSD check rejects the unknown root attribute.
+    fmu = edited_fmu(reference_fmu("Dahlquist"), tmp_path, lambda root: root.set("vendorExtra", "1"))
+
+    result = simulate_given(fmu)["Dahlquist"]
+
+    assert list(result.columns) == ["time", "x", "der(x)"]
