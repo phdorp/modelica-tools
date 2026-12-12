@@ -127,12 +127,12 @@ package FmuTests "Models the FMU tests export and run"
     annotation(experiment(StopTime = 1, Interval = 0.01));
   end Segfault;
 
-  model Hang "Loops forever once time passes 0.5"
+  model Hang "Loops forever once time passes 0.5, after it creates the file 'spinning' in the working directory"
     function spin
       input Real t;
       output Real y;
       external "C" y = fmu_tests_spin(t) annotation(
-        Include = "static double fmu_tests_spin(double t) { volatile int stop = 0; while (!stop) {} return t; }");
+        Include = "#include <stdio.h>\nstatic double fmu_tests_spin(double t) { FILE *marker = fopen(\"spinning\", \"w\"); if (marker) fclose(marker); volatile int stop = 0; while (!stop) {} return t; }");
     end spin;
     Real x(start = 0, fixed = true);
     Real y;

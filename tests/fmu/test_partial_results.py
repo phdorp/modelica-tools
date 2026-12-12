@@ -30,13 +30,21 @@ def test_partial_result_after_a_timeout():
     assert partial is not None and partial["time"].iloc[-1] <= 0.51
 
 
-def test_no_partial_result_when_a_hang_is_killed_before_the_first_save():
+def test_no_partial_result_when_a_hang_is_killed_before_the_first_save(monkeypatch):
     # `Hang` runs its fast steps well inside one `save_every` interval and then loops forever, so the
-    # killed child saved nothing. The unit tests below catch regressions of the saver and of `runner._run`;
-    # this test covers the integration path through a real child.
+    # killed child saved nothing. The saver only saves from the step callback, which the hang never
+    # reaches, so no timeout, however long, could make it save during the hang. The unit tests below
+    # catch regressions of the saver and of `runner._run`; this test covers the integration path through
+    # a real child. Before looping, `Hang` creates the file `spinning` in the run directory; finding it
+    # shows the child was past its startup (imports, extraction) and inside the simulation when killed,
+    # not killed early for a reason the test would not notice.
+    monkeypatch.setenv("MTOOLS_KEEP_RUNS", "1")
     simulate_exported("FmuTests.Hang", stop_time=0.1)  # export first, outside the timed run
-    with pytest.raises(SimulationTimeout, match=r"^Simulation of 'FmuTests.Hang' timed out after 2 s") as error:
-        simulate_exported("FmuTests.Hang", timeout=2)
+    with pytest.raises(SimulationTimeout, match=r"^Simulation of 'FmuTests.Hang' timed out after 3 s") as error:
+        simulate_exported("FmuTests.Hang", timeout=3)
+    directory = Path(error.value.diagnostics.splitlines()[-1].removeprefix("Run directory: "))
+    assert (directory / "spinning").exists()
+    assert not (directory / child.PARTIAL_FILE_NAME).exists()
     assert error.value.partial_result is None
 
 
