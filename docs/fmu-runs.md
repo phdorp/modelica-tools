@@ -10,7 +10,7 @@ uv add "modelica-tools[fmu] @ git+https://github.com/phdorp/modelica-tools.git"
 
 Without FMPy, mtools and native runs work as before. An FMU run raises `ImportError` before anything is built or exported.
 
-An exported FMU also needs a `cmake` on `PATH`, because OMC's export calls the first one it finds. FMPy depends on the `cmake` package, so the `fmu` extra puts one in the venv's `bin/`, which is on `PATH` under `uv run` or in an activated venv. Without one, an exported-FMU run raises `ConfigError` (`build.fmu: no 'cmake' on PATH; ...`) before the export. Native and given-FMU runs don't need CMake.
+An exported FMU also needs a `cmake` on `PATH`, because OMC's export calls the first one it finds. FMPy depends on the `cmake` package, so the `fmu` extra puts one in the venv's `bin/`, which is on `PATH` under `uv run` or in an activated venv. Without one, an exported-FMU run raises `ConfigError` (`build.fmu: no 'cmake' on PATH, which OMC's FMU export needs; ...`) before the export. Native and given-FMU runs don't need CMake.
 
 ## Given and exported FMUs
 
