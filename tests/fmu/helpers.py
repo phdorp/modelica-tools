@@ -108,17 +108,23 @@ def capture_request(monkeypatch: pytest.MonkeyPatch, fmu_path: Path, **kwargs: A
 
 
 def count_description_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Record every parse of a model description in this process; return the parsed paths."""
+    """Record every parse of a model description in this process; return the parsed paths.
+
+    Patches FMPy's reader both where mtools imports it (``fmpy``) and where
+    ``fmpy.simulate_fmu`` does (``fmpy.model_description``).
+    """
     import fmpy
+    import fmpy.model_description
 
     reads: list[str] = []
-    original = fmpy.read_model_description
+    original = fmpy.model_description.read_model_description
 
     def counting_read(filename: Any, *args: Any, **kwargs: Any) -> Any:
         reads.append(str(filename))
         return original(filename, *args, **kwargs)
 
     monkeypatch.setattr(fmpy, "read_model_description", counting_read)
+    monkeypatch.setattr(fmpy.model_description, "read_model_description", counting_read)
     return reads
 
 

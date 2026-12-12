@@ -108,7 +108,7 @@ def _run(directory: Path) -> int:
         cvode_guard.install()
     saver = _PartialSaver(directory, request.save_every)
     try:
-        result = _simulate(request, saver)
+        result = _simulate(request, description, saver)
     except Exception:
         with contextlib.suppress(Exception):  # a failed save must not hide why the run failed
             saver.save()
@@ -117,11 +117,13 @@ def _run(directory: Path) -> int:
     return 0
 
 
-def _simulate(request: RunRequest, saver: _PartialSaver) -> Any:
+def _simulate(request: RunRequest, description: Any, saver: _PartialSaver) -> Any:
+    """Run ``request`` with FMPy; ``description`` is FMPy's model description, read once per run."""
     import fmpy
 
     return fmpy.simulate_fmu(
         request.unzip_dir,
+        model_description=description,
         fmi_type=request.fmi_type,
         start_time=request.start_time,
         stop_time=request.stop_time,

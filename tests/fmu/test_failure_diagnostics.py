@@ -138,7 +138,7 @@ def _dahlquist_request(directory: Path) -> Path:
 
 
 def test_child_reports_the_exception_that_ended_the_run_as_its_last_line(tmp_path, monkeypatch, capsys):
-    def failing(request: RunRequest, saver: object) -> None:
+    def failing(request: RunRequest, description: object, saver: object) -> None:
         raise RuntimeError("boom\nagain")
 
     monkeypatch.setattr(child, "_simulate", failing)
@@ -148,7 +148,7 @@ def test_child_reports_the_exception_that_ended_the_run_as_its_last_line(tmp_pat
 
 
 def test_failing_partial_save_keeps_the_run_exception(tmp_path, monkeypatch, capsys):
-    def failing(request: RunRequest, saver: child._PartialSaver) -> None:
+    def failing(request: RunRequest, description: object, saver: child._PartialSaver) -> None:
         saver(0.1, object())  # a step was recorded, so the failure path saves
         raise RuntimeError("the run failed")
 

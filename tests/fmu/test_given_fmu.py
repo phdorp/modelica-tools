@@ -3,6 +3,7 @@
 import sys
 import xml.etree.ElementTree as ET
 
+import fmpy
 import hydra_zen
 import numpy as np
 import pytest
@@ -13,6 +14,8 @@ from mtools import sim_tools
 from mtools.errors import ConfigError
 from mtools.hydra_registry import HydraZenRegistry
 from mtools.internal import run_config
+from mtools.internal.fmu import child, status_logging
+from mtools.internal.fmu.request import RunRequest
 from mtools.internal.omc.workdir import KEEP_RUNS_VARIABLE, WORK_DIR_VARIABLE
 from mtools.session_config import FmuFile, RunSettings, SimulationRun
 from tests.fmu.helpers import (capture_request, count_description_reads,
@@ -43,6 +46,30 @@ def test_a_run_reads_the_model_description_once(monkeypatch):
 
     simulate_given(reference_fmu("Dahlquist"))
 
+    assert len(reads) == 1
+
+
+def test_the_child_reads_the_model_description_once(tmp_path, monkeypatch):
+    # The child installs its wrappers process-wide; restore everything it wraps at teardown.
+    monkeypatch.setattr(fmpy.fmi2.FMU2Model, "getEventIndicators", fmpy.fmi2.FMU2Model.getEventIndicators)
+    monkeypatch.setattr(fmpy.fmi2._FMU2, "instantiate", fmpy.fmi2._FMU2.instantiate)
+    monkeypatch.setattr(status_logging, "_selected", [])
+    RunRequest(
+        fmu_path=str(reference_fmu("Dahlquist")),
+        unzip_dir=str(tmp_path / "fmu"),
+        fmi_type="ModelExchange",
+        start_time=0.0,
+        stop_time=1.0,
+        interval=0.1,
+        tolerance=1e-6,
+        solver="CVode",
+        start_values={},
+        output=["x"],
+        cvode_guard=False,
+    ).write(tmp_path)
+    reads = count_description_reads(monkeypatch)
+
+    assert child.main([str(tmp_path)]) == 0
     assert len(reads) == 1
 
 
