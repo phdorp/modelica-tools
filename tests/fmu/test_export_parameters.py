@@ -26,6 +26,18 @@ def test_other_parameters_are_checked_against_the_variant():
     assert list(result.loc[0, ["y[1]", "y[2]", "y[3]"]]) == pytest.approx([1.0, 2.0, 3.0])
 
 
+def test_run_time_problems_are_reported_with_a_build_time_parameter_before_any_variant(fresh_work_dir, caplog):
+    # y0[3] exists only in the variant with n=3, so only the wrong-typed y0[2] is a problem.
+    with pytest.raises(ConfigError) as error:
+        simulate_exported(MODEL, parameters={"n": 3, "y0": [1.0, "a", 3.0], "nope": 1.0})
+    assert error.value.diagnostics.splitlines() == [
+        "settings.parameters.y0: expected a Real, got 'a'",
+        "settings.parameters.nope: 'FmuTests.BuildTime' has no parameter 'nope'",
+    ]
+    assert [m.split(" ")[0] for m in build_messages(caplog)] == ["Built"]
+    assert "Building a variant" not in caplog.text
+
+
 def test_evaluate_true_parameter_exports_a_variant(caplog):
     caplog.set_level(logging.INFO)
     assert (simulate_exported(MODEL)[MODEL]["z"] == 1.0).all()

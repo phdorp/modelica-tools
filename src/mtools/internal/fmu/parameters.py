@@ -39,9 +39,11 @@ def start_values(
     marks it (the model description doesn't tell), then fixed at build time, when the
     model description makes it a ``calculatedParameter`` or leaves it out while
     ``build_variables`` lists it as a non-changeable parameter. Its key then needs a
-    variant FMU (ADR 0001), and the other keys are set on the variant and checked
-    against its model description instead: an array sized by a build-time parameter
-    has other elements there.
+    variant FMU (ADR 0001), and the other keys are set on the variant. They are checked
+    against ``variables`` first, so that their problems are reported before the variant
+    is built, except for a name ``variables`` lacks that the variant may list: an
+    array element, as a build-time parameter may size the array. The variant's model
+    description checks those.
 
     Args:
         parameters: The run settings' parameters (dataclass instance or mapping).
@@ -55,12 +57,12 @@ def start_values(
     Returns:
         The start values by FMU name, the problems by config path, and the modifier text
         by key of the build-time parameters (none for a given FMU). With build-time
-        parameters, the start values are empty and the problems are those of the
-        protected and build-time keys.
+        parameters, the start values are empty, and names the variant may list aren't
+        problems.
     """
     values: dict[str, Any] = {}
     problems: list[str] = []
-    run_problems: list[str] = []
+    run_keys: list[tuple[str, str, Any]] = []
     build_values: dict[str, str] = {}
     for key, value in flatten_parameters(parameters).items():
         path = f"settings.parameters.{key}"
@@ -75,11 +77,14 @@ def start_values(
                 added = _add_build_value(key, value, variables, to_fmu, build_variables, build_values)
                 problems.extend(f"{path}: {problem}" for problem in added)
                 continue
-        added = _add_start_values(key, value, variables, model_name, to_fmu, exported, values)
-        run_problems.extend(f"{path}: {problem}" for problem in added)
+        run_keys.append((path, key, value))
+    may_appear = _may_appear_in_variant if build_values else _never
+    for path, key, value in run_keys:
+        added = _add_start_values(key, value, variables, model_name, to_fmu, exported, values, may_appear)
+        problems.extend(f"{path}: {problem}" for problem in added)
     if build_values:
         return {}, problems, build_values
-    return values, problems + run_problems, build_values
+    return values, problems, build_values
 
 
 def _add_start_values(
@@ -90,8 +95,11 @@ def _add_start_values(
     to_fmu: Callable[[str], str],
     exported: bool,
     values: dict[str, Any],
+    may_appear: Callable[[str], bool],
 ) -> list[str]:
-    """Add the start values of ``key`` to ``values`` by FMU name; return why they can't be set."""
+    """Add the start values of ``key`` to ``values`` by FMU name; return why they can't be set.
+
+    A name ``variables`` lacks is unknown unless ``may_appear`` says a variant FMU may list it."""
     variable = variables.get(to_fmu(key))
     if variable is not None and is_array_like(value):
         return [f"expected {_expectation(variable)}, got {value!r}"]
@@ -100,7 +108,7 @@ def _add_start_values(
     except ValueError:
         return [f"'{key}' has an empty array value; nothing to set"]
     problems: list[str] = []
-    if unknown := [name for name in expanded if to_fmu(name) not in variables]:
+    if unknown := [name for name in expanded if to_fmu(name) not in variables and not may_appear(to_fmu(name))]:
         listed = ", ".join(f"'{name}'" for name in unknown)
         problems.append(f"'{model_name}' has no parameter {listed}")
     for name, element in expanded.items():
@@ -113,6 +121,16 @@ def _add_start_values(
         else:
             problems.append(problem)
     return problems
+
+
+def _never(name: str) -> bool:
+    return False
+
+
+def _may_appear_in_variant(name: str) -> bool:
+    """Whether a variant FMU may list ``name`` though the plain export doesn't: an array
+    element, as a build-time parameter may size the array."""
+    return "[" in name
 
 
 def _add_build_value(
