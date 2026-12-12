@@ -1,5 +1,5 @@
-"""The ``unwrapped_fmpy`` fixture strips mtools' wrappers from FMPy while a test runs and
-puts back exactly what it found at teardown."""
+"""The ``unwrap_fmpy`` helper, which the ``unwrapped_fmpy`` fixture delegates to, strips mtools'
+wrappers from FMPy while a test runs and puts back exactly what it found when its patch is undone."""
 
 from typing import Any
 
