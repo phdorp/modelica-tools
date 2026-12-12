@@ -30,10 +30,30 @@ def test_partial_result_after_a_timeout():
     assert partial is not None and partial["time"].iloc[-1] <= 0.51
 
 
-def test_partial_result_is_none_before_the_first_save():
-    simulate_exported("FmuTests.Hang", stop_time=0.1)  # export first
-    with pytest.raises(SimulationTimeout) as error:
-        simulate_exported("FmuTests.Hang", timeout=1)
+class _Recorder:
+    """Stands in for FMPy's ``Recorder``: its ``result()`` holds one row."""
+
+    def result(self) -> np.ndarray:
+        return np.zeros(1, dtype=[("time", "f8"), ("x", "f8")])
+
+
+def test_saver_saves_nothing_before_the_second_step(tmp_path):
+    saver = child._PartialSaver(tmp_path, save_every=0)
+    saver.save()  # no step finished yet
+    assert not (tmp_path / child.PARTIAL_FILE_NAME).exists()
+    saver(0.0, _Recorder())  # the first step only starts the counting
+    assert not (tmp_path / child.PARTIAL_FILE_NAME).exists()
+    saver(0.1, _Recorder())  # `save_every` has passed
+    assert (tmp_path / child.PARTIAL_FILE_NAME).exists()
+
+
+def test_partial_result_is_none_when_the_child_failed_before_saving(monkeypatch):
+    def failed_run(command: object, directory: Path, timeout: float | None) -> ProcessResult:
+        return ProcessResult(returncode=1, output="", timed_out=False)
+
+    monkeypatch.setattr(runner, "execute", failed_run)
+    with pytest.raises(SimulationError) as error:
+        runner._run(Path("model.fmu"), RUN, RunSettings())
     assert error.value.partial_result is None
 
 
@@ -65,6 +85,11 @@ RUN = ResolvedRun(
 def test_unreadable_partial_result_is_none(tmp_path, content):
     if content is not None:
         (tmp_path / child.PARTIAL_FILE_NAME).write_bytes(content)
+    assert runner._read_partial(tmp_path, RUN) is None
+
+
+def test_partial_result_without_rows_is_none(tmp_path):
+    np.save(tmp_path / child.PARTIAL_FILE_NAME, np.zeros(0, dtype=[("time", "f8"), ("x", "f8")]), allow_pickle=False)
     assert runner._read_partial(tmp_path, RUN) is None
 
 
