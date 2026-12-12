@@ -115,7 +115,7 @@ def resolve(
     experiment_name = to_experiment(name_map)
     to_fmu_name = to_fmu(name_map)
     build_values: dict[str, str] = {}
-    run_parameters = flatten_parameters(settings.parameters)
+    run_parameters: dict[str, Any]
     if exported:
         build_values, run_parameters, build_problems = build_time_parameters(
             settings.parameters,
@@ -125,6 +125,8 @@ def resolve(
             build_variables=build_variables,
         )
         problems.extend(build_problems)
+    else:
+        run_parameters = flatten_parameters(settings.parameters)
     # With build-time parameters, the run-time ones are set on the variant FMU, not on the plain
     # export. They are checked here first, except for names the plain export lacks: the variant's
     # model description checks those.
