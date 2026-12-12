@@ -10,6 +10,8 @@ uv add "modelica-tools[fmu] @ git+https://github.com/phdorp/modelica-tools.git"
 
 Without FMPy, mtools and native runs work as before. An FMU run raises `ImportError` before anything is built or exported.
 
+An exported FMU also needs a `cmake` on `PATH`, because OMC's export calls the first one it finds. FMPy depends on the `cmake` package, so the `fmu` extra puts one in the venv's `bin/`, which is on `PATH` under `uv run` or in an activated venv. Without one, an exported-FMU run raises `ConfigError` (`build.fmu: no 'cmake' on PATH; ...`) before the export. Native and given-FMU runs don't need CMake.
+
 ## Given and exported FMUs
 
 The kind of model is chosen only in the run config's `build`. Experiments, run settings and test classes don't change when a run config switches from a native build to an FMU.
@@ -119,7 +121,7 @@ The failed call can appear twice, once on its own line and once inside the final
 
 An exported FMU is a build: `builds/<key>/` holds `model.fmu` and the build record. Hits, misses, `MTOOLS_NO_CACHE=1` and ADR 0001 variants behave as in the [build cache](omc-backend.md#build-cache).
 
-The key of an exported FMU is the native key plus the FMI version (`2.0`), `fmu_type`, `emit_protected`, the `cmake --version` output of the `cmake` on `PATH` and a version of the export's build-script template. OMC calls the first `cmake` on `PATH`, so a CMake with another version rebuilds; only the version output is keyed, not the path, so the same CMake version installed elsewhere reuses the build. `me` and `cs` exports of one model are separate entries. Native keys don't change, so existing native builds stay cached. The Co-Simulation solver and tolerance need no field of their own: they come from the model's `experiment` annotation or from `--fmiFlags` in `omc_flags`, both already in the key.
+The key of an exported FMU is the native key plus the FMI version (`2.0`), `fmu_type`, `emit_protected`, the `cmake --version` output of the `cmake` on `PATH` and a version of the export's build-script template. OMC calls the first `cmake` on `PATH` (the run config check fails early when there is none), so a CMake with another version rebuilds; only the version output is keyed, not the path, so the same CMake version installed elsewhere reuses the build. `me` and `cs` exports of one model are separate entries. Native keys don't change, so existing native builds stay cached. The Co-Simulation solver and tolerance need no field of their own: they come from the model's `experiment` annotation or from `--fmiFlags` in `omc_flags`, both already in the key.
 
 ## Comparing results
 

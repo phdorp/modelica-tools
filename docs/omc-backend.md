@@ -82,7 +82,7 @@ The cache key is a content hash of the source packages (including `Resources/`),
 
 There is no automatic eviction; delete `<work dir>/builds/` to clear it. C headers included by absolute path from outside any package are not part of the key, so changing one does not trigger a rebuild; use `MTOOLS_NO_CACHE=1` for those models.
 
-Exported FMUs are cached under the same rules; their key adds the FMU settings and the CMake version (not its path); see [FMU runs](fmu-runs.md#caching).
+Exported FMUs are cached under the same rules; their key adds the FMU settings and the CMake version (not its path), and a run without a `cmake` on `PATH` fails its config check before the export; see [FMU runs](fmu-runs.md#caching).
 
 ## Errors and logging
 

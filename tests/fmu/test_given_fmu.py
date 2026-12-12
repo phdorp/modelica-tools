@@ -16,8 +16,8 @@ from mtools.internal import run_config
 from mtools.internal.omc.workdir import KEEP_RUNS_VARIABLE, WORK_DIR_VARIABLE
 from mtools.session_config import FmuFile, RunSettings, SimulationRun
 from tests.fmu.helpers import (capture_request, count_description_reads,
-                               edited_fmu, reference_fmu, simulate_given,
-                               write, zip_without)
+                               edited_fmu, hide_cmake, reference_fmu,
+                               simulate_given, write, zip_without)
 
 
 def test_dahlquist_runs_with_its_default_experiment():
@@ -106,6 +106,14 @@ def test_missing_fmpy_raises_import_error(monkeypatch):
 
     with pytest.raises(ImportError, match=r"install modelica-tools\[fmu\]"):
         simulate_given(reference_fmu("Dahlquist"))
+
+
+def test_given_fmu_runs_without_cmake(monkeypatch):
+    hide_cmake(monkeypatch)
+
+    result = simulate_given(reference_fmu("Dahlquist"))["Dahlquist"]
+
+    assert len(result) == 101
 
 
 def test_fmu_file_composes_and_accepts_overrides():

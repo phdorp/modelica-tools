@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable
@@ -68,6 +69,16 @@ def simulate_exported(
         fmu=FmuExport(fmu_type),
     )
     return sim_tools.simulate(OmegaConf.structured(run))
+
+
+def hide_cmake(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make ``shutil.which`` find no ``cmake`` on ``PATH``; other commands resolve as before."""
+    which = shutil.which
+
+    def which_without_cmake(command: Any, *args: Any, **kwargs: Any) -> Any:
+        return None if command == "cmake" else which(command, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "which", which_without_cmake)
 
 
 def build_messages(caplog: pytest.LogCaptureFixture) -> list[str]:

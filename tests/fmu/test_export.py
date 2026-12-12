@@ -16,7 +16,7 @@ from mtools.internal.omc import workdir
 from mtools.session_config import FmuExport, RunSettings
 from tests.fmu.fmu_models import MODEL_PATH
 from tests.fmu.helpers import (build_messages, count_description_reads,
-                               simulate_exported)
+                               hide_cmake, simulate_exported)
 
 
 def test_exported_fmu_runs_and_matches_the_analytic_solution(exported_fmu):
@@ -56,6 +56,31 @@ def test_unknown_fmu_type_is_a_config_error(caplog):
 
     assert raised.value.diagnostics == "build.fmu.fmu_type: expected 'me' or 'cs', got 'both'"
     assert build_messages(caplog) == []
+
+
+def test_export_without_cmake_is_a_config_error(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    hide_cmake(monkeypatch)
+
+    with pytest.raises(ConfigError, match="^Invalid config for 'FmuTests.Decay':\n") as raised:
+        simulate_exported("FmuTests.Decay")
+
+    assert raised.value.diagnostics == (
+        "build.fmu: no 'cmake' on PATH; OMC's FMU export calls the first 'cmake' on PATH."
+        " Installing modelica-tools[fmu] provides one in the venv (FMPy depends on cmake)"
+    )
+    assert build_messages(caplog) == []
+
+
+def test_native_run_needs_no_cmake(monkeypatch):
+    hide_cmake(monkeypatch)
+    native = HydraZenRegistry().create_run(
+        model_name="FmuTests.Decay", model_path=MODEL_PATH, settings=RunSettings(parameters={})
+    )
+
+    result = sim_tools.simulate(OmegaConf.structured(native))["FmuTests.Decay"]
+
+    np.testing.assert_allclose(result["x"], np.exp(-result["time"]), rtol=1e-4, atol=1e-6)
 
 
 def test_second_run_reuses_the_export_and_other_type_exports_anew(fresh_work_dir, caplog):

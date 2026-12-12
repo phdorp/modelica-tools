@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import numbers
 import os
+import shutil
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,11 @@ from mtools.internal.omc import run_cpp
 TARGETS = ("C", "Cpp")
 
 _HEADER = "Invalid config for '{}':"
+
+_CMAKE_MISSING = (
+    "build.fmu: no 'cmake' on PATH; OMC's FMU export calls the first 'cmake' on PATH."
+    " Installing modelica-tools[fmu] provides one in the venv (FMPy depends on cmake)"
+)
 
 
 def instantiate(config: session_config.SimulationRun | DictConfig) -> session_config.SimulationRun:
@@ -58,8 +64,9 @@ def validate(run: session_config.SimulationRun) -> tuple[backend.BuildConfig, ba
     the output format, no ``--simCodeTarget`` in ``build.omc_flags``, an exported
     FMU's ``fmu_type``, and an explicitly requested Cpp solver. Checks that need the
     build (parameter names, a solver from the annotation) happen when the build runs.
-    A build that exports an FMU needs FMPy, checked first; its ``settings.solver`` is
-    FMPy's, so it skips the Cpp solver check and is checked when the FMU run resolves.
+    A build that exports an FMU needs FMPy, checked first, and a ``cmake`` on ``PATH``,
+    which OMC's export calls; its ``settings.solver`` is FMPy's, so it skips the Cpp
+    solver check and is checked when the FMU run resolves.
 
     Raises:
         ImportError: The build exports an FMU and FMPy isn't installed.
@@ -175,6 +182,8 @@ def _build_problems(build: session_config.Build) -> Iterator[str]:
             yield from _existing(f"build.extra_sources[{index}]", source, Path.is_file, "file")
     yield from _library_problems(build.libraries)
     yield from _flag_problems(build.omc_flags, exported=build.fmu is not None)
+    if build.fmu is not None and shutil.which("cmake") is None:
+        yield _CMAKE_MISSING
     if build.fmu is not None and build.fmu.fmu_type not in FMU_TYPES:
         yield f"build.fmu.fmu_type: expected {' or '.join(map(repr, FMU_TYPES))}, got {build.fmu.fmu_type!r}"
     elif build.fmu is not None and build.fmu.fmu_type == "cs" and build.target == "Cpp":
