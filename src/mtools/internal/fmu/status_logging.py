@@ -27,6 +27,23 @@ def status_categories(declared: Iterable[str]) -> list[str]:
     return [name for name in declared if name in STATUS_CATEGORIES]
 
 
+def _report_refusal(error: Exception) -> None:
+    """Print one ``FMI | note | ...`` line saying the FMU refused ``setDebugLogging``.
+
+    The note has status ``note``, so a failed run's diagnostics list it but a successful run's
+    warnings do not.
+    """
+    from mtools.internal.fmu.child import (  # deferred: child imports this module
+        FMI_PREFIX, _one_line)
+
+    categories = ", ".join(_selected)
+    print(
+        f"{FMI_PREFIX}note | setDebugLogging | FMU refused logging for {categories}; "
+        f"FMI status messages are off: {_one_line(str(error))}",
+        flush=True,
+    )
+
+
 def install(declared: Iterable[str]) -> None:
     """Switch on the status categories among ``declared`` after FMPy instantiates an FMI 2.0 FMU.
 
@@ -46,8 +63,8 @@ def install(declared: Iterable[str]) -> None:
         if _selected:
             try:
                 self.setDebugLogging(True, _selected)
-            except FMICallException:
-                pass  # the FMU refused: run with logging off, as before
+            except FMICallException as error:
+                _report_refusal(error)  # the FMU refused: run with logging off
         return result
 
     setattr(instantiate, _INSTALLED_MARK, True)

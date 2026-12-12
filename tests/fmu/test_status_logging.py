@@ -59,7 +59,7 @@ def test_no_status_category_never_calls_set_debug_logging(monkeypatch: pytest.Mo
     assert calls == ["instantiate"]
 
 
-def test_failing_set_debug_logging_leaves_the_run_going(monkeypatch: pytest.MonkeyPatch):
+def _refused_note(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> tuple[list, str]:
     from fmpy.fmi1 import FMICallException
     from fmpy.fmi2 import _FMU2
 
@@ -67,9 +67,33 @@ def test_failing_set_debug_logging_leaves_the_run_going(monkeypatch: pytest.Monk
         raise FMICallException("fmi2SetDebugLogging", 3)
 
     calls = _stub_fmu(monkeypatch, refuse)
-    status_logging.install(["logStatusFatal"])
+    status_logging.install(["logStatusFatal", "logStatusError"])
     _FMU2.instantiate(_FMU2.__new__(_FMU2))
+    return calls, capsys.readouterr().out
+
+
+def test_failing_set_debug_logging_leaves_the_run_going_and_prints_one_note(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    calls, out = _refused_note(monkeypatch, capsys)
     assert calls == ["instantiate"]
+    lines = out.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("FMI | note | setDebugLogging | ")
+    assert "logStatusFatal, logStatusError" in lines[0]
+    assert "fmi2SetDebugLogging failed with status 3" in lines[0]
+
+
+def test_refusal_note_is_in_failure_diagnostics_but_not_in_warnings(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    from mtools.internal.fmu.diagnostics import (failure_diagnostics,
+                                                 warning_entries)
+
+    _, out = _refused_note(monkeypatch, capsys)
+    output = out + "mtools-fmu-exception | RuntimeError: boom\n"
+    assert out.strip() in failure_diagnostics(output).splitlines()
+    assert warning_entries(out) == []
 
 
 @pytest.mark.parametrize("fmi_version, name", [("2.0", "Dahlquist"), ("3.0", "Dahlquist"), ("2.0", "BouncingBall")])

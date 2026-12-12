@@ -115,7 +115,7 @@ A `SimulationError` lists, in order of occurrence:
 3. the first failed FMI call, for example `fmi2GetDerivatives failed with status 3 (error)`;
 4. the exception that ended the run.
 
-The failed call can appear twice, once on its own line and once inside the final exception. For FMI 2.0 FMUs, mtools switches on the `logStatusWarning`, `logStatusDiscard`, `logStatusError`, `logStatusFatal` and `logStatusPending` debug-logging categories that the FMU declares, so OMC FMUs report their warnings. FMI 3.0 logging is left as FMPy sets it. A successful run logs one WARNING with the FMU's warning-level messages and the `LOG_ASSERT`, warning and error entries an OMC-exported FMU printed.
+The failed call can appear twice, once on its own line and once inside the final exception. For FMI 2.0 FMUs, mtools switches on the `logStatusWarning`, `logStatusDiscard`, `logStatusError`, `logStatusFatal` and `logStatusPending` debug-logging categories that the FMU declares, so OMC FMUs report their warnings. If the FMU refuses `setDebugLogging`, the run continues with logging off and the child prints one `FMI | note | setDebugLogging | ...` line naming the categories and the error; a failed run lists it in the diagnostics, a successful run does not warn about it. FMI 3.0 logging is left as FMPy sets it. A successful run logs one WARNING with the FMU's warning-level messages and the `LOG_ASSERT`, warning and error entries an OMC-exported FMU printed.
 
 ## Caching
 
