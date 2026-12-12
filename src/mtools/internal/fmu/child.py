@@ -26,6 +26,8 @@ PARTIAL_FILE_NAME = "partial.npy"
 EXCEPTION_PREFIX = "mtools-fmu-exception | "
 #: The prefix of each message the child's FMI logger prints: ``FMI | <status> | <category> | <message>``.
 FMI_PREFIX = "FMI | "
+#: The prefix of the note the child prints when an FMU refuses ``setDebugLogging``; it is not a failed FMI call.
+LOGGING_REFUSED_PREFIX = f"{FMI_PREFIX}note | setDebugLogging | "
 #: FMPy's own default solver, what a Co-Simulation run (``solver=None``) passes.
 FMPY_DEFAULT_SOLVER = "CVode"
 
@@ -51,6 +53,19 @@ def _log_fmi_message(_environment: Any, _instance: Any, status: int, category: b
         name = _STATUS_NAMES[status] if status < len(_STATUS_NAMES) else str(status)
         text = _one_line(message.decode("utf-8", "replace"))
         print(f"{FMI_PREFIX}{name} | {category.decode('utf-8', 'replace')} | {text}", flush=True)
+
+
+def report_refused_logging(categories: list[str], error: Exception) -> None:
+    """Print one ``FMI | note | ...`` line saying the FMU refused ``setDebugLogging``.
+
+    The note has status ``note``, so a failed run's diagnostics list it but a successful run's
+    warnings do not.
+    """
+    print(
+        f"{LOGGING_REFUSED_PREFIX}FMU refused logging for {', '.join(categories)}; "
+        f"FMI status messages are off: {_one_line(str(error))}",
+        flush=True,
+    )
 
 
 class _PartialSaver:
@@ -101,7 +116,7 @@ def _run(directory: Path) -> int:
     request = RunRequest.read(directory)
     fmpy.extract(request.fmu_path, unzipdir=request.unzip_dir)
     description = fmpy.read_model_description(request.unzip_dir, validate=False)
-    status_logging.install(category.name for category in description.logCategories)
+    status_logging.install((category.name for category in description.logCategories), report_refused_logging)
     if request.fmi_type == "ModelExchange":
         indicator_guard.install()
     if request.cvode_guard:

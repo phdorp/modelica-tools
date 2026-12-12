@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from mtools.errors import SimulationError
-from mtools.internal.fmu import status_logging
+from mtools.internal.fmu import child, status_logging
 from mtools.internal.fmu.status_logging import status_categories
 from tests.fmu.helpers import reference_fmu, simulate_exported, simulate_given
 
@@ -20,6 +20,10 @@ def test_only_declared_status_categories_are_selected():
 def test_no_status_category_leaves_logging_unchanged():
     assert status_categories(["logAll", "logEvents"]) == []
     assert status_categories([]) == []
+
+
+def _ignore(*_: Any) -> None:
+    """A report callback for tests that don't expect a refusal."""
 
 
 def _stub_fmu(monkeypatch: pytest.MonkeyPatch, set_debug_logging: Callable[..., Any]) -> list:
@@ -37,8 +41,8 @@ def test_install_sets_debug_logging_after_instantiate_and_is_idempotent(monkeypa
     from fmpy.fmi2 import _FMU2
 
     calls = _stub_fmu(monkeypatch, lambda self, on, cats: calls.append((on, list(cats))))
-    status_logging.install(["logAll", "logStatusFatal"])
-    status_logging.install(["logStatusFatal", "logStatusError"])
+    status_logging.install(["logAll", "logStatusFatal"], _ignore)
+    status_logging.install(["logStatusFatal", "logStatusError"], _ignore)
     _FMU2.instantiate(_FMU2.__new__(_FMU2))
     assert calls == ["instantiate", (True, ["logStatusFatal", "logStatusError"])]
 
@@ -54,7 +58,7 @@ def test_no_status_category_never_calls_set_debug_logging(monkeypatch: pytest.Mo
     from fmpy.fmi2 import _FMU2
 
     calls = _stub_fmu(monkeypatch, lambda self, on, cats: calls.append("setDebugLogging"))
-    status_logging.install(["logAll"])
+    status_logging.install(["logAll"], _ignore)
     _FMU2.instantiate(_FMU2.__new__(_FMU2))
     assert calls == ["instantiate"]
 
@@ -67,7 +71,7 @@ def _refused_note(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
         raise FMICallException("fmi2SetDebugLogging", 3)
 
     calls = _stub_fmu(monkeypatch, refuse)
-    status_logging.install(["logStatusFatal", "logStatusError"])
+    status_logging.install(["logStatusFatal", "logStatusError"], child.report_refused_logging)
     _FMU2.instantiate(_FMU2.__new__(_FMU2))
     return calls, capsys.readouterr().out
 
@@ -108,3 +112,15 @@ def test_model_exchange_run_of_an_omc_fmu_reports_its_status_messages():
         simulate_exported("FmuTests.SqrtFails", fmu_type="me")
     prefix = "FMI | warning | logStatusWarning | The following assertion has been violated at time"
     assert any(line.startswith(prefix) for line in error.value.diagnostics.splitlines())
+
+
+def test_refusal_note_is_not_taken_for_the_failed_fmi_call(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    from mtools.internal.fmu.diagnostics import failure_diagnostics
+
+    _, note = _refused_note(monkeypatch, capsys)
+    real = "fmi2GetDerivatives failed with status 3 (error)"
+    lines = failure_diagnostics(f"{note}{real}\nmtools-fmu-exception | FMICallException: {real}.\n").splitlines()
+    assert note.strip() in lines
+    assert real in lines

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 
-from mtools.internal.fmu.child import EXCEPTION_PREFIX, FMI_PREFIX
+from mtools.internal.fmu.child import (EXCEPTION_PREFIX, FMI_PREFIX,
+                                       LOGGING_REFUSED_PREFIX)
 from mtools.internal.omc.run_diagnostics import log_entries, notable_entries
 
 #: The first failed FMI call, which FMPy reports in an exception or an "Exception ignored" traceback.
@@ -34,7 +35,7 @@ def failure_diagnostics(output: str) -> str:
     text_run: list[str] = []  # lines that may be LOG_* entries, until the next FMI line, exception or failed call
     call_found = False
     for line in lines:
-        failed_call = None if call_found else _FAILED_CALL.search(line)
+        failed_call = None if call_found or line.startswith(LOGGING_REFUSED_PREFIX) else _FAILED_CALL.search(line)
         is_fmi = line.startswith(FMI_PREFIX)
         is_exception = line.startswith(EXCEPTION_PREFIX)
         if not (is_fmi or is_exception or failed_call):
