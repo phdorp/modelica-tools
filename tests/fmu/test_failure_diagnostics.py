@@ -137,7 +137,9 @@ def _dahlquist_request(directory: Path) -> Path:
     return directory
 
 
-def test_child_reports_the_exception_that_ended_the_run_as_its_last_line(tmp_path, monkeypatch, capsys):
+def test_child_reports_the_exception_that_ended_the_run_as_its_last_line(
+    unwrapped_fmpy, tmp_path, monkeypatch, capsys
+):
     def failing(request: RunRequest, description: object, saver: object) -> None:
         raise RuntimeError("boom\nagain")
 
@@ -147,7 +149,7 @@ def test_child_reports_the_exception_that_ended_the_run_as_its_last_line(tmp_pat
     assert capsys.readouterr().out.splitlines()[-1] == "mtools-fmu-exception | RuntimeError: boom again"
 
 
-def test_failing_partial_save_keeps_the_run_exception(tmp_path, monkeypatch, capsys):
+def test_failing_partial_save_keeps_the_run_exception(unwrapped_fmpy, tmp_path, monkeypatch, capsys):
     def failing(request: RunRequest, description: object, saver: child._PartialSaver) -> None:
         saver(0.1, object())  # a step was recorded, so the failure path saves
         raise RuntimeError("the run failed")

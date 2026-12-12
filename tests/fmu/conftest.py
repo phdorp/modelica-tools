@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from mtools.internal.fmu import cvode_guard, indicator_guard, status_logging
 from mtools.internal.omc import build, workdir
 from mtools.internal.omc.config import BuildConfig, FmuExportConfig
 from tests.fmu.fmu_models import MODEL_PATH
@@ -42,3 +43,30 @@ def fresh_work_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pyte
     """An empty work directory (no cached builds) for this test alone; INFO logs captured."""
     monkeypatch.setenv(workdir.WORK_DIR_VARIABLE, str(tmp_path / "work"))
     caplog.set_level(logging.INFO)
+
+
+@pytest.fixture
+def unwrapped_fmpy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo the wrappers an in-process ``child.main`` installs on FMPy, and restore them at teardown.
+
+    The child installs its guards and status logging process-wide and never removes them, so
+    without this fixture one in-process child would leave them on for every later test on the
+    worker, and a test of an unguarded run would silently be guarded.
+    """
+    import fmpy.fmi2
+    import fmpy.fmi3
+    import fmpy.sundials
+
+    marks = (indicator_guard._INSTALLED_MARK, status_logging._INSTALLED_MARK, cvode_guard._INSTALLED_MARK)
+    for owner, name in (
+        (fmpy.fmi2.FMU2Model, "getEventIndicators"),
+        (fmpy.fmi3.FMU3Model, "getEventIndicators"),
+        (fmpy.fmi2._FMU2, "instantiate"),
+        (fmpy.sundials.CVodeSolver, "step"),
+    ):
+        method = getattr(owner, name)
+        while any(getattr(method, mark, False) for mark in marks):
+            method = method.__wrapped__
+        monkeypatch.setattr(owner, name, method)
+    monkeypatch.setattr(status_logging, "_selected", [])
+    monkeypatch.setattr(status_logging, "_reporter", [])

@@ -3,7 +3,6 @@
 import sys
 import xml.etree.ElementTree as ET
 
-import fmpy
 import hydra_zen
 import numpy as np
 import pytest
@@ -14,7 +13,7 @@ from mtools import sim_tools
 from mtools.errors import ConfigError
 from mtools.hydra_registry import HydraZenRegistry
 from mtools.internal import run_config
-from mtools.internal.fmu import child, status_logging
+from mtools.internal.fmu import child
 from mtools.internal.fmu.request import RunRequest
 from mtools.internal.omc.workdir import KEEP_RUNS_VARIABLE, WORK_DIR_VARIABLE
 from mtools.session_config import FmuFile, RunSettings, SimulationRun
@@ -49,11 +48,7 @@ def test_a_run_reads_the_model_description_once(monkeypatch):
     assert len(reads) == 1
 
 
-def test_the_child_reads_the_model_description_once(tmp_path, monkeypatch):
-    # The child installs its wrappers process-wide; restore everything it wraps at teardown.
-    monkeypatch.setattr(fmpy.fmi2.FMU2Model, "getEventIndicators", fmpy.fmi2.FMU2Model.getEventIndicators)
-    monkeypatch.setattr(fmpy.fmi2._FMU2, "instantiate", fmpy.fmi2._FMU2.instantiate)
-    monkeypatch.setattr(status_logging, "_selected", [])
+def test_the_child_reads_the_model_description_once(unwrapped_fmpy, tmp_path, monkeypatch):
     RunRequest(
         fmu_path=str(reference_fmu("Dahlquist")),
         unzip_dir=str(tmp_path / "fmu"),

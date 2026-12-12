@@ -2,6 +2,7 @@
 and FMI 3.0 Model Exchange FMUs, and wraps each method once."""
 
 import ctypes
+import functools
 import inspect
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ import fmpy.fmi3
 import numpy as np
 import pytest
 
-from mtools.internal.fmu import child, indicator_guard, status_logging
+from mtools.internal.fmu import child, indicator_guard
 from mtools.internal.fmu.request import RunRequest
 from tests.fmu.helpers import reference_fmu
 
@@ -35,11 +36,10 @@ def test_fmi3_get_event_indicators_signature_is_unchanged():
 
 
 @pytest.fixture(params=MODEL_CLASSES)
-def model_class(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """An FMPy Model Exchange class whose ``getEventIndicators`` monkeypatch restores at teardown."""
-    cls = request.param
-    monkeypatch.setattr(cls, "getEventIndicators", cls.getEventIndicators)
-    return cls
+def model_class(request: pytest.FixtureRequest, unwrapped_fmpy: None) -> Any:
+    """An FMPy Model Exchange class. ``install`` wraps both classes, and ``unwrapped_fmpy``
+    restores both at teardown."""
+    return request.param
 
 
 @pytest.fixture
@@ -124,31 +124,35 @@ def _unguarded_result(request: RunRequest) -> Any:
     )
 
 
+@pytest.fixture
+def indicators_reaching_the_fmu(monkeypatch: pytest.MonkeyPatch) -> list[list[float]]:
+    """Record the indicator buffer as each ``fmi3GetEventIndicators`` call hands it to the FMU."""
+    real = fmpy.fmi3._FMU3.fmi3GetEventIndicators
+    buffers: list[list[float]] = []
+
+    @functools.wraps(real)  # FMPy derives the C argument types from the method's annotations
+    def recording(self: Any, instance: Any, z: Any, nz: int) -> Any:
+        buffers.append([z[index] for index in range(nz)])
+        return real(self, instance, z, nz)
+
+    monkeypatch.setattr(fmpy.fmi3._FMU3, "fmi3GetEventIndicators", recording)
+    return buffers
+
+
 @pytest.mark.parametrize("solver", ["CVode", "Euler"])
 def test_fmi3_model_exchange_run_is_guarded_and_unchanged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, solver: str
+    unwrapped_fmpy: None, indicators_reaching_the_fmu: list[list[float]], tmp_path: Path, solver: str
 ) -> None:
-    # The child installs its guards process-wide; restore everything it wraps at teardown.
-    monkeypatch.setattr(fmpy.fmi2.FMU2Model, "getEventIndicators", fmpy.fmi2.FMU2Model.getEventIndicators)
-    monkeypatch.setattr(fmpy.fmi2._FMU2, "instantiate", fmpy.fmi2._FMU2.instantiate)
-    monkeypatch.setattr(status_logging, "_selected", [])
     expected = _unguarded_result(_bouncing_ball_request(tmp_path / "unguarded", solver))
-
-    real = fmpy.fmi3.FMU3Model.getEventIndicators
-    buffers_on_entry: list[list[float]] = []
-
-    def recording(self: Any, z: Any, nz: int) -> Any:
-        buffers_on_entry.append([z[index] for index in range(nz)])
-        return real(self, z, nz)
-
-    monkeypatch.setattr(fmpy.fmi3.FMU3Model, "getEventIndicators", recording)
+    # Both solvers hand earlier indicator values back in, so a zero-only baseline would mean it was guarded.
+    assert any(buffer != [0.0] for buffer in indicators_reaching_the_fmu), "the baseline run was guarded"
+    indicators_reaching_the_fmu.clear()
     directory = tmp_path / "guarded"
     _bouncing_ball_request(directory, solver)
 
     assert child.main([str(directory)]) == 0
 
-    # Euler hands FMPy's last indicator values back in, so only the guard makes them zero.
-    assert buffers_on_entry and all(buffer == [0.0] for buffer in buffers_on_entry)
+    assert indicators_reaching_the_fmu and all(buffer == [0.0] for buffer in indicators_reaching_the_fmu)
     result = np.load(directory / child.RESULT_FILE_NAME)
     for name in ("time", "h", "v"):
         np.testing.assert_array_equal(result[name], expected[name])
