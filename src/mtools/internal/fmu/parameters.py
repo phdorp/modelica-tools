@@ -85,8 +85,9 @@ def start_values(
         to_fmu: Translates an experiment name to the FMU's name.
         exported: Whether the FMU was exported by this run.
         on_variant: Whether the parameters are set on a variant FMU built for build-time
-            parameters. A name ``variables`` lacks then isn't a problem: the variant may
-            list it, and its model description checks it.
+            parameters. Then only the values' types are checked: a build-time value may add
+            a name ``variables`` lacks or make a variable settable, so the variant's model
+            description checks names and settability.
 
     Returns:
         The start values by FMU name and the problems by config path.
@@ -119,7 +120,8 @@ def _add_start_values(
 ) -> list[str]:
     """Add the start values of ``key`` to ``values`` by FMU name; return why they can't be set.
 
-    A name ``variables`` lacks is unknown unless the values are set ``on_variant``."""
+    A name ``variables`` lacks is unknown, and a variable a run can't set is fixed,
+    unless the values are set ``on_variant``."""
     variable = variables.get(to_fmu(key))
     if variable is not None and is_array_like(value):
         return [f"expected {_expectation(variable)}, got {value!r}"]
@@ -135,7 +137,7 @@ def _add_start_values(
         fmu_name = to_fmu(name)
         if fmu_name not in variables:
             continue
-        problem = _check(variables[fmu_name], element, model_name, exported)
+        problem = _check(variables[fmu_name], element, model_name, exported, on_variant)
         if problem is None:
             values[fmu_name] = _converted(variables[fmu_name], element)
         else:
@@ -205,9 +207,10 @@ def _is_build_time(variable: FmuVariable | None, build_variable: Variable | None
     return fixed_at_build(build_variable)
 
 
-def _check(variable: FmuVariable, value: Any, model_name: str, exported: bool) -> str | None:
-    """Return why ``value`` can't be set on ``variable``, or ``None``."""
-    if not is_settable(variable):
+def _check(variable: FmuVariable, value: Any, model_name: str, exported: bool, on_variant: bool) -> str | None:
+    """Return why ``value`` can't be set on ``variable``, or ``None``. With ``on_variant``,
+    only its type is checked."""
+    if not on_variant and not is_settable(variable):
         state = variable.variability if variable.causality == "local" else variable.causality
         fixed = f"'{model_name}' parameter '{variable.name}' is fixed in the FMU ({state})"
         return fixed if exported else f"{fixed}; a given FMU can't be rebuilt"

@@ -101,6 +101,17 @@ package FmuTests "Models the FMU tests export and run"
     der(x) = 1;
   end ConditionalParameter;
 
+  model StateFixedAtBuild "Whether a run can set x's start value depends on a build-time Boolean"
+    parameter Boolean initFixed = false annotation(Evaluate = true);
+    Real x(start = 1, fixed = initFixed);
+  initial equation
+    if not initFixed then
+      x = 0;
+    end if;
+  equation
+    der(x) = -x;
+  end StateFixedAtBuild;
+
   model Segfault "Raises SIGSEGV once time passes 0.5"
     function crash
       input Real t;

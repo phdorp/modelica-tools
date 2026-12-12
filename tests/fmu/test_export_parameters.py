@@ -26,16 +26,28 @@ def test_other_parameters_are_checked_against_the_variant():
     assert list(result.loc[0, ["y[1]", "y[2]", "y[3]"]]) == pytest.approx([1.0, 2.0, 3.0])
 
 
-def test_run_time_problems_are_reported_with_a_build_time_parameter_before_any_variant(fresh_work_dir, caplog):
+def test_type_problems_are_reported_with_a_build_time_parameter_before_any_variant(fresh_work_dir, caplog):
     # y0[3] exists only in the variant with n=3, so only the wrong-typed y0[2] is a problem.
     with pytest.raises(ConfigError) as error:
-        simulate_exported(MODEL, parameters={"n": 3, "y0": [1.0, "a", 3.0], "der(y[1])": 1.0})
-    assert error.value.diagnostics.splitlines() == [
-        "settings.parameters.y0: expected a Real, got 'a'",
-        "settings.parameters.der(y[1]): 'FmuTests.BuildTime' parameter 'der(y[1])' is fixed in the FMU (continuous)",
-    ]
+        simulate_exported(MODEL, parameters={"n": 3, "y0": [1.0, "a", 3.0]})
+    assert error.value.diagnostics == "settings.parameters.y0: expected a Real, got 'a'"
     assert [m.split(" ")[0] for m in build_messages(caplog)] == ["Built"]
     assert "Building a variant" not in caplog.text
+
+
+def test_fixed_variable_with_a_build_time_parameter_is_reported_by_the_variant(fresh_work_dir, caplog):
+    with pytest.raises(ConfigError) as error:
+        simulate_exported(MODEL, parameters={"n": 3, "der(y[1])": 1.0})
+    assert error.value.diagnostics == (
+        "settings.parameters.der(y[1]): 'FmuTests.BuildTime' parameter 'der(y[1])' is fixed in the FMU (continuous)"
+    )
+    assert [m.split(" ")[0] for m in build_messages(caplog)] == ["Built", "Built"]
+
+
+def test_start_value_a_build_time_parameter_makes_settable_is_set_on_the_variant():
+    model = "FmuTests.StateFixedAtBuild"
+    result = simulate_exported(model, parameters={"initFixed": True, "x": 2.0})[model]
+    assert result["x"].iloc[0] == pytest.approx(2.0)
 
 
 def test_unknown_name_with_a_build_time_parameter_is_reported_by_the_variant(fresh_work_dir, caplog):

@@ -128,8 +128,8 @@ def resolve(
     else:
         run_parameters = flatten_parameters(settings.parameters)
     # With build-time parameters, the run-time ones are set on the variant FMU, not on the plain
-    # export. They are checked here first, except for names the plain export lacks: the variant's
-    # model description checks those.
+    # export. Only their types are checked here; a build-time value may add a name or make a
+    # variable settable, so the variant's model description checks names and settability.
     values, run_problems = start_values(
         run_parameters,
         variables,
