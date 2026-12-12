@@ -7,7 +7,7 @@ import pytest
 
 from mtools.errors import SimulationError, SimulationTimeout
 from mtools.internal.fmu import child, runner
-from mtools.internal.fmu.resolve import ResolvedRun
+from mtools.internal.fmu.resolve import Column, ResolvedRun
 from mtools.internal.omc.config import RunSettings
 from mtools.internal.omc.process import ProcessResult
 from tests.fmu.helpers import simulate_exported, simulate_given
@@ -53,8 +53,7 @@ RUN = ResolvedRun(
     tolerance=1e-6,
     solver="CVode",
     start_values={},
-    columns={"x": "x"},
-    column_types={"x": "Real"},
+    columns={"x": Column("x", "Real")},
     cvode_guard=True,
     build_values={},
 )

@@ -16,7 +16,7 @@ def to_frame(array: np.ndarray, run: ResolvedRun) -> pd.DataFrame:
     """Return ``time``, then ``run.columns`` in their order, under their result names."""
     columns = {"time": array["time"].astype(np.float64)}
     for fmu_name, column in run.columns.items():
-        columns[column] = cast_column(column, array[fmu_name], run.column_types[fmu_name], run.model_name)
+        columns[column.name] = cast_column(column.name, array[fmu_name], column.fmi_type, run.model_name)
     return pd.DataFrame(columns)
 
 

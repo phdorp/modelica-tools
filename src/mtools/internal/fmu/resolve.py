@@ -33,6 +33,19 @@ DROPPED_TYPES = frozenset({"String", "Binary"})
 
 
 @dataclass(frozen=True)
+class Column:
+    """One result column of an FMU run.
+
+    Attributes:
+        name: The column's name in the result, after the name map.
+        fmi_type: The variable's FMI type name (``Real``, ``Int32``, ...).
+    """
+
+    name: str
+    fmi_type: str
+
+
+@dataclass(frozen=True)
 class ResolvedRun:
     """Everything one FMU run needs, with every default filled in.
 
@@ -45,9 +58,7 @@ class ResolvedRun:
         tolerance: Relative tolerance.
         solver: FMPy's solver name, ``"CVode"`` or ``"Euler"``; ``None`` for Co-Simulation.
         start_values: Start values by FMU name, set once before initialisation.
-        columns: FMU name to result column name, in model-description order, without ``time``.
-        column_types: FMU name to its FMI type name (``Real``, ``Int32``, ...), for the
-            same variables as ``columns``.
+        columns: FMU name to its result column, in model-description order, without ``time``.
         cvode_guard: Whether the child guards CVODE's steps.
         build_values: Modifier text by key of the requested parameters OMC fixed while
             exporting the FMU. When set, the run needs a variant FMU with them fixed, and
@@ -62,8 +73,7 @@ class ResolvedRun:
     tolerance: float
     solver: str | None
     start_values: Mapping[str, Any]
-    columns: Mapping[str, str]
-    column_types: Mapping[str, str]
+    columns: Mapping[str, Column]
     cvode_guard: bool
     build_values: Mapping[str, str]
 
@@ -131,8 +141,7 @@ def resolve(
         tolerance=_first(settings.tolerance, description.tolerance, DEFAULT_TOLERANCE),
         solver=solver,
         start_values=values,
-        columns={variable.name: experiment_name(variable.name) for variable in kept},
-        column_types={variable.name: variable.type for variable in kept},
+        columns={variable.name: Column(experiment_name(variable.name), variable.type) for variable in kept},
         cvode_guard=resolved_type == "me" and solver == "CVode",
         build_values=build_values,
     )
