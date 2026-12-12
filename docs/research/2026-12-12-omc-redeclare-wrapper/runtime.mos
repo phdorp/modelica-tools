@@ -1,0 +1,9 @@
+// Run from a scratch directory: omc <this dir>/runtime.mos  (set R to the path of R.mo)
+// Builds the composed wrapper V (C target) and an ADR 0001-style variant V2 on top of it.
+setCommandLineOptions("--simCodeTarget=C -q"); getErrorString();
+loadFile(getEnvironmentVar("R")); getErrorString();
+ok := loadString("model V extends R.Top(a(redeclare R.C2 c(redeclare R.FilterB filter), redeclare model M = R.C3, redeclare package P = R.PB)); end V;");
+print(getErrorString());
+result := buildModel(V, fileNamePrefix="V"); print(result[1] + "\n" + getErrorString());
+ok := loadString("model V2 extends V(a.m.n = 4); end V2;");
+result := buildModel(V2, fileNamePrefix="V2"); print(result[1] + "\n" + getErrorString());

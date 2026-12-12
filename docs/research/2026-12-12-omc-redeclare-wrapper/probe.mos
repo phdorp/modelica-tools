@@ -1,0 +1,50 @@
+// Run from this directory: omc probe.mos
+// Each case loads a wrapper "model V<i> extends <top>(<modifiers>)" the way mtools does
+// (loadString after loading the sources), then instantiates it with the default new frontend.
+loadFile("R.mo"); loadFile("F.mo"); getErrorString();
+cases := {
+  "R.Top(a(redeclare R.C2 c))",
+  "R.Top(redeclare R.C2 a.c)",
+  "R.Top(a(redeclare model M = R.C2))",
+  "R.Top(redeclare model a.M = R.C2)",
+  "R.Top(a(redeclare package P = R.PB))",
+  "R.Top(a(redeclare R.C2 c(redeclare R.FilterB filter)))",
+  "R.Top(a(redeclare model M = R.C2(redeclare R.FilterB filter(gain = 3))))",
+  "R.Top(a(redeclare R.C2 u))",
+  "R.Top(a(redeclare R.C2 c(k = 3, onlyC2 = 9)))",
+  "R.Top(a(redeclare R.C2 u(k = 3, onlyC2 = 9)))",
+  "R.Top(a(redeclare R.C2 c, c.k = 3))",
+  "R.Top(a(redeclare R.C2 c, c(k = 3)))",
+  "R.Top(a(redeclare R.C2 c), a.c.k = 3)",
+  "R.Top(a.c.k = 3, a(redeclare R.C2 c))",
+  "R.Top(a(redeclare R.C2 u), a.u.k = 3)",
+  "R.Top(a(redeclare R.C2 c(redeclare R.FilterB filter, filter.T = 3)))",
+  "R.Top(a(redeclare R.C2 c(redeclare R.FilterB filter(T = 3), k = 2)))",
+  "R.Top(a(redeclare R.C2 c), a.kA = 7)",
+  "R.Top(a(redeclare model M = R.C2), a.m.onlyC2 = 9)",
+  "R.Top(a(redeclare R.C2 nope))",
+  "R.Top(b(redeclare R.C2 c))",
+  "R.Top(a(redeclare model Nope = R.C2))",
+  "R.Top(a(redeclare R.C2 fixedC))",
+  "R.Top(a(redeclare R.Nope c))",
+  "R.Top(a(redeclare model M = R.Nope))",
+  "R.Top(a(redeclare package P = R.Nope))",
+  "R.Top(a(redeclare model NR = R.C2))",
+  "R.Top(a(redeclare R.C2 fin))",
+  "F.TopF(b(redeclare R.C2 c))",
+  "F.TopF2(b(redeclare R.C2 c))",
+  "F.TopF(b(redeclare model FM = R.C2))",
+  "F.TopF(b(redeclare R.C2 fc))"
+};
+for i in 1:size(cases, 1) loop
+  name := "V" + String(i);
+  print("\n===== case " + String(i) + ": model " + name + " extends " + cases[i] + "\n");
+  ok := loadString("model " + name + " extends " + cases[i] + "; end " + name + ";");
+  err := getErrorString();
+  print("loadString: " + String(ok) + "\n" + err);
+  if ok then
+    flat := instantiateModel(stringTypeName(name));
+    err := getErrorString();
+    print(flat + err);
+  end if;
+end for;
