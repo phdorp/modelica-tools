@@ -56,7 +56,7 @@ An experiment written once runs against an FMU through FMPy, in the single-model
 19. As a test author, I want Model Exchange runs to accept only `cvode` and `euler` and reject any other solver with a `ConfigError`, so that no solver is silently substituted.
 20. As a test author, I want a Co-Simulation run with an explicit `solver` to WARN that the FMU's built-in solver runs instead, so that a forced Co-Simulation doesn't fail the test.
 21. As a test author, I want a Co-Simulation interval that can't reach `stop_time` on an FMU with a fixed communication step to be a `ConfigError`, so that a run never silently stops early.
-22. As a test author, I want `variable_filter` to keep its meaning, matched against the experiment's names, so that one regex works on both sides of a reference test.
+22. As a test author, I want `variable_filter` to keep its meaning, matched against the experiment's names, so that one regex works on both sides of a reference test (for patterns both engines read alike).
 23. As a test author, I want FMU results as DataFrames with native column types (`float64`, `int64`, `bool`) and without parameter columns, so that `save_solutions`, `load_solution` and the plotting tool work unchanged.
 24. As a test author, I want an OMC-exported Model Exchange FMU with `sample()` events to run with CVODE at any output interval, so that FMPy's "tout too close" defect doesn't fail my tests.
 
@@ -124,7 +124,7 @@ The same rules apply to given and exported FMUs unless stated. Every value is ch
 - **Solver, Model Exchange.** `"cvode"` (the default when unset) or `"euler"`, mapped to FMPy's `CVode` / `Euler`. Any other name is a `ConfigError`. The model's `__OpenModelica_simulationFlags` solver isn't consulted. Euler steps once per output interval.
 - **Solver and tolerance, Co-Simulation.** An explicit `solver` logs a WARNING that the FMU's built-in solver runs instead. `tolerance` goes to the FMU through `setupExperiment`, without a warning; OMC's Co-Simulation FMUs ignore it.
 - **Interval, Co-Simulation.** If the interval doesn't divide `stop_time − start_time` and the FMU lacks `canHandleVariableCommunicationStepSize`, it's a `ConfigError`.
-- **`variable_filter`.** An OMC regex, full match, `time` always kept, matched against the experiment's names (after the name map).
+- **`variable_filter`.** For FMU runs, a Python `re` regular expression that must match the whole name (`re.fullmatch`), `time` always kept, matched against the experiment's names (after the name map). OMC-specific regex syntax such as POSIX classes (`[[:alpha:]]`) isn't supported there; native runs keep the OMC regex.
 - **`emit_protected`.** Exported FMU: applied at export and part of the cache key. Given FMU: no effect, with a WARNING when `True`.
 - **`abort_on_chattering`.** No effect and no warning, as on Cpp.
 - **`timeout`.** See Running.
