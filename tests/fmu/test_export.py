@@ -67,7 +67,8 @@ def test_export_without_cmake_is_a_config_error(monkeypatch, caplog):
 
     assert raised.value.diagnostics == (
         "build.fmu: no 'cmake' on PATH; OMC's FMU export calls the first 'cmake' on PATH."
-        " Installing modelica-tools[fmu] provides one in the venv (FMPy depends on cmake)"
+        " modelica-tools[fmu] installs one in the venv's bin/ (FMPy depends on cmake),"
+        " which is on PATH only under 'uv run' or in an activated venv"
     )
     assert build_messages(caplog) == []
 
