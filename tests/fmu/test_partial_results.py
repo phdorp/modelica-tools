@@ -30,6 +30,16 @@ def test_partial_result_after_a_timeout():
     assert partial is not None and partial["time"].iloc[-1] <= 0.51
 
 
+def test_no_partial_result_when_a_hang_is_killed_before_the_first_save():
+    # `Hang` runs its fast steps well inside one `save_every` interval and then loops forever, so the
+    # killed child saved nothing. The unit tests below catch regressions of the saver and of `runner._run`;
+    # this test covers the integration path through a real child.
+    simulate_exported("FmuTests.Hang", stop_time=0.1)  # export first, outside the timed run
+    with pytest.raises(SimulationTimeout, match=r"^Simulation of 'FmuTests.Hang' timed out after 2 s") as error:
+        simulate_exported("FmuTests.Hang", timeout=2)
+    assert error.value.partial_result is None
+
+
 class _Recorder:
     """Stands in for FMPy's ``Recorder``: its ``result()`` holds one row."""
 
