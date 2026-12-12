@@ -29,30 +29,28 @@ def failure_diagnostics(output: str) -> str:
     OMC-exported FMU, the first failed FMI call and the exception that ended the run;
     Python tracebacks are dropped. Falls back to the non-empty raw lines when nothing matched.
     """
+    lines = [raw_line.rstrip() for raw_line in output.splitlines()]
     entries: list[str] = []
-    unclaimed: list[str] = []  # lines that may be LOG_* entries, until the next FMI line or exception
+    text_run: list[str] = []  # lines that may be LOG_* entries, until the next FMI line, exception or failed call
     call_found = False
-
-    def flush() -> None:
-        entries.extend(log_entries("\n".join(unclaimed)))
-        unclaimed.clear()
-
-    for raw_line in output.splitlines():
-        line = raw_line.rstrip()
+    for line in lines:
         failed_call = None if call_found else _FAILED_CALL.search(line)
-        if line.startswith(FMI_PREFIX) or line.startswith(EXCEPTION_PREFIX) or failed_call:
-            flush()
+        is_fmi = line.startswith(FMI_PREFIX)
+        is_exception = line.startswith(EXCEPTION_PREFIX)
+        if not (is_fmi or is_exception or failed_call):
+            text_run.append(line)
+            continue
+        entries.extend(log_entries("\n".join(text_run)))
+        text_run = []
         if failed_call:
             call_found = True
             entries.append(failed_call.group(0))
-        if line.startswith(FMI_PREFIX):
+        if is_fmi:
             entries.append(line)
-        elif line.startswith(EXCEPTION_PREFIX):
+        elif is_exception:
             entries.append(line.removeprefix(EXCEPTION_PREFIX))
-        elif not failed_call:
-            unclaimed.append(line)
-    flush()
-    return "\n".join(entries or [line.strip() for line in output.splitlines() if line.strip()])
+    entries.extend(log_entries("\n".join(text_run)))
+    return "\n".join(entries or [line.strip() for line in lines if line.strip()])
 
 
 def warning_entries(output: str) -> list[str]:

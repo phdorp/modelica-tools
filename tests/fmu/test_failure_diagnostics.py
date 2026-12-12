@@ -89,6 +89,14 @@ def test_diagnostics_keep_only_the_first_failed_call_and_drop_tracebacks():
     ]
 
 
+def test_failed_call_inside_an_fmi_logger_line_precedes_that_line():
+    output = "FMI | error | logStatusError | fmi2Step failed with status 3 (error) twice\n"
+    assert failure_diagnostics(output).splitlines() == [
+        "fmi2Step failed with status 3 (error)",
+        "FMI | error | logStatusError | fmi2Step failed with status 3 (error) twice",
+    ]
+
+
 def test_warning_entries_list_fmi_warnings_before_log_entries():
     output = (
         "FMI | warning | logAll | careful\n"
