@@ -74,7 +74,7 @@ def _reject_unknown_fmu_keys(config: DictConfig, build: session_config.FmuFile) 
     ]
     if problems:
         model_name = str(build.model_name or Path(str(build.fmu_path)).stem)
-        raise ConfigError(_HEADER.format(model_name), model_name=model_name, diagnostics="\n".join(problems))
+        raise ConfigError(f"Invalid config for '{model_name}':", model_name=model_name, diagnostics="\n".join(problems))
 
 
 def validate(run: session_config.SimulationRun) -> tuple[backend.BuildConfig, backend.RunSettings]:
