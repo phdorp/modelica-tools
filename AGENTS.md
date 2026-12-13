@@ -8,12 +8,15 @@ The devcontainer installs OpenModelica, Python 3.11, uv, and all dependencies au
 Prefer working inside the devcontainer (`devcontainer up` / `devcontainer exec`).
 Do not install any dependencie unless the devcontainer is unavailable.
 
+The agent skills, role agents and hooks come from the `.claude/skills-src` submodule: run `git submodule update --init` in a fresh clone or worktree.
+
 ## Repository layout
 
 - `src/mtools/` — main package: `session_config.py`, `sim_tools.py`, `hydra_registry.py`, `testing.py`, `errors.py`, and internal helpers in `internal/`.
 - `src/mtools/internal/omc/` — the OpenModelica backend (build, cache, run); reference in `docs/omc-backend.md`.
 - `src/mtools/internal/fmu/` — FMU runs through FMPy (resolve, child process, diagnostics); reference in `docs/fmu-runs.md`.
 - `tests/omc_backend/`, `tests/session_tools/`, `tests/plot_tools/`, `tests/fmu/` — pytest suites; `tests/conftest.py` resets process-wide state between tests.
+- `tests/claude_config/` — checks that `.claude/settings.json` registers the skills submodule's hooks.
 - `examples/` — separate uv workspace member with its own `pyproject.toml`, package, and tests.
 
 ## Development
@@ -57,9 +60,7 @@ uv run isort --check-only src tests examples
 
 ## Agent skills
 
-The skills, the role agents and the hooks come from the `.claude/skills-src` submodule; run `git submodule update --init` in a fresh clone or worktree.
-`.claude/settings.json` registers the collection's hooks; `tests/claude_config/` fails when a submodule bump changes them without the same edit there.
-Two hooks hold work back: `gh pr create` and `gh pr ready` wait for a recorded review (the `finishing-a-development-branch` skill records it), and a subagent dispatch must name a role agent (`.claude/agents/`) or a model.
+Hooks from the skills submodule, registered in `.claude/settings.json`, hold `gh pr create` and `gh pr ready` until a review is recorded, and deny an `Agent` call that names neither a role agent (`.claude/agents/`) nor a model.
 
 ### Issue tracker
 
