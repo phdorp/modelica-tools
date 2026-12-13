@@ -48,14 +48,24 @@ def resolve_slots(
         segments = _segments(path)
         node: Any = instances[model_name]
         for depth, segment in enumerate(segments, start=1):
-            element = _elements(node)[segment]
+            element = _elements(node).get(segment)
+            if element is None:
+                name = node if isinstance(node, str) else node["name"]
+                problems.append(f"build.class_choices.{path}: '{name}' has no element '{segment}'")
+                break
+            restriction = None if element["$kind"] == "component" else element["restriction"]
             prefix = ".".join(segments[:depth])
             if prefix in class_choices:
                 node = instances[class_choices[prefix]]
+                if node is None:
+                    if prefix == path:  # paths below it are skipped: this line covers them
+                        problems.append(f"build.class_choices.{path}: class '{class_choices[path]}' not found")
+                    break
             else:
-                node = element["type" if element["$kind"] == "component" else "baseClass"]
-        restriction = None if element["$kind"] == "component" else element["restriction"]
-        slots[path] = ResolvedSlot(path, class_choices[path], restriction)
+                # A class defined in place has no baseClass: nothing to look into.
+                node = element.get("type" if element["$kind"] == "component" else "baseClass", segment)
+        else:
+            slots[path] = ResolvedSlot(path, class_choices[path], restriction)
     return slots, problems
 
 

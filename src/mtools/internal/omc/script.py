@@ -206,6 +206,13 @@ def parse_output(stdout: str) -> ScriptOutput:
     )
 
 
+def output_after_sections(stdout: str) -> str:
+    """Return what a script printed after its last section marker: where an aborted one says why."""
+    lines = stdout.splitlines()
+    markers = [number for number, line in enumerate(lines) if line.startswith((_BEGIN, _END))]
+    return "\n".join(lines[markers[-1] + 1 :] if markers else lines)
+
+
 def _checked(statement: str, stage: Stage) -> list[str]:
     return [statement, _errors(stage), f"if not ok then exit({int(stage)}); end if;"]
 

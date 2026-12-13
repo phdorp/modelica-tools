@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from mtools.errors import CompileError, TranslationError
+from mtools.errors import CompileError, ConfigError, TranslationError
 from mtools.internal.omc import (cache, composition, diagnostics, run,
                                  variants, workdir)
 from mtools.internal.omc.composition import ResolvedSlot
@@ -18,7 +18,8 @@ from mtools.internal.omc.config import BuildConfig, RunSettings, Target
 from mtools.internal.omc.init_xml import Variable, read_variables
 from mtools.internal.omc.script import (Experiment, LoadedLibrary,
                                         ScriptOutput, Stage, build_script,
-                                        inspection_script, parse_output)
+                                        inspection_script,
+                                        output_after_sections, parse_output)
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +122,7 @@ def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) ->
             variant (see ``Build.simulate``), cached under a key that includes them.
 
     Raises:
+        ConfigError: A ``config.class_choices`` path names no element, or its class doesn't exist.
         TranslationError: OMC failed to set options, load or translate the model.
         CompileError: Compiling or linking the generated code failed.
     """
@@ -168,9 +170,20 @@ def _inspect(config: BuildConfig) -> dict[str, ResolvedSlot]:
         logger.debug("Inspecting class choices of '%s' in %s", config.model_name, directory)
         completed = _run_script(directory, INSPECTION_SCRIPT_NAME)
         output = parse_output(completed.stdout)
-        if completed.returncode != 0:
-            raise _script_error(config, completed, output, directory)
-        slots, _ = composition.resolve_slots(config.model_name, config.class_choices, output.instances)
+        printed = {config.model_name, *config.class_choices.values()} <= output.instances.keys()
+        if completed.returncode != 0 or not printed:  # an aborted script can exit 0
+            # The sections hold whole instance trees, too much to report: keep what came after them.
+            stdout = output_after_sections(completed.stdout)
+            raise _script_error(config, completed, stdout, output, directory)
+        if output.instances[config.model_name] is None:
+            return {}  # no such model: the build fails on it with its own error
+        slots, problems = composition.resolve_slots(config.model_name, config.class_choices, output.instances)
+        if problems:
+            raise ConfigError(
+                f"Invalid config for '{config.model_name}':",
+                model_name=config.model_name,
+                diagnostics="\n".join(problems),
+            )
         return slots
     finally:
         workdir.discard(directory)
@@ -203,7 +216,7 @@ def _run_omc(
     completed = _run_script(directory, SCRIPT_NAME)
     output = parse_output(completed.stdout)
     if completed.returncode != 0 or output.experiment is None:
-        raise _script_error(config, completed, output, directory)
+        raise _script_error(config, completed, completed.stdout, output, directory)
     stage_text = _stage_text(output)
     _log_build_diagnostics(config.model_name, stage_text)
 
@@ -235,10 +248,10 @@ def _stage_text(output: ScriptOutput) -> str:
 
 
 def _script_error(
-    config: BuildConfig, completed: subprocess.CompletedProcess[str], output: ScriptOutput, directory: Path
+    config: BuildConfig, completed: subprocess.CompletedProcess[str], stdout: str, output: ScriptOutput, directory: Path
 ) -> TranslationError | CompileError:
-    """The exception for a script that didn't get through."""
-    raw_output = (completed.stdout + completed.stderr).strip()
+    """The exception for a script that didn't get through; ``stdout`` is the part of its output to report."""
+    raw_output = (stdout + completed.stderr).strip()
     return _build_error(config, completed.returncode, _stage_text(output), raw_output, directory)
 
 

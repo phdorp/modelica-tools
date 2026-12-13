@@ -66,6 +66,16 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     output Real wy = wheels[1].y + wheels[2].y;
   end Holder;
 
+  model LongForm "A replaceable class defined in place, which OMC's instance tree doesn't expand"
+    replaceable model R
+      Real z = 1;
+    end R;
+  end LongForm;
+
+  model Broken "Exists, but OMC can't instantiate it"
+    extends Composition.Nowhere;
+  end Broken;
+
   model Top
     Holder h;
     annotation (experiment(StopTime = 1, Interval = 0.5));
