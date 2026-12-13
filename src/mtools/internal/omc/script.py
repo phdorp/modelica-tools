@@ -6,8 +6,9 @@ stage's code, because an OMC script otherwise exits 0. Values the build records 
 loaded libraries and the experiment annotation) are echoed into marked data sections.
 
 A build with class choices first runs the inspection script, which loads the same
-libraries and sources and prints the instance trees the choices are resolved against.
-It runs again for the classes those trees only name, when a choice's path leads there.
+libraries and sources and prints the model's compiler options and the instance trees the
+choices are resolved against. It runs again for the classes those trees only name, when a
+choice's path leads there.
 """
 
 from __future__ import annotations
@@ -77,17 +78,25 @@ class ScriptOutput:
         experiment: The experiment annotation; ``None`` if not reached.
         instances: ``getModelInstance()`` by class name, ``None`` for a class that doesn't
             exist; a class the script didn't reach is absent.
+        instance_failures: What OMC said about the classes it was asked for that exist
+            but have no instance tree.
+        command_line_options: The Modelica expression of the model's
+            ``__OpenModelica_commandLineOptions`` annotation; ``None`` if it has none or
+            the script didn't ask.
     """
 
     diagnostics: Mapping[Stage, str]
     loaded_libraries: tuple[LoadedLibrary, ...]
     experiment: Experiment | None
     instances: Mapping[str, Mapping[str, Any] | None] = field(default_factory=dict)
+    command_line_options: str | None = None
+    instance_failures: str = ""
 
 
 _BEGIN = "@@mtools:begin"
 _END = "@@mtools:end"
 _INSTANCE = "instance:"
+_INSTANCE_ERRORS = "instance-errors:"
 
 
 def variant_class_name(model_name: str) -> str:
@@ -99,12 +108,18 @@ def inspection_script(config: BuildConfig, class_names: Iterable[str]) -> str:
     """Return the ``.mos`` script that prints the instance trees of ``class_names``.
 
     It loads what a build of ``config`` loads; each tree goes into an ``instance:<class>``
-    data section.
+    data section, and the model's compiler-options annotation into another.
     """
     lines = _load_lines(config)
+    lines += _data(
+        "command_line_options", f"getNamedAnnotation({config.model_name}, __OpenModelica_commandLineOptions);"
+    )
     for name in class_names:
-        # existClass keeps a missing class from aborting the script.
-        lines += _data(_INSTANCE + name, f"if existClass({name}) then print(getModelInstance({name})); end if;")
+        # A failed getModelInstance aborts the script from inside an ``if``, but not as a statement
+        # of its own. No existClass guard: it is false for a class reached through inheritance.
+        call = 'print("");' if name in composition.BUILTIN_TYPES else f"print(getModelInstance({name}));"
+        lines += _data(_INSTANCE + name, call)
+        lines += [_READ_ERRORS, *_data(_INSTANCE_ERRORS + name, "print(mtoolsErrors);")]  # the read echoes its value
     return "\n".join(lines) + "\n"
 
 
@@ -113,6 +128,7 @@ def build_script(
     file_name_prefix: str,
     build_values: Mapping[str, str] | None = None,
     slots: Mapping[str, ResolvedSlot] | None = None,
+    command_line_options: str | None = None,
 ) -> str:
     """Return the ``.mos`` script that builds ``config`` in the current directory.
 
@@ -125,18 +141,20 @@ def build_script(
         slots: The resolved class choices. When given, the script defines
             ``model <composition> extends <model>(<redeclarations>)`` after loading the sources
             and builds that class instead of the model; a variant then extends the composition.
+        command_line_options: The model's ``__OpenModelica_commandLineOptions`` expression,
+            given with ``slots``; the added models are annotated with it.
     """
     lines = _load_lines(config)
     model = config.model_name
 
     if slots:
         base, model = model, composition.composition_class_name(config.model_name)
-        lines += _derived_model(model, base, composition.redeclare_modifier(slots))
+        lines += _derived_model(model, base, composition.redeclare_modifier(slots), command_line_options)
 
     if build_values:
         modifiers = ", ".join(f"{name}={value}" for name, value in sorted(build_values.items()))
         base, model = model, variant_class_name(config.model_name)
-        lines += _derived_model(model, base, modifiers)
+        lines += _derived_model(model, base, modifiers, command_line_options)
 
     lines += _data("simulation_options", f"getSimulationOptions({model});")
     # A composition extends the model, and extends doesn't pass this annotation on (it does pass on experiment).
@@ -206,16 +224,36 @@ def parse_output(stdout: str) -> ScriptOutput:
         elif section is not None:
             content.append(line)
 
+    instances = {
+        name[len(_INSTANCE) :]: json.loads(text) if text else None
+        for name, text in data.items()
+        if name.startswith(_INSTANCE)
+    }
+    failures = [
+        said
+        for name, instance in instances.items()
+        if instance is None and (said := data.get(_INSTANCE_ERRORS + name, "")) and not _names_no_class(name, said)
+    ]
+
     return ScriptOutput(
         diagnostics=errors,
         loaded_libraries=_loaded_libraries(data.get("loaded_libraries", "")),
         experiment=_experiment(data) if "simulation_options" in data else None,
-        instances={
-            name[len(_INSTANCE) :]: json.loads(text) if text else None
-            for name, text in data.items()
-            if name.startswith(_INSTANCE)
-        },
+        instances=instances,
+        instance_failures="\n".join(failures),
+        # Printed as "{<expression>}", or "{}" without the annotation.
+        command_line_options=data.get("command_line_options", "")[1:-1] or None,
     )
+
+
+def _names_no_class(name: str, errors: str) -> bool:
+    """Whether ``errors`` say that ``name`` is no class, rather than one OMC can't instantiate."""
+    messages = (
+        f"Class {name} not found in scope",
+        f"Expected {name} to be a class",
+        f"Class name '{name}' was found via a component",
+    )
+    return any(message in errors for message in messages)
 
 
 def output_after_sections(stdout: str) -> str:
@@ -260,9 +298,15 @@ def _print_errors(stage: Stage) -> str:
     return f'print("{_BEGIN} errors {int(stage)}\\n" + mtoolsErrors + "\\n{_END}\\n");'
 
 
-def _derived_model(name: str, base: str, modifiers: str) -> list[str]:
-    """Load a model ``name`` that extends ``base`` with ``modifiers``."""
-    model = f"model {name} extends {base}({modifiers}); end {name};"
+def _derived_model(name: str, base: str, modifiers: str, command_line_options: str | None) -> list[str]:
+    """Load a model ``name`` that extends ``base`` with ``modifiers``.
+
+    ``extends`` doesn't pass on the compiler-options annotation, so it is written again.
+    """
+    annotation = ""
+    if command_line_options is not None:
+        annotation = f" annotation(__OpenModelica_commandLineOptions={command_line_options});"
+    model = f"model {name} extends {base}({modifiers});{annotation} end {name};"
     return _checked(f"ok := loadString({_string(model)});", Stage.LOAD_SOURCES)
 
 

@@ -138,6 +138,51 @@ def test_a_composed_build_keeps_the_models_solver_annotation(
     assert _last(composed)["h.cy"] == expected
 
 
+def test_a_chosen_class_is_not_shadowed_by_a_local_name() -> None:
+    last = _last(_composed({"c": "Alt.Impl", "M": "Alt.Impl"}, model_name="Composition.Shadow"))
+    assert (last["c.y"], last["m.y"]) == (8.0, 8.0)
+
+
+def test_a_chosen_class_reached_through_inheritance_is_built() -> None:
+    choices = {
+        "h.c": "Composition.Derived.Four",
+        "h.M": "Composition.Derived.Filtered",
+        "h.M.filter": "Composition.FilterFive",
+    }
+    last = _last(_composed(choices))
+    assert (last["h.cy"], last["h.my"]) == (4.0, 105.0)
+
+
+@pytest.mark.parametrize("class_name", ["Composition.Derived.Nope", "Composition.Holder.c", "Composition.Holder.c.k", "Real"])
+def test_a_choice_that_names_no_class_is_reported_as_not_found(class_name: str) -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"h.c": class_name, "h.nope": "Composition.Two"})
+    assert exc.value.diagnostics.splitlines() == [
+        f"build.class_choices.h.c: class '{class_name}' not found",
+        "build.class_choices.h.nope: 'Composition.Holder' has no element 'nope'",
+    ]
+
+
+@pytest.mark.parametrize("build_values", [None, {"p": "3"}], ids=["plain", "variant"])
+def test_a_composed_build_keeps_the_models_compiler_options(build_values: dict[str, str] | None) -> None:
+    plain = build(BuildConfig(model_path=MODEL, model_name="Composition.Flags"))
+    config = BuildConfig(model_path=MODEL, model_name="Composition.Flags", class_choices={"h.c": "Composition.Three"})
+    composed = build(config, build_values)
+    assert not plain.variables["p"].changeable  # the annotation's -d=evaluateAllParameters
+    assert not composed.variables["p"].changeable
+    assert _last(composed)["h.cy"] == 6.0
+
+
+def test_a_failed_inspection_without_the_cache_leaves_no_run_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("MTOOLS_WORK_DIR", str(tmp_path))
+    monkeypatch.setenv("MTOOLS_NO_CACHE", "1")
+    with pytest.raises(ConfigError):
+        _composed({"h.nope": "Composition.Two"})
+    assert not list((tmp_path / "runs").glob("*"))
+
+
 def test_a_missing_slot_path_and_a_missing_class_are_config_errors_before_translation() -> None:
     with pytest.raises(ConfigError) as exc:
         _composed({"h.nope": "Composition.Two", "h.c": "Composition.Nope", "h.c.inner": "Composition.Two"})
@@ -166,9 +211,10 @@ def test_a_path_past_a_clock_is_a_config_error() -> None:
     assert exc.value.diagnostics == "build.class_choices.clk.x: 'Clock' has no element 'x'"
 
 
-def test_a_broken_chosen_class_is_a_translation_error_without_the_instance_trees() -> None:
+@pytest.mark.parametrize("class_name", ["Composition.Broken", "Composition.Derived.Faulty"], ids=["own", "inherited"])
+def test_a_broken_chosen_class_is_a_translation_error_without_the_instance_trees(class_name: str) -> None:
     with pytest.raises(TranslationError) as exc:
-        _composed({"h.c": "Composition.Broken"})
+        _composed({"h.c": class_name})
     assert "Base class Composition.Nowhere not found" in exc.value.diagnostics
     assert "$kind" not in exc.value.diagnostics
 

@@ -148,23 +148,24 @@ def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) ->
     if _is_cpp_export(config):
         logger.warning(CPP_FMU_WARNING.format(model=config.model_name))
     if workdir.no_cache():
+        composed = _composition(config)  # first: a failed inspection then leaves no run directory
         directory = workdir.new_run_directory("build-")
-        result = _make(config, directory, build_values, _slots(config))
+        result = _make(config, directory, build_values, *composed)
         logger.info("Built '%s' without cache in %s", config.model_name, directory)
         return replace(result, owned=True)
 
     key = cache.cache_key(config, build_values)
     hit = cache.lookup(key, config)
     if hit is None:
-        slots = _slots(config)
-        result = _make(config, workdir.new_tmp_directory(), build_values, slots)
+        composed = _composition(config)
+        result = _make(config, workdir.new_tmp_directory(), build_values, *composed)
         directory, published = cache.publish(result.directory, key)
         if published:
             logger.info("Built '%s' (cache key %s)", config.model_name, key[:12])
             return replace(result, directory=directory)
         hit = cache.lookup(key, config)
         if hit is None:  # removed again meanwhile; keep this build's data uncached
-            return _make(config, workdir.new_run_directory("build-"), build_values, slots)
+            return _make(config, workdir.new_run_directory("build-"), build_values, *composed)
     directory, record = hit
     logger.info("Reused cached build of '%s' (cache key %s)", config.model_name, key[:12])
     return Build(
@@ -178,12 +179,13 @@ def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) ->
     )
 
 
-def _slots(config: BuildConfig) -> dict[str, ResolvedSlot]:
-    """The resolved class choices of ``config``; inspects the model only when it has any."""
-    return _inspect(config) if config.class_choices else {}
+def _composition(config: BuildConfig) -> tuple[dict[str, ResolvedSlot], str | None]:
+    """The resolved class choices of ``config`` and the model's compiler options, which the
+    composed build repeats; inspects the model only when it has class choices."""
+    return _inspect(config) if config.class_choices else ({}, None)
 
 
-def _inspect(config: BuildConfig) -> dict[str, ResolvedSlot]:
+def _inspect(config: BuildConfig) -> tuple[dict[str, ResolvedSlot], str | None]:
     """Resolve ``config.class_choices`` against the instance trees OMC prints for them.
 
     One OMC process prints the trees of the model and the chosen classes. A further one
@@ -193,9 +195,10 @@ def _inspect(config: BuildConfig) -> dict[str, ResolvedSlot]:
     instances: dict[str, Mapping[str, Any] | None] = {}
     needed = list(dict.fromkeys([config.model_name, *config.class_choices.values()]))
     while needed:
-        instances.update(_instances(config, needed))
+        output = _inspection(config, needed)
+        instances.update(output.instances)
         if instances[config.model_name] is None:
-            return {}  # no such model: the build fails on it with its own error
+            return {}, None  # no such model: the build fails on it with its own error
         slots, problems, needed = composition.resolve_slots(config.model_name, config.class_choices, instances)
     if problems:
         raise ConfigError(
@@ -203,11 +206,11 @@ def _inspect(config: BuildConfig) -> dict[str, ResolvedSlot]:
             model_name=config.model_name,
             diagnostics="\n".join(problems),
         )
-    return slots
+    return slots, output.command_line_options
 
 
-def _instances(config: BuildConfig, class_names: Sequence[str]) -> Mapping[str, Mapping[str, Any] | None]:
-    """``getModelInstance()`` of each of ``class_names``, from one OMC process."""
+def _inspection(config: BuildConfig, class_names: Sequence[str]) -> ScriptOutput:
+    """What one OMC process prints about the model and ``getModelInstance()`` of ``class_names``."""
     directory = workdir.new_tmp_directory()
     try:
         (directory / INSPECTION_SCRIPT_NAME).write_text(inspection_script(config, class_names))
@@ -215,11 +218,12 @@ def _instances(config: BuildConfig, class_names: Sequence[str]) -> Mapping[str, 
         completed = _run_script(directory, INSPECTION_SCRIPT_NAME)
         output = parse_output(completed.stdout)
         printed = set(class_names) <= output.instances.keys()
-        if completed.returncode != 0 or not printed:  # an aborted script can exit 0
+        # An aborted script can exit 0; a class OMC can't instantiate no longer aborts it.
+        if completed.returncode != 0 or not printed or output.instance_failures:
             # The sections hold whole instance trees, too much to report: keep what came after them.
             stdout = output_after_sections(completed.stdout)
             raise _script_error(config, completed, stdout, output, directory)
-        return output.instances
+        return output
     finally:
         workdir.discard(directory)
 
@@ -229,10 +233,11 @@ def _make(
     directory: Path,
     build_values: Mapping[str, str] | None,
     slots: Mapping[str, ResolvedSlot] | None,
+    command_line_options: str | None,
 ) -> Build:
     """Run OMC in ``directory``; delete the directory if the build fails."""
     try:
-        return _run_omc(config, directory, build_values, slots)
+        return _run_omc(config, directory, build_values, slots, command_line_options)
     except BaseException:
         workdir.discard(directory)
         raise
@@ -243,9 +248,10 @@ def _run_omc(
     directory: Path,
     build_values: Mapping[str, str] | None,
     slots: Mapping[str, ResolvedSlot] | None,
+    command_line_options: str | None,
 ) -> Build:
     script = directory / SCRIPT_NAME
-    script.write_text(build_script(config, FILE_NAME_PREFIX, build_values, slots))
+    script.write_text(build_script(config, FILE_NAME_PREFIX, build_values, slots, command_line_options))
     logger.debug("Building '%s' in %s", config.model_name, directory)
 
     completed = _run_script(directory, SCRIPT_NAME)
@@ -281,7 +287,7 @@ def _run_script(directory: Path, script_name: str) -> subprocess.CompletedProces
 
 
 def _stage_text(output: ScriptOutput) -> str:
-    return "\n".join(text for text in output.diagnostics.values() if text)
+    return "\n".join(text for text in [*output.diagnostics.values(), output.instance_failures] if text)
 
 
 def _script_error(

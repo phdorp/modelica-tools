@@ -66,6 +66,39 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     output Real wy = wheels[1].y + wheels[2].y;
   end Holder;
 
+  model Shadow "Has a local package with the name of the top-level one below"
+    package Alt
+      model Impl
+        parameter Real k = 1;
+        output Real y = -time;
+      end Impl;
+    end Alt;
+    replaceable One c constrainedby Base;
+    replaceable model M = One constrainedby Base;
+    M m;
+    annotation (experiment(StopTime = 1, Interval = 0.5));
+  end Shadow;
+
+  package Extras
+    model Four
+      extends Base;
+    equation
+      y = 4 * time;
+    end Four;
+
+    model Filtered
+      extends WithFilter;
+    end Filtered;
+
+    model Faulty "Exists, but OMC can't instantiate it"
+      extends Composition.Nowhere;
+    end Faulty;
+  end Extras;
+
+  package Derived "Its classes are all inherited, so existClass is false for them"
+    extends Extras;
+  end Derived;
+
   model LongForm "A replaceable class defined in place, which OMC's instance tree doesn't expand"
     replaceable model R
       Real z = 1;
@@ -120,4 +153,20 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     Holder h;
     annotation (experiment(StopTime = 1, Interval = 0.5), __OpenModelica_simulationFlags(s = "euler"));
   end Euler;
+
+  model Flags "Names compiler options, which a model that extends this one does not inherit"
+    parameter Real p = 2;
+    Holder h;
+    output Real py = p * time;
+    annotation (experiment(StopTime = 1, Interval = 0.5),
+      __OpenModelica_commandLineOptions = "-d=evaluateAllParameters --zeroMQFileSuffix=\"a\\b\"");
+  end Flags;
 end Composition;
+
+package Alt "A second top-level package, whose name Composition.Shadow reuses"
+  model Impl
+    extends Composition.Base;
+  equation
+    y = 8 * time;
+  end Impl;
+end Alt;

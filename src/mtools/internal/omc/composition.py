@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from typing import Any
 
 # The type names the instance trees use for builtins, which have no class to inspect
-# (getModelInstance(Clock) never returns in OMC 1.27.2).
-_BUILTIN_TYPES = frozenset({"Real", "Integer", "Boolean", "String", "Clock", "enumeration"})
+# (getModelInstance of Real, Integer, Boolean, String or Clock never returns in OMC 1.27.2).
+BUILTIN_TYPES = frozenset({"Real", "Integer", "Boolean", "String", "Clock", "enumeration"})
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,7 @@ def resolve_slots(
         node: Any = instances[model_name]
         for depth, segment in enumerate(segments, start=1):
             # Where OMC only names the class, its elements are in the class's own instance.
-            if isinstance(node, str) and node not in _BUILTIN_TYPES:
+            if isinstance(node, str) and node not in BUILTIN_TYPES:
                 if node not in instances:
                     needed[node] = None
                     break
@@ -84,7 +84,10 @@ def resolve_slots(
 
 
 def redeclare_modifier(slots: Mapping[str, ResolvedSlot]) -> str:
-    """Return the modifiers that redeclare ``slots``, without the outer parentheses."""
+    """Return the modifiers that redeclare ``slots``, without the outer parentheses.
+
+    Each chosen class is written with a leading dot: OMC would look it up in the model first.
+    """
     return _modifiers(slots, [])
 
 
@@ -101,9 +104,9 @@ def _modifiers(slots: Mapping[str, ResolvedSlot], prefix: list[str]) -> str:
         if slot is None:
             modifiers.append(f"{name}{arguments}")
         elif slot.restriction is None:
-            modifiers.append(f"redeclare {slot.class_name} {name}{arguments}")
+            modifiers.append(f"redeclare .{slot.class_name} {name}{arguments}")
         else:
-            modifiers.append(f"redeclare {slot.restriction} {name} = {slot.class_name}{arguments}")
+            modifiers.append(f"redeclare {slot.restriction} {name} = .{slot.class_name}{arguments}")
     return ", ".join(modifiers)
 
 
