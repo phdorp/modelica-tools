@@ -71,9 +71,14 @@ def test_each_slot_kind_runs_the_chosen_class() -> None:
     assert (last["h.cy"], last["h.my"], last["h.rho"], last["h.wy"]) == (6.0, 20.0, 1000.0, 210.0)
 
 
-def test_choices_in_any_order_give_the_same_build() -> None:
-    reordered = dict(reversed(list(ALL_KINDS.items())))
-    assert _composed(reordered).directory == _composed(ALL_KINDS).directory
+def test_choices_in_any_order_give_the_same_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    cached = _composed(ALL_KINDS)
+    reordered = dict(reversed(list(ALL_KINDS.items())))  # nested slots before their parents
+    assert _composed(reordered).directory == cached.directory
+
+    monkeypatch.setenv("MTOOLS_NO_CACHE", "1")  # a hit would not compose the reordered choices at all
+    with _composed(reordered) as rebuilt:
+        assert _last(rebuilt) == _last(cached)
 
 
 def test_a_nested_slot_inside_a_chosen_class_slot() -> None:
