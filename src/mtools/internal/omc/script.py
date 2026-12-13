@@ -132,7 +132,9 @@ def build_script(
         lines += _derived_model(model, base, modifiers)
 
     lines += _data("simulation_options", f"getSimulationOptions({model});")
-    lines += _data("solver", f'getAnnotationModifierValue({model}, "__OpenModelica_simulationFlags", "s");')
+    # A composition extends the model, and extends doesn't pass this annotation on (it does pass on experiment).
+    annotated = config.model_name if slots else model
+    lines += _data("solver", f'getAnnotationModifierValue({annotated}, "__OpenModelica_simulationFlags", "s");')
     lines += [_errors(Stage.SIMULATION_OPTIONS)]
 
     lines += [

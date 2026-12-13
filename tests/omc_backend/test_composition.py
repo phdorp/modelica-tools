@@ -76,3 +76,13 @@ def test_a_parameter_only_the_chosen_class_has_is_set_per_run(caplog: pytest.Log
 def test_an_unknown_parameter_still_fails_with_its_config_path() -> None:
     with pytest.raises(ConfigError, match=r"settings\.parameters\.h\.m\.nope"):
         _composed(ALL_KINDS).simulate(RunSettings(parameters={"h": {"m": {"nope": 1.0}}}))
+
+
+@pytest.mark.parametrize(("build_values", "expected"), [(None, 6.0), ({"h.c.n": "3"}, 9.0)], ids=["plain", "variant"])
+def test_a_composed_build_keeps_the_models_solver_annotation(
+    build_values: dict[str, str] | None, expected: float
+) -> None:
+    config = BuildConfig(model_path=MODEL, model_name="Composition.Euler", class_choices={"h.c": "Composition.Three"})
+    composed = build(config, build_values)
+    assert composed.experiment.solver == "euler"
+    assert _last(composed)["h.cy"] == expected
