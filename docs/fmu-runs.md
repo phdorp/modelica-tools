@@ -24,7 +24,7 @@ The kind of model is chosen only in the run config's `build`. Experiments, run s
 
 ### Exported FMUs
 
-`FmuExport` (in `mtools.session_config`) has one field, `fmu_type`: `"me"` for Model Exchange (the default) or `"cs"` for Co-Simulation. Sources, libraries, `omc_flags` and the build cache apply as for a native build. mtools exports FMI 2.0 only, because OMC 1.27.2 rejects 3.0.
+`FmuExport` (in `mtools.session_config`) has one field, `fmu_type`: `"me"` for Model Exchange (the default) or `"cs"` for Co-Simulation. Sources, libraries, `omc_flags`, `class_choices` and the build cache apply as for a native build: with `class_choices`, the FMU is exported from the [composition](omc-backend.md#how-a-run-works). mtools exports FMI 2.0 only, because OMC 1.27.2 rejects 3.0.
 
 ```python
 run_fmu = registry.create_run(
@@ -62,6 +62,7 @@ Its other arguments are `model_name`, `fmu_type`, `settings`, `selections`, `inc
 - `fmu_type=None` runs Model Exchange when the FMU offers it, otherwise Co-Simulation. Requesting a type the FMU lacks is a `ConfigError`.
 - The result is keyed by `model_name`, or by the FMU's `modelName` when `model_name` is unset. The test classes handle both, so a given FMU without `model_name` works as candidate or reference unchanged.
 - FMI 2.0 and 3.0 FMUs run. Given FMUs are not cached: each run extracts the file into its own run directory.
+- A given FMU is already built, so `class_choices` must stay empty; any entry is a `ConfigError` naming `build.class_choices`.
 
 ### Name map
 
@@ -121,7 +122,7 @@ The failed call can appear twice, once on its own line and once inside the final
 
 An exported FMU is a build: `builds/<key>/` holds `model.fmu` and the build record. Hits, misses, `MTOOLS_NO_CACHE=1` and ADR 0001 variants behave as in the [build cache](omc-backend.md#build-cache).
 
-The key of an exported FMU is the native key plus the FMI version (`2.0`), `fmu_type`, `emit_protected`, the `cmake --version` output of the `cmake` on `PATH` and a version of the export's build-script template. OMC calls the first `cmake` on `PATH` (the run config check fails early when there is none), so a CMake with another version rebuilds; only the version output is keyed, not the path, so the same CMake version installed elsewhere reuses the build. `me` and `cs` exports of one model are separate entries. Native keys don't change, so existing native builds stay cached. The Co-Simulation solver and tolerance need no field of their own: they come from the model's `experiment` annotation or from `--fmiFlags` in `omc_flags`, both already in the key.
+The key of an exported FMU is the native key plus the FMI version (`2.0`), `fmu_type`, `emit_protected`, the `cmake --version` output of the `cmake` on `PATH` and a version of the export's build-script template. OMC calls the first `cmake` on `PATH` (the run config check fails early when there is none), so a CMake with another version rebuilds; only the version output is keyed, not the path, so the same CMake version installed elsewhere reuses the build. `me` and `cs` exports of one model are separate entries. None of these fields is part of a native build's key. The Co-Simulation solver and tolerance need no field of their own: they come from the model's `experiment` annotation or from `--fmiFlags` in `omc_flags`, both already in the key.
 
 ## Comparing results
 

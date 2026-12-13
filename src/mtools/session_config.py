@@ -107,6 +107,10 @@ class FmuFile:
     #: Experiment name to FMU variable name, for parameters and result columns alike
     #: (``{"ctrl.k": "Kp"}``); unmapped names are used as they are.
     name_map: dict[str, str] = dataclasses.field(default_factory=dict)
+    #: Must stay empty: a given FMU is already built, so ``Build.class_choices`` can't
+    #: apply to it. Declared so that a config or override that sets it is rejected
+    #: instead of dropped.
+    class_choices: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass

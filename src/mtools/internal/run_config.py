@@ -116,8 +116,10 @@ def validate_fmu_file(run: session_config.SimulationRun) -> tuple[FmuFileConfig,
     """Check a run of a given FMU and map it onto its FMU config and the run settings.
 
     Checks that FMPy is installed, that the FMU file can be run (an archive with a
-    readable model description and a Linux binary), the run settings and the output format. Checks against the model description happen when the run starts, with the
-    description read here, which the FMU config carries.
+    readable model description and a Linux binary), that ``build.class_choices`` is
+    empty, the run settings and the output format. Checks against the model
+    description happen when the run starts, with the description read here, which the
+    FMU config carries.
 
     Raises:
         ImportError: FMPy isn't installed.
@@ -141,6 +143,11 @@ def validate_fmu_file(run: session_config.SimulationRun) -> tuple[FmuFileConfig,
         isinstance(key, str) and isinstance(value, str) for key, value in build.name_map.items()
     ):
         problems.append(f"build.name_map: expected a mapping of experiment names to FMU names, got {build.name_map!r}")
+    if build.class_choices:
+        problems.append(
+            "build.class_choices: a given FMU is already built, so no class choice can be applied;"
+            f" got {build.class_choices!r}"
+        )
     if (format_problem := result_files.output_format_problem(run.output_format)) is not None:
         problems.append(format_problem)
     if problems:

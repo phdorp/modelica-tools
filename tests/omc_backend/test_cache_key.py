@@ -205,16 +205,18 @@ def test_backend_version_changes_the_key_and_follows_the_script_template(
         cache.backend_version.cache_clear()
 
 
-def test_backend_version_follows_the_redeclare_modifiers(monkeypatch: pytest.MonkeyPatch):
-    cache.backend_version.cache_clear()
+@pytest.mark.parametrize("name", ["backend_version", "fmu_script_version"])
+def test_script_versions_follow_the_redeclare_modifiers(monkeypatch: pytest.MonkeyPatch, name: str):
+    script_version = getattr(cache, name)
+    script_version.cache_clear()
     try:
-        version = cache.backend_version()
-        cache.backend_version.cache_clear()
+        version = script_version()
+        script_version.cache_clear()
         monkeypatch.setattr(composition, "redeclare_modifier", lambda slots: "changed")
-        assert cache.backend_version() != version
+        assert script_version() != version
     finally:
         monkeypatch.undo()
-        cache.backend_version.cache_clear()
+        script_version.cache_clear()
 
 
 def test_build_time_values_extend_the_key(tmp_path: Path):
@@ -227,10 +229,11 @@ def test_build_time_values_extend_the_key(tmp_path: Path):
     assert cache.cache_key(config, {"a": "1", "b": "2"}) == cache.cache_key(config, {"b": "2", "a": "1"})
 
 
-def test_class_choices_extend_the_key(tmp_path: Path):
+@pytest.mark.parametrize("fmu", [None, FmuExportConfig()], ids=["native", "fmu"])
+def test_class_choices_extend_the_key(tmp_path: Path, fmu: FmuExportConfig | None):
     model = tmp_path / "A.mo"
     model.write_text("model A end A;")
-    plain = BuildConfig(model_path=model, model_name="A")
+    plain = BuildConfig(model_path=model, model_name="A", fmu=fmu)
     one = dataclasses.replace(plain, class_choices={"c": "Lib.X"})
 
     assert cache.cache_key(one) != cache.cache_key(plain)
