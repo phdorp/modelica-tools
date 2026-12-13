@@ -6,10 +6,11 @@ stage's code, because an OMC script otherwise exits 0. Values the build records 
 loaded libraries and the experiment annotation) are echoed into marked data sections.
 
 A composed build (one with class choices) and a build variant extend the model in a
-generated wrapper. Both first run the inspection script, which loads the same libraries and
-sources and prints the model's compiler options, and for class choices the instance trees
-they are resolved against. It runs again for the classes those trees only name, when a
-choice's path leads there.
+generated wrapper, which repeats the model's compiler options. A variant of the model itself
+reads them in its build script. A composed build first runs the inspection script, which loads
+the same libraries and sources and prints those options and the instance trees the choices
+are resolved against. It runs again for the classes those trees only name, when a choice's
+path leads there.
 """
 
 from __future__ import annotations
@@ -98,6 +99,8 @@ _BEGIN = "@@mtools:begin"
 _END = "@@mtools:end"
 _INSTANCE = "instance:"
 _INSTANCE_ERRORS = "instance-errors:"
+#: Starts the annotation of a wrapper that repeats the model's compiler options.
+_OPTIONS_ANNOTATION = " annotation(__OpenModelica_commandLineOptions="
 
 
 def wrapper_class_name(model_name: str, kind: str) -> str:
@@ -149,7 +152,8 @@ def build_script(
             ``model <composition> extends <model>(<redeclarations>)`` after loading the sources
             and builds that class instead of the model; a variant then extends the composition.
         command_line_options: The model's ``__OpenModelica_commandLineOptions`` expression,
-            given with ``slots`` or ``build_values``; the added models are annotated with it.
+            given with ``slots``; the added models are annotated with it. Without ``slots`` the
+            script reads it for a variant itself.
     """
     lines = _load_lines(config)
     model = config.model_name
@@ -161,7 +165,10 @@ def build_script(
     if build_values:
         modifiers = ", ".join(f"{name}={value}" for name, value in sorted(build_values.items()))
         base, model = model, wrapper_class_name(config.model_name, "variant")
-        lines += _derived_model(model, base, modifiers, command_line_options)
+        if slots:
+            lines += _derived_model(model, base, modifiers, command_line_options)
+        else:
+            lines += _variant_of_model(model, base, modifiers)
 
     lines += _data("simulation_options", f"getSimulationOptions({model});")
     # Read from the model: a wrapper's extends passes on experiment, but not this annotation.
@@ -321,13 +328,37 @@ def _derived_model(name: str, base: str, modifiers: str, command_line_options: s
     """Load a model ``name`` that extends ``base`` with ``modifiers``.
 
     ``extends`` doesn't pass on the compiler-options annotation, so it is written again.
-    ``base`` is written with a leading dot: OMC would look it up in itself first.
     """
-    annotation = ""
-    if command_line_options is not None:
-        annotation = f" annotation(__OpenModelica_commandLineOptions={command_line_options});"
-    model = f"model {name} extends .{base.lstrip('.')}({modifiers});{annotation} end {name};"
+    annotation = "" if command_line_options is None else f"{_OPTIONS_ANNOTATION}{command_line_options});"
+    model = f"{_extends(name, base, modifiers)}{annotation} end {name};"
     return _checked(f"ok := loadString({_string(model)});", Stage.LOAD_SOURCES)
+
+
+def _variant_of_model(name: str, model_name: str, modifiers: str) -> list[str]:
+    """Load a model ``name`` that extends the model ``model_name`` with ``modifiers``.
+
+    As ``_derived_model``, but the script reads the compiler-options annotation itself, so
+    that a variant takes no OMC process besides its build. Like a build of the model, this
+    ignores an annotation the model only inherits.
+    """
+    # typeNameString gives "{<expression>}", or "{}" without the annotation. The markers tie
+    # the two replacements to its ends, whatever the expression holds.
+    printed = '"<mtools>" + typeNameString(mtoolsOptions) + "</mtools>"'
+    expression = f'stringReplace(stringReplace({printed}, "<mtools>{{", ""), "}}</mtools>", "")'
+    annotation = f'{_string(_OPTIONS_ANNOTATION)} + mtoolsAnnotation + ");"'
+    model = f'{_string(_extends(name, model_name, modifiers))} + mtoolsAnnotation + {_string(f" end {name};")}'
+    return [
+        f"mtoolsOptions := getNamedAnnotation({model_name}, __OpenModelica_commandLineOptions);",
+        f"mtoolsAnnotation := {expression};",
+        f'if mtoolsAnnotation <> "" then mtoolsAnnotation := {annotation}; end if;',
+        *_checked(f"ok := loadString({model});", Stage.LOAD_SOURCES),
+    ]
+
+
+def _extends(name: str, base: str, modifiers: str) -> str:
+    """The head of a model ``name`` that extends ``base`` with ``modifiers``."""
+    # A leading dot: OMC would look ``base`` up in the model itself first.
+    return f"model {name} extends .{base.lstrip('.')}({modifiers});"
 
 
 def _data(name: str, call: str) -> list[str]:

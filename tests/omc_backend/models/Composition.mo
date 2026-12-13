@@ -289,6 +289,15 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     annotation (experiment(StopTime = 1, Interval = 0.5),
       __OpenModelica_commandLineOptions = "-d=evaluateAllParameters --zeroMQFileSuffix=\"a\\b\"");
   end Flags;
+
+  model BracedFlags "Compiler options holding and ending in the braces and quotes around a printed expression"
+    parameter Real p = 2;
+    annotation (__OpenModelica_commandLineOptions = "-d=evaluateAllParameters --zeroMQFileSuffix={\"}\\{");
+  end BracedFlags;
+
+  model InheritedFlags "Inherits an annotation with compiler options, which OMC doesn't apply"
+    extends Flags;
+  end InheritedFlags;
 end Composition;
 
 package Alt "A second top-level package, whose name Composition.Shadow reuses"

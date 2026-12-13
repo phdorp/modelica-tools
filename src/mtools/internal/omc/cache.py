@@ -193,7 +193,7 @@ def _template_hash(sample: BuildConfig) -> str:
     # Plain, a variant, and a variant of a composition: they differ by more than the added models.
     scripts = "".join(
         build_script(sample, "model", build_values, slots, options)
-        for build_values, slots, options in [(None, None, None), ({"n": "1"}, None, '"-d"'), ({"n": "1"}, _SAMPLE_SLOTS, '"-d"')]
+        for build_values, slots, options in [(None, None, None), ({"n": "1"}, None, None), ({"n": "1"}, _SAMPLE_SLOTS, '"-d"')]
     )
     return hashlib.sha256(scripts.encode()).hexdigest()[:16]
 

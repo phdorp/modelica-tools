@@ -14,6 +14,7 @@ from mtools.errors import ConfigError, TranslationError
 from mtools.internal.omc import build as build_module
 from mtools.internal.omc.build import Build, build
 from mtools.internal.omc.config import BuildConfig, RunSettings
+from mtools.internal.omc.script import wrapper_class_name
 
 MODEL = Path(__file__).parent / "models" / "Composition.mo"
 
@@ -276,11 +277,38 @@ def test_a_plain_variant_keeps_the_models_solver_annotation() -> None:
     assert variant.experiment.solver == "euler"
 
 
-def test_a_plain_variant_takes_an_inspection_and_a_plain_build_none(omc_runs: Callable[[], list[str]]) -> None:
+def test_a_plain_variant_takes_one_omc_process_as_a_plain_build_does(omc_runs: Callable[[], list[str]]) -> None:
     with build(BuildConfig(model_path=MODEL, model_name="Composition.Flags")):
         assert omc_runs() == ["build.mos"]
     with build(BuildConfig(model_path=MODEL, model_name="Composition.Flags"), {"p": "3"}):
-        assert omc_runs() == ["build.mos", "inspect.mos", "build.mos"]
+        assert omc_runs() == ["build.mos", "build.mos"]
+
+
+@pytest.mark.parametrize("model_name", ["Composition.Flags", "Composition.BracedFlags"], ids=["escapes", "braces"])
+def test_a_plain_variant_carries_the_models_compiler_options_unchanged(
+    model_name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Stand in an omc whose build script ends by printing the annotations of the model and the variant.
+    queries, log, omc = tmp_path / "queries.mos", tmp_path / "stdout.log", tmp_path / "omc"
+    names = (model_name, wrapper_class_name(model_name, "variant"))
+    queries.write_text("".join(f"getNamedAnnotation({name}, __OpenModelica_commandLineOptions);\n" for name in names))
+    omc.write_text(
+        f'#!/bin/sh\ncat {queries} >> "$1"\n{shutil.which("omc")} "$@" > {log}\nstatus=$?\ncat {log}\nexit $status\n'
+    )
+    omc.chmod(0o755)
+    monkeypatch.setattr(build_module, "OMC", str(omc))
+    monkeypatch.setenv("MTOOLS_NO_CACHE", "1")
+
+    with build(BuildConfig(model_path=MODEL, model_name=model_name), {"p": "3"}):
+        of_model, of_variant = log.read_text().splitlines()[-2:]
+    assert "--zeroMQFileSuffix=" in of_model
+    assert of_variant == of_model
+
+
+def test_a_plain_variant_ignores_inherited_compiler_options_as_a_plain_build_does() -> None:
+    config = BuildConfig(model_path=MODEL, model_name="Composition.InheritedFlags")
+    assert build(config).variables["p"].changeable
+    assert build(config, {"p": "3"}).variables["h.c.k"].changeable
 
 
 def test_a_failed_inspection_without_the_cache_leaves_no_run_directory(

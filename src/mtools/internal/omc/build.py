@@ -1,5 +1,5 @@
-"""Build a model with an OMC process running a generated ``.mos`` script; a composed or
-variant build first inspects the model with further ones."""
+"""Build a model with an OMC process running a generated ``.mos`` script; a composed build
+first inspects the model with further ones."""
 
 from __future__ import annotations
 
@@ -150,24 +150,24 @@ def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) ->
     if _is_cpp_export(config):
         logger.warning(CPP_FMU_WARNING.format(model=config.model_name))
     if workdir.no_cache():
-        inputs = _wrapper_inputs(config, build_values)  # first: a failed inspection then leaves no run directory
+        composed = _composition(config)  # first: a failed inspection then leaves no run directory
         directory = workdir.new_run_directory("build-")
-        result = _make(config, directory, build_values, *inputs)
+        result = _make(config, directory, build_values, *composed)
         logger.info("Built '%s' without cache in %s", config.model_name, directory)
         return replace(result, owned=True)
 
     key = cache.cache_key(config, build_values)
     hit = cache.lookup(key, config)
     if hit is None:
-        inputs = _wrapper_inputs(config, build_values)
-        result = _make(config, workdir.new_tmp_directory(), build_values, *inputs)
+        composed = _composition(config)
+        result = _make(config, workdir.new_tmp_directory(), build_values, *composed)
         directory, published = cache.publish(result.directory, key)
         if published:
             logger.info("Built '%s' (cache key %s)", config.model_name, key[:12])
             return replace(result, directory=directory)
         hit = cache.lookup(key, config)
         if hit is None:  # removed again meanwhile; keep this build's data uncached
-            return _make(config, workdir.new_run_directory("build-"), build_values, *inputs)
+            return _make(config, workdir.new_run_directory("build-"), build_values, *composed)
     directory, record = hit
     logger.info("Reused cached build of '%s' (cache key %s)", config.model_name, key[:12])
     return Build(
@@ -181,16 +181,10 @@ def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) ->
     )
 
 
-def _wrapper_inputs(
-    config: BuildConfig, build_values: Mapping[str, str] | None
-) -> tuple[Mapping[str, ResolvedSlot], str | None]:
-    """What the generated wrappers of a composed or variant build need from OMC: the resolved
-    class choices and the model's compiler options. A plain build needs no inspection."""
-    if config.class_choices:
-        return _inspect(config)
-    if build_values:
-        return {}, _inspection(config, []).command_line_options
-    return {}, None
+def _composition(config: BuildConfig) -> tuple[Mapping[str, ResolvedSlot], str | None]:
+    """The resolved class choices of ``config`` and the model's compiler options, which the
+    composed build repeats; inspects the model only when it has class choices."""
+    return _inspect(config) if config.class_choices else ({}, None)
 
 
 def _inspect(config: BuildConfig) -> tuple[Mapping[str, ResolvedSlot], str | None]:
