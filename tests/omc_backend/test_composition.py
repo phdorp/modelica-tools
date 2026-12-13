@@ -90,6 +90,40 @@ def test_a_slot_under_a_class_slot_that_keeps_its_default(path: str, output: str
     assert _last(_composed({path: "Composition.FilterFive"}, model_name="Composition.DefaultsTop"))[output] == expected
 
 
+@pytest.mark.parametrize(
+    ("model_name", "class_choices", "output"),
+    [
+        ("ByExtends", {"M.extra": "Composition.FilterFive"}, "my"),
+        ("ByShortClass", {"n.M.extra": "Composition.FilterFive"}, "n.my"),
+        ("ByShortClass", {"N.M.extra": "Composition.FilterFive"}, "n.my"),
+        ("ByDeclaration", {"c": "Composition.Holder", "c.M.extra": "Composition.FilterFive"}, "c.my"),
+    ],
+    ids=["extends", "component-of-short-class", "short-class", "chosen-slot"],
+)
+def test_a_path_follows_the_class_that_a_modification_redeclares(
+    model_name: str, class_choices: dict[str, str], output: str
+) -> None:
+    assert _last(_composed(class_choices, model_name=f"Composition.Redeclared.{model_name}"))[output] == 5.0
+
+
+def test_a_path_follows_a_package_that_a_component_modification_redeclares() -> None:
+    _composed({"d.P.G": "Composition.FilterFive"}, model_name="Composition.Redeclared.ByComponent")
+
+
+def test_a_wrong_path_past_a_redeclared_slot_names_the_new_class() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"M.nope": "Composition.Two", "T.x": "Composition.Two"}, model_name="Composition.Redeclared.ByExtends")
+    assert exc.value.diagnostics.splitlines() == [
+        "build.class_choices.M.nope: 'Composition.Extended' has no element 'nope'",
+        "build.class_choices.T.x: 'Real' has no element 'x'",
+    ]
+
+
+def test_a_redeclaration_that_cannot_be_looked_up_leaves_the_declared_class() -> None:
+    model_name = "Composition.Redeclared.ByLongClass"
+    assert _last(_composed({"n.M.filter": "Composition.FilterFive"}, model_name=model_name))["n.my"] == 105.0
+
+
 def test_a_slot_under_a_disabled_component() -> None:
     _composed({"d.off.filter": "Composition.FilterFive"}, model_name="Composition.DefaultsTop")
 

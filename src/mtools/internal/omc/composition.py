@@ -9,6 +9,11 @@ from typing import Any
 # The type names the instance trees use for builtins, which have no class to inspect
 # (getModelInstance of Real, Integer, Boolean, String or Clock never returns in OMC 1.27.2).
 BUILTIN_TYPES = frozenset({"Real", "Integer", "Boolean", "String", "Clock", "enumeration"})
+#: Starts a request for the instance of a class that the model names relative to where it is written.
+LOOKUP = "qualifyPath("
+
+#: A modification of an element, as the instance trees record it, and the class it is written in.
+Modification = tuple[Mapping[str, Any], str]
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,7 @@ def resolve_slots(
         class_choices: Class name by slot path.
         instances: ``getModelInstance()`` by class name of the model, of each chosen class
             and of the classes asked for by an earlier call; ``None`` for a class that doesn't exist.
+            The class of a redeclaration is asked for as ``qualifyPath(<scope>, <name>)``.
 
     Returns:
         The slots by path, one problem line per choice that names none, and the classes
@@ -49,6 +55,7 @@ def resolve_slots(
     for path in sorted(class_choices, key=_segments):
         segments = _segments(path)
         node: Any = instances[model_name]
+        modifications: list[Modification] = []  # of the elements of node, the outermost first
         for depth, segment in enumerate(segments, start=1):
             # Where OMC only names the class, its elements are in the class's own instance.
             if isinstance(node, str) and node not in BUILTIN_TYPES:
@@ -56,23 +63,31 @@ def resolve_slots(
                     needed[node] = None
                     break
                 node = instances[node] or node
-            element = _elements(node).get(segment)
-            if element is None:
+            found = _elements(node).get(segment)
+            if found is None:
                 problems.append(f"build.class_choices.{path}: '{_class_name(node)}' has no element '{segment}'")
                 break
+            element, inherited, declared = found
             restriction = None if element["$kind"] == "component" else element["restriction"]
             prefix = ".".join(segments[:depth])
             if prefix in class_choices:
+                modifications = declared  # OMC drops the outer modifications of what is redeclared
                 node = instances[class_choices[prefix]]
                 if node is None:
                     if prefix == path:  # paths below it are skipped: this line covers them
                         problems.append(f"build.class_choices.{path}: class '{class_choices[path]}' not found")
                     break
             else:
+                modifications = [*_of_element(modifications, segment), *inherited, *declared]
                 # An enumeration literal is a component without a type.
                 node = element.get("type", segment) if element["$kind"] == "component" else element["baseClass"]
                 if element.get("condition") is False:  # OMC cuts a disabled component's tree short
                     node = _class_name(node)
+                # OMC's tree shows a redeclared component, but a redeclared class as it was declared.
+                lookup = _redeclared(modifications) if element["$kind"] == "class" else None
+                if lookup is not None and instances.get(lookup, {}) is not None:  # else left to the build
+                    node = lookup
+            modifications = _with_redeclaring(modifications)
         else:
             slots[path] = ResolvedSlot(path, class_choices[path], restriction)
     return slots, problems, list(needed)
@@ -109,20 +124,68 @@ def _segments(path: str) -> list[str]:
     return path.split(".")
 
 
+def _of_element(modifications: list[Modification], name: str) -> list[Modification]:
+    """The parts of ``modifications`` that modify the element ``name``."""
+    return [part for tree, scope in modifications for part in _modification(tree.get(name), scope)]
+
+
+def _modification(tree: Any, scope: str) -> list[Modification]:
+    """``tree`` as a modification written in ``scope``; a plain value modifies no element."""
+    return [(tree, scope)] if isinstance(tree, Mapping) else []
+
+
+def _with_redeclaring(modifications: list[Modification]) -> list[Modification]:
+    """``modifications`` with those that their redeclarations bring along (``= C(<these>)``)."""
+    parts: list[Modification] = []
+    for tree, scope in modifications:
+        parts.append((tree, scope))
+        if isinstance(value := tree.get("$value"), Mapping):
+            parts += _modification(value.get("modifiers"), scope)
+    return parts
+
+
+def _redeclared(modifications: list[Modification]) -> str | None:
+    """What to ask for to get the class of the outermost redeclaration in ``modifications``."""
+    for tree, scope in modifications:
+        value = tree.get("$value")
+        if isinstance(value, Mapping) and value.get("$kind") == "class" and "baseClass" in value:
+            name = value["baseClass"]  # as written in the source
+            builtin = name.lstrip(".")
+            return builtin if builtin in BUILTIN_TYPES else f"{LOOKUP}{scope}, {name})"
+    return None
+
+
+def _scope(node: Mapping[str, Any]) -> str:
+    """The class to look the names in the modifications of ``node`` up from."""
+    name: str = node["name"]
+    prefixes = node.get("prefixes", {})
+    if "replaceable" in prefixes or "redeclare" in prefixes:
+        # The tree of a short class (``model N = M(...)``), written in the class around it.
+        return name.rpartition(".")[0] or name
+    return name
+
+
 def _class_name(node: Any) -> str:
     """The class of an instance node, which OMC prints as a tree or only as its name."""
     return node if isinstance(node, str) else node["name"]
 
 
-def _elements(node: Any) -> dict[str, Mapping[str, Any]]:
-    """The elements of an instance node by name, inherited ones included."""
-    elements: dict[str, Mapping[str, Any]] = {}
+def _elements(node: Any) -> dict[str, tuple[Mapping[str, Any], list[Modification], list[Modification]]]:
+    """The elements of an instance node by name, inherited ones included.
+
+    Each comes with its modifications by the ``extends`` clauses it is inherited through,
+    the outermost first, and those of its declaration.
+    """
+    elements: dict[str, tuple[Mapping[str, Any], list[Modification], list[Modification]]] = {}
     if isinstance(node, Mapping):
         for element in node.get("elements", ()):
             if element["$kind"] == "extends":
-                elements.update(_elements(element["baseClass"]))
+                for name, (inherited, outer, declared) in _elements(element["baseClass"]).items():
+                    extends = _modification(element.get("modifiers", {}).get(name), _scope(node))
+                    elements[name] = (inherited, [*extends, *outer], declared)
             elif "name" in element:
                 if element["$kind"] == "class" and "baseClass" not in element:  # defined in place
                     element = {**element, "baseClass": f"{node['name']}.{element['name']}"}
-                elements[element["name"]] = element
+                declared = _modification(element.get("modifiers"), _scope(node))
+                elements[element["name"]] = (element, [], declared)
     return elements

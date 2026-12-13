@@ -135,6 +135,45 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     output Real iy = i.y;
   end Defaults;
 
+  model Extended "Has a slot that WithFilter, the class it replaces, doesn't have"
+    extends Base;
+    replaceable Filter extra;
+  equation
+    y = extra.g * time;
+  end Extended;
+
+  package MoreLibrary
+    extends Library;
+    replaceable model G = Filter constrainedby Filter;
+  end MoreLibrary;
+
+  package Redeclared "Class slots that an enclosing modification redeclares"
+    model ByExtends
+      extends Composition.Defaults(redeclare model M = Extended, redeclare type T = Real);
+    end ByExtends;
+
+    model ByComponent
+      Composition.Defaults d(redeclare package P = MoreLibrary);
+    end ByComponent;
+
+    model ByShortClass
+      replaceable model N = Composition.Defaults(redeclare model M = Extended);
+      N n;
+    end ByShortClass;
+
+    model ByDeclaration "A redeclared component keeps the modifications of its declaration"
+      replaceable Composition.Holder c(redeclare model M = Extended);
+    end ByDeclaration;
+
+    model ByLongClass "Redeclares to a class that can't be looked up from outside N"
+      replaceable model N
+        extends Composition.Defaults(redeclare model M = Local);
+        model Local = Composition.WithFilter;
+      end N;
+      N n;
+    end ByLongClass;
+  end Redeclared;
+
   model DefaultsTop
     Defaults d;
     replaceable model Nested = Defaults;

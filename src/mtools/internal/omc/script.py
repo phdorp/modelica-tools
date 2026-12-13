@@ -239,6 +239,8 @@ def parse_output(stdout: str) -> ScriptOutput:
         said
         for name, instance in instances.items()
         if instance is None and (said := data.get(_INSTANCE_ERRORS + name, "")) and not _names_no_class(name, said)
+        # A redeclaration that can't be looked up only limits the check of the paths past it.
+        and not name.startswith(composition.LOOKUP)
     ]
 
     return ScriptOutput(
