@@ -187,7 +187,7 @@ def test_a_chosen_class_reached_through_inheritance_is_built() -> None:
     assert (last["h.cy"], last["h.my"]) == (4.0, 105.0)
 
 
-@pytest.mark.parametrize("class_name", ["Composition.Derived.Nope", "Composition.Holder.c", "Composition.Holder.c.k", "Real"])
+@pytest.mark.parametrize("class_name", ["Composition.Derived.Nope", "Composition.Holder.c", "Composition.Holder.c.k", "Real", "Clock"])
 def test_a_choice_that_names_no_class_is_reported_as_not_found(class_name: str) -> None:
     with pytest.raises(ConfigError) as exc:
         _composed({"h.c": class_name, "h.nope": "Composition.Two"})
