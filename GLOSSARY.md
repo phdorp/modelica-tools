@@ -9,8 +9,24 @@ One Modelica model compiled with one build configuration, ready to be run any nu
 _Avoid_: Session, compiled model, binary
 
 **Build config**:
-The inputs that determine a build: model source, model name, simulation target, extra sources, libraries and compiler flags. Two builds with equal build configs are interchangeable.
+The inputs that determine a build: model source, model name, class choices, simulation target, extra sources, libraries and compiler flags. Two builds with equal build configs are interchangeable.
 _Avoid_: Build options
+
+**Slot**:
+A replaceable component or class of a model that a build can fill with another class. A slot can sit inside the class chosen for another slot.
+_Avoid_: Replaceable, redeclare point
+
+**Class choice**:
+The class that fills one slot in a build. It is part of the build config, so a different class choice makes a different build.
+_Avoid_: Redeclare, selection
+
+**Slot option**:
+A named class choice for one slot, registered by the model author, that can also carry typed defaults for the parameters of that class.
+_Avoid_: Preset, variant
+
+**Composition**:
+All class choices of one build: the model and its composition determine what is actually built.
+_Avoid_: Combination, configuration
 
 **Build-time parameter**:
 A parameter whose value OMC fixes while translating the model, so changing it needs a new build rather than a new run.

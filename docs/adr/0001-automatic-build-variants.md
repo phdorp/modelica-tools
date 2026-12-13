@@ -18,3 +18,7 @@ Run settings may set any model parameter, and sweeps reuse cached builds whereve
 - A `final` parameter cannot be changed even in a variant, so requesting it fails as a `TranslationError`. A protected parameter is rejected with `ConfigError`, even though OMC 1.27 would accept it.
 
 Decided in [Caching builds across sweep points](https://github.com/phdorp/modelica-tools/issues/50).
+
+## Links
+
+Extended by ADR-0004
