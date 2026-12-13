@@ -57,6 +57,10 @@ uv run isort --check-only src tests examples
 
 ## Agent skills
 
+The skills, the role agents and the hooks come from the `.claude/skills-src` submodule; run `git submodule update --init` in a fresh clone or worktree.
+`.claude/settings.json` registers the collection's hooks; `tests/claude_config/` fails when a submodule bump changes them without the same edit there.
+Two hooks hold work back: `gh pr create` and `gh pr ready` wait for a recorded review (the `finishing-a-development-branch` skill records it), and a subagent dispatch must name a role agent (`.claude/agents/`) or a model.
+
 ### Issue tracker
 
 Issues live in GitHub Issues on `phdorp/modelica-tools`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.

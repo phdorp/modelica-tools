@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/skills-src/hooks/prompt-route.py\"; [ ! -f \"$f\" ] || python3 \"$f\""
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/skills-src/hooks/prompt-route.py\"; if [ -f \"$f\" ]; then python3 \"$f\"; else echo '{\"systemMessage\": \"The skills submodule (.claude/skills-src) is not checked out, so the skill hooks and role agents are off, including the review gate. Run: git submodule update --init\"}'; fi"
           }
         ]
       }
