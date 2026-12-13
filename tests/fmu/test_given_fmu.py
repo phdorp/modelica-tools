@@ -149,6 +149,18 @@ def test_fmu_file_composes_and_accepts_overrides():
         OmegaConf.merge(OmegaConf.structured(run), OmegaConf.from_dotlist(["build.target=C"]))
 
 
+@pytest.mark.parametrize("key", ["target", "nonsense"])
+def test_an_unknown_build_key_of_a_given_fmu_is_a_config_error(key):
+    registry = HydraZenRegistry()
+    registry.create_fmu_run(fmu_path=reference_fmu("Dahlquist"), settings=RunSettings(parameters={}), name="fmu")
+    composed = registry.compose("fmu", overrides=[f"+build.{key}=Cpp"])
+
+    with pytest.raises(ConfigError, match="^Invalid config for 'Dahlquist':\n") as raised:
+        sim_tools.simulate(composed)
+
+    assert raised.value.diagnostics == f"build.{key}: a given FMU's build config (FmuFile) has no such key"
+
+
 def test_run_directory_is_removed_and_kept_with_keep_runs(monkeypatch, tmp_path):
     monkeypatch.setenv(WORK_DIR_VARIABLE, str(tmp_path))
 

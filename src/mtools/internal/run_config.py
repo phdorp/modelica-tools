@@ -54,7 +54,27 @@ def instantiate(config: session_config.SimulationRun | DictConfig) -> session_co
             model_name=str(model_name),
             diagnostics=f"{error.full_key}: {error.msg}",  # type: ignore[attr-defined]
         ) from None
+    if isinstance(run.build, session_config.FmuFile):
+        _reject_unknown_fmu_keys(config, run.build)
     return run
+
+
+def _reject_unknown_fmu_keys(config: DictConfig, build: session_config.FmuFile) -> None:
+    """Instantiating drops the keys of ``config.build`` that ``FmuFile`` has no field for, so a
+    run would silently ignore them (``+build.target=Cpp``).
+
+    Raises:
+        ConfigError: Listing every such key.
+    """
+    known = {field.name for field in dataclasses.fields(build)}
+    problems = [
+        f"build.{key}: a given FMU's build config (FmuFile) has no such key"
+        for key in config.build
+        if key not in known and not str(key).startswith("_")  # Hydra's own, such as _target_
+    ]
+    if problems:
+        model_name = str(build.model_name or Path(str(build.fmu_path)).stem)
+        raise ConfigError(_HEADER.format(model_name), model_name=model_name, diagnostics="\n".join(problems))
 
 
 def validate(run: session_config.SimulationRun) -> tuple[backend.BuildConfig, backend.RunSettings]:
