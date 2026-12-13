@@ -173,6 +173,23 @@ def test_a_composed_build_keeps_the_models_compiler_options(build_values: dict[s
     assert _last(composed)["h.cy"] == 6.0
 
 
+def test_a_plain_variant_keeps_the_models_compiler_options() -> None:
+    variant = build(BuildConfig(model_path=MODEL, model_name="Composition.Flags"), {"p": "3"})
+    assert not variant.variables["h.c.k"].changeable  # the annotation's -d=evaluateAllParameters
+
+
+def test_a_plain_variant_keeps_the_models_solver_annotation() -> None:
+    variant = build(BuildConfig(model_path=MODEL, model_name="Composition.Euler"), {"h.c.k": "2"})
+    assert variant.experiment.solver == "euler"
+
+
+def test_a_plain_variant_takes_an_inspection_and_a_plain_build_none(omc_runs: Callable[[], list[str]]) -> None:
+    with build(BuildConfig(model_path=MODEL, model_name="Composition.Flags")):
+        assert omc_runs() == ["build.mos"]
+    with build(BuildConfig(model_path=MODEL, model_name="Composition.Flags"), {"p": "3"}):
+        assert omc_runs() == ["build.mos", "inspect.mos", "build.mos"]
+
+
 def test_a_failed_inspection_without_the_cache_leaves_no_run_directory(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -265,7 +282,7 @@ def test_a_repeated_composition_is_reused_without_an_inspection(
     monkeypatch.setenv("MTOOLS_WORK_DIR", str(tmp_path))  # so the first build is a miss
 
     def inspections() -> list[logging.LogRecord]:
-        return [r for r in caplog.records if r.getMessage().startswith("Inspecting class choices")]
+        return [r for r in caplog.records if r.getMessage().startswith("Inspecting ")]
 
     with caplog.at_level(logging.DEBUG):
         _composed({"h.c": "Composition.Two"})

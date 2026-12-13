@@ -219,6 +219,23 @@ def test_script_versions_follow_the_redeclare_modifiers(monkeypatch: pytest.Monk
         script_version.cache_clear()
 
 
+def test_backend_version_follows_the_plain_variant_script(monkeypatch: pytest.MonkeyPatch):
+    version = cache.backend_version()
+    original = cache.build_script
+
+    def changed(config, prefix, build_values=None, slots=None, command_line_options=None):
+        script = original(config, prefix, build_values, slots, command_line_options)
+        return script + "// changed\n" if build_values and not slots else script
+
+    cache.backend_version.cache_clear()
+    try:
+        monkeypatch.setattr(cache, "build_script", changed)
+        assert cache.backend_version() != version
+    finally:
+        monkeypatch.undo()
+        cache.backend_version.cache_clear()
+
+
 def test_build_time_values_extend_the_key(tmp_path: Path):
     model = tmp_path / "A.mo"
     model.write_text("model A end A;")

@@ -5,9 +5,10 @@ section with ``getErrorString()`` and, when the stage failed, calls ``exit`` wit
 stage's code, because an OMC script otherwise exits 0. Values the build records (the
 loaded libraries and the experiment annotation) are echoed into marked data sections.
 
-A build with class choices first runs the inspection script, which loads the same
-libraries and sources and prints the model's compiler options and the instance trees the
-choices are resolved against. It runs again for the classes those trees only name, when a
+A composed build (one with class choices) and a build variant extend the model in a
+generated wrapper. Both first run the inspection script, which loads the same libraries and
+sources and prints the model's compiler options, and for class choices the instance trees
+they are resolved against. It runs again for the classes those trees only name, when a
 choice's path leads there.
 """
 
@@ -142,7 +143,7 @@ def build_script(
             ``model <composition> extends <model>(<redeclarations>)`` after loading the sources
             and builds that class instead of the model; a variant then extends the composition.
         command_line_options: The model's ``__OpenModelica_commandLineOptions`` expression,
-            given with ``slots``; the added models are annotated with it.
+            given with ``slots`` or ``build_values``; the added models are annotated with it.
     """
     lines = _load_lines(config)
     model = config.model_name
@@ -157,9 +158,8 @@ def build_script(
         lines += _derived_model(model, base, modifiers, command_line_options)
 
     lines += _data("simulation_options", f"getSimulationOptions({model});")
-    # A composition extends the model, and extends doesn't pass this annotation on (it does pass on experiment).
-    annotated = config.model_name if slots else model
-    lines += _data("solver", f'getAnnotationModifierValue({annotated}, "__OpenModelica_simulationFlags", "s");')
+    # Read from the model: a wrapper's extends passes on experiment, but not this annotation.
+    lines += _data("solver", f'getAnnotationModifierValue({config.model_name}, "__OpenModelica_simulationFlags", "s");')
     lines += [_errors(Stage.SIMULATION_OPTIONS)]
 
     if config.fmu is not None:
