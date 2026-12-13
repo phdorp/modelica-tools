@@ -195,3 +195,52 @@ def test_an_inspection_that_stops_early_with_exit_0_is_a_translation_error(
 
     with pytest.raises(TranslationError):
         _composed({"h.c": "Composition.Two"})
+
+
+def test_a_build_time_parameter_of_a_chosen_class_builds_a_variant_of_the_composition(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO):
+        last = _last(_composed({"h.c": "Composition.Three"}), h={"c": {"n": 3}})
+    assert last["h.cy"] == 9.0
+    assert [r for r in caplog.records if r.getMessage().startswith("Building a variant of 'Composition.Top'")]
+
+
+def test_compositions_get_their_own_cache_entries() -> None:
+    one = _composed({"h.c": "Composition.Two"})
+    other = _composed({"h.c": "Composition.Three"})
+    plain = build(BuildConfig(model_path=MODEL, model_name="Composition.Top"))
+    assert len({one.directory, other.directory, plain.directory}) == 3
+
+
+def test_a_repeated_composition_is_reused_without_an_inspection(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("MTOOLS_WORK_DIR", str(tmp_path))  # so the first build is a miss
+
+    def inspections() -> list[logging.LogRecord]:
+        return [r for r in caplog.records if r.getMessage().startswith("Inspecting class choices")]
+
+    with caplog.at_level(logging.DEBUG):
+        _composed({"h.c": "Composition.Two"})
+        assert inspections()
+        caplog.clear()
+        again = _composed({"h.c": "Composition.Two"})
+    assert not inspections()
+    assert _last(again)["h.cy"] == 20.0
+
+
+def test_without_the_cache_a_composition_still_inspects_and_builds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MTOOLS_NO_CACHE", "1")
+    with _composed({"h.c": "Composition.Two"}) as built:
+        assert _last(built)["h.cy"] == 20.0
+
+
+@pytest.mark.cpp
+def test_a_composition_runs_on_cpp() -> None:
+    built = build(
+        BuildConfig(
+            model_path=MODEL, model_name="Composition.Top", target="Cpp", class_choices={"h.c": "Composition.Two"}
+        )
+    )
+    assert _last(built)["h.cy"] == 20.0

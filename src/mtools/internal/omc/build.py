@@ -191,7 +191,7 @@ def _instances(config: BuildConfig, class_names: Sequence[str]) -> Mapping[str, 
     directory = workdir.new_tmp_directory()
     try:
         (directory / INSPECTION_SCRIPT_NAME).write_text(inspection_script(config, class_names))
-        logger.debug("Inspecting %s for the class choices of '%s' in %s", class_names, config.model_name, directory)
+        logger.debug("Inspecting class choices of '%s': %s in %s", config.model_name, class_names, directory)
         completed = _run_script(directory, INSPECTION_SCRIPT_NAME)
         output = parse_output(completed.stdout)
         printed = set(class_names) <= output.instances.keys()

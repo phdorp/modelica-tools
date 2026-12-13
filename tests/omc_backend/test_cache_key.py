@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from mtools.internal.omc import cache, workdir
+from mtools.internal.omc import cache, composition, workdir
 from mtools.internal.omc.config import BuildConfig, Library
 from mtools.internal.omc.packages import package_root
 from mtools.internal.omc.script import Experiment, LoadedLibrary
@@ -197,7 +197,19 @@ def test_backend_version_changes_the_key_and_follows_the_script_template(
     original = cache.build_script
     cache.backend_version.cache_clear()
     try:
-        monkeypatch.setattr(cache, "build_script", lambda *args: original(*args) + "// changed\n")
+        monkeypatch.setattr(cache, "build_script", lambda *args, **kwargs: original(*args, **kwargs) + "// changed\n")
+        assert cache.backend_version() != version
+    finally:
+        monkeypatch.undo()
+        cache.backend_version.cache_clear()
+
+
+def test_backend_version_follows_the_redeclare_modifiers(monkeypatch: pytest.MonkeyPatch):
+    cache.backend_version.cache_clear()
+    try:
+        version = cache.backend_version()
+        cache.backend_version.cache_clear()
+        monkeypatch.setattr(composition, "redeclare_modifier", lambda slots: "changed")
         assert cache.backend_version() != version
     finally:
         monkeypatch.undo()

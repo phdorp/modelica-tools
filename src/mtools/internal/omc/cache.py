@@ -22,6 +22,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from mtools.internal.omc import workdir
+from mtools.internal.omc.composition import ResolvedSlot
 from mtools.internal.omc.config import BuildConfig, Library, Target
 from mtools.internal.omc.packages import package_root
 from mtools.internal.omc.script import Experiment, LoadedLibrary, build_script
@@ -154,8 +155,11 @@ def backend_version() -> str:
         extra_sources=(Path("extra.mo"),),
         libraries=(Library("Lib", "1.0", Path("libs")), Library("Other")),
         omc_flags={"-d": "nogen", "--flag": None},
+        class_choices={"a": "Lib.A", "a.M": "Lib.B"},
     )
-    template = hashlib.sha256(build_script(sample, "model").encode()).hexdigest()
+    slots = {"a": ResolvedSlot("a", "Lib.A", None), "a.M": ResolvedSlot("a.M", "Lib.B", "model")}
+    script = build_script(sample, "model", build_values={"n": "1"}, slots=slots)
+    template = hashlib.sha256(script.encode()).hexdigest()
     return f"{BACKEND_REVISION}-{template[:16]}"
 
 
