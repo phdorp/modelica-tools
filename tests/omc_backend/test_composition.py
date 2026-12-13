@@ -246,9 +246,21 @@ def test_a_missing_model_with_class_choices_is_the_builds_translation_error() ->
         _composed({"h.c": "Composition.Two"}, model_name="Composition.Missing")
 
 
-def test_a_model_name_with_a_space_and_class_choices_is_a_translation_error() -> None:
-    with pytest.raises(TranslationError):
-        _composed({"h.c": "Composition.Two"}, model_name="Composition.'My Top'")
+@pytest.mark.parametrize("model_name", ["Composition.'My Top'", "Composition.Masked"], ids=["quoted", "masked"])
+@pytest.mark.parametrize(
+    ("class_choices", "build_values", "expected"),
+    [
+        ({"h.c": "Composition.Three"}, None, 6.0),
+        ({}, {"h.c.k": "4"}, 4.0),
+        ({"h.c": "Composition.Three"}, {"h.c.n": "3"}, 9.0),
+    ],
+    ids=["composed", "variant", "composed-variant"],
+)
+def test_wrappers_of_a_model_whose_name_needs_care(
+    model_name: str, class_choices: dict[str, str], build_values: dict[str, str] | None, expected: float
+) -> None:
+    config = BuildConfig(model_path=MODEL, model_name=model_name, class_choices=class_choices)
+    assert _last(build(config, build_values))["h.cy"] == expected
 
 
 def test_an_inspection_that_stops_early_with_exit_0_is_a_translation_error(

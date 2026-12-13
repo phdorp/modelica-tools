@@ -146,6 +146,11 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     Holder h;
   end 'My Top';
 
+  model Masked "Has an element named like its own top-level package"
+    Holder h;
+    One Composition;
+  end Masked;
+
   model Broken "Exists, but OMC can't instantiate it"
     extends Composition.Nowhere;
   end Broken;

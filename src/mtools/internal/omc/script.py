@@ -100,9 +100,10 @@ _INSTANCE = "instance:"
 _INSTANCE_ERRORS = "instance-errors:"
 
 
-def variant_class_name(model_name: str) -> str:
-    """Return the class name of the build variant of ``model_name``."""
-    return model_name.replace(".", "_") + "_mtools_variant"
+def wrapper_class_name(model_name: str, kind: str) -> str:
+    """Return the class name of the wrapper of ``model_name``: its ``"composition"`` or ``"variant"``."""
+    # A model name may hold dots and, quoted, any character; a wrapper's is a plain identifier.
+    return re.sub(r"[^A-Za-z0-9_]", "_", model_name) + f"_mtools_{kind}"
 
 
 def inspection_script(config: BuildConfig, class_names: Iterable[str]) -> str:
@@ -154,12 +155,12 @@ def build_script(
     model = config.model_name
 
     if slots:
-        base, model = model, composition.composition_class_name(config.model_name)
+        base, model = model, wrapper_class_name(config.model_name, "composition")
         lines += _derived_model(model, base, composition.redeclare_modifier(slots), command_line_options)
 
     if build_values:
         modifiers = ", ".join(f"{name}={value}" for name, value in sorted(build_values.items()))
-        base, model = model, variant_class_name(config.model_name)
+        base, model = model, wrapper_class_name(config.model_name, "variant")
         lines += _derived_model(model, base, modifiers, command_line_options)
 
     lines += _data("simulation_options", f"getSimulationOptions({model});")
@@ -318,11 +319,12 @@ def _derived_model(name: str, base: str, modifiers: str, command_line_options: s
     """Load a model ``name`` that extends ``base`` with ``modifiers``.
 
     ``extends`` doesn't pass on the compiler-options annotation, so it is written again.
+    ``base`` is written with a leading dot: OMC would look it up in itself first.
     """
     annotation = ""
     if command_line_options is not None:
         annotation = f" annotation(__OpenModelica_commandLineOptions={command_line_options});"
-    model = f"model {name} extends {base}({modifiers});{annotation} end {name};"
+    model = f"model {name} extends .{base.lstrip('.')}({modifiers});{annotation} end {name};"
     return _checked(f"ok := loadString({_string(model)});", Stage.LOAD_SOURCES)
 
 

@@ -27,11 +27,6 @@ class ResolvedSlot:
     restriction: str | None
 
 
-def composition_class_name(model_name: str) -> str:
-    """Return the class name of the composed build of ``model_name``."""
-    return model_name.replace(".", "_") + "_mtools_composition"
-
-
 def resolve_slots(
     model_name: str, class_choices: Mapping[str, str], instances: Mapping[str, Mapping[str, Any] | None]
 ) -> tuple[dict[str, ResolvedSlot], list[str], list[str]]:
