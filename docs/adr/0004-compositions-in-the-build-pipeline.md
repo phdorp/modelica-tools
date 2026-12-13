@@ -26,3 +26,4 @@ We will build a composition as a generated wrapper, `model <model>_mtools_compos
 Extends ADR-0001
 Extended by ADR-0005
 Implemented by #132
+Amended by #132 (2026-12-13): a path through a class OMC only names costs further inspection processes
