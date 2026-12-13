@@ -109,11 +109,16 @@ def inspection_script(config: BuildConfig, class_names: Iterable[str]) -> str:
     """Return the ``.mos`` script that prints the instance trees of ``class_names``.
 
     It loads what a build of ``config`` loads; each tree goes into an ``instance:<class>``
-    data section, and the model's compiler-options annotation into another.
+    data section, and the model's compiler-options annotation into two others.
     """
     lines = _load_lines(config)
     lines += _data(
         "command_line_options", f"getNamedAnnotation({config.model_name}, __OpenModelica_commandLineOptions);"
+    )
+    # Of a model named through inheritance (G.B.M where B extends A) that returns nothing; this finds it.
+    lines += _data(
+        "instance_annotation",
+        f'print(getModelInstanceAnnotation({config.model_name}, {{"__OpenModelica_commandLineOptions"}}));',
     )
     for name in class_names:
         # A failed getModelInstance aborts the script from inside an ``if``, but not as a statement
@@ -241,9 +246,20 @@ def parse_output(stdout: str) -> ScriptOutput:
         experiment=_experiment(data) if "simulation_options" in data else None,
         instances=instances,
         instance_failures="\n".join(failures),
-        # Printed as "{<expression>}", or "{}" without the annotation.
-        command_line_options=data.get("command_line_options", "")[1:-1] or None,
+        command_line_options=_command_line_options(data),
     )
+
+
+def _command_line_options(data: Mapping[str, str]) -> str | None:
+    """The Modelica expression of the model's compiler-options annotation, if it has one."""
+    # Printed as "{<expression>}", or "{}" without the annotation.
+    if expression := data.get("command_line_options", "")[1:-1]:
+        return expression
+    if not (text := data.get("instance_annotation", "")):
+        return None
+    # A string comes with its Modelica escapes, and with any control characters as they are.
+    value = json.loads(text, strict=False).get("annotation", {}).get("__OpenModelica_commandLineOptions")
+    return f'"{value}"' if isinstance(value, str) else None
 
 
 def _names_no_class(name: str, errors: str) -> bool:

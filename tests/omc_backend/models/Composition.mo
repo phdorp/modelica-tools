@@ -90,6 +90,12 @@ package Composition "Models for build.class_choices: every kind of replaceable s
       extends WithFilter;
     end Filtered;
 
+    model Flagged "Names compiler options, and is also reached through inheritance"
+      parameter Real p = 2;
+      Holder h;
+      annotation (__OpenModelica_commandLineOptions = "-d=evaluateAllParameters --zeroMQFileSuffix=\"a\\b\"");
+    end Flagged;
+
     model Faulty "Exists, but OMC can't instantiate it"
       extends Composition.Nowhere;
     end Faulty;

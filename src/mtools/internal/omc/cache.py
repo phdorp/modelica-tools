@@ -32,7 +32,7 @@ from mtools.internal.omc.script import (FMI_VERSION, Experiment, LoadedLibrary,
 logger = logging.getLogger(__name__)
 
 # Bump when a change to the backend alters builds without altering the build script.
-BACKEND_REVISION = "1"
+BACKEND_REVISION = "2"
 RECORD_NAME = "mtools-build.json"
 _TOOLS_SCRIPT = "getVersion();\ngetCompiler();\ngetCXXCompiler();\n"
 _QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')

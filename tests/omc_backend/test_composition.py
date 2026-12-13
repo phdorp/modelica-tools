@@ -173,6 +173,11 @@ def test_a_composed_build_keeps_the_models_compiler_options(build_values: dict[s
     assert _last(composed)["h.cy"] == 6.0
 
 
+def test_a_composed_build_of_an_inherited_model_keeps_its_compiler_options() -> None:
+    composed = _composed({"h.c": "Composition.Three"}, model_name="Composition.Derived.Flagged")
+    assert not composed.variables["p"].changeable  # the annotation's -d=evaluateAllParameters
+
+
 def test_a_plain_variant_keeps_the_models_compiler_options() -> None:
     variant = build(BuildConfig(model_path=MODEL, model_name="Composition.Flags"), {"p": "3"})
     assert not variant.variables["h.c.k"].changeable  # the annotation's -d=evaluateAllParameters
