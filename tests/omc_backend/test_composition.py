@@ -124,6 +124,11 @@ def test_a_missing_model_with_class_choices_is_the_builds_translation_error() ->
         _composed({"h.c": "Composition.Two"}, model_name="Composition.Missing")
 
 
+def test_a_model_name_with_a_space_and_class_choices_is_a_translation_error() -> None:
+    with pytest.raises(TranslationError):
+        _composed({"h.c": "Composition.Two"}, model_name="Composition.'My Top'")
+
+
 def test_an_inspection_that_stops_early_with_exit_0_is_a_translation_error(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

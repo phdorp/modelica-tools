@@ -85,4 +85,8 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     Holder h;
     annotation (experiment(StopTime = 1, Interval = 0.5), __OpenModelica_simulationFlags(s = "euler"));
   end Euler;
+
+  model 'My Top' "A quoted name with a space"
+    Holder h;
+  end 'My Top';
 end Composition;

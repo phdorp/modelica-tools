@@ -180,7 +180,7 @@ def parse_output(stdout: str) -> ScriptOutput:
     content: list[str] = []
     for line in stdout.splitlines():
         if section is None and line.startswith(_BEGIN):
-            kind, name = line[len(_BEGIN) :].split()
+            kind, name = line[len(_BEGIN) :].split(maxsplit=1)  # a quoted class name has spaces
             section, content = (kind, name), []
         elif section is not None and line == _END:
             kind, name = section
