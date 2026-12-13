@@ -4,16 +4,23 @@ The script runs every build stage in order. After each stage it prints a marked
 section with ``getErrorString()`` and, when the stage failed, calls ``exit`` with the
 stage's code, because an OMC script otherwise exits 0. Values the build records (the
 loaded libraries and the experiment annotation) are echoed into marked data sections.
+
+A build with class choices first runs the inspection script, which loads the same
+libraries and sources and prints the instance trees the choices are resolved against.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import IntEnum
 from pathlib import Path
+from typing import Any
 
+from mtools.internal.omc import composition
+from mtools.internal.omc.composition import ResolvedSlot
 from mtools.internal.omc.config import BuildConfig, Library
 from mtools.internal.omc.packages import package_root
 
@@ -62,15 +69,19 @@ class ScriptOutput:
             when a stage ran more than once (one call per library or source).
         loaded_libraries: Result of ``getLoadedLibraries()``; empty if not reached.
         experiment: The experiment annotation; ``None`` if not reached.
+        instances: ``getModelInstance()`` by class name, ``None`` for a class that doesn't
+            exist; a class the script didn't reach is absent.
     """
 
     diagnostics: Mapping[Stage, str]
     loaded_libraries: tuple[LoadedLibrary, ...]
     experiment: Experiment | None
+    instances: Mapping[str, Mapping[str, Any] | None] = field(default_factory=dict)
 
 
 _BEGIN = "@@mtools:begin"
 _END = "@@mtools:end"
+_INSTANCE = "instance:"
 
 
 def variant_class_name(model_name: str) -> str:
@@ -78,7 +89,24 @@ def variant_class_name(model_name: str) -> str:
     return model_name.replace(".", "_") + "_mtools_variant"
 
 
-def build_script(config: BuildConfig, file_name_prefix: str, build_values: Mapping[str, str] | None = None) -> str:
+def inspection_script(config: BuildConfig) -> str:
+    """Return the ``.mos`` script that prints the instance trees ``config.class_choices`` needs.
+
+    The trees of the model and of each chosen class go into ``instance:<class>`` data sections.
+    """
+    lines = _load_lines(config)
+    for name in dict.fromkeys([config.model_name, *config.class_choices.values()]):
+        # existClass keeps a missing class from aborting the script.
+        lines += _data(_INSTANCE + name, f"if existClass({name}) then print(getModelInstance({name})); end if;")
+    return "\n".join(lines) + "\n"
+
+
+def build_script(
+    config: BuildConfig,
+    file_name_prefix: str,
+    build_values: Mapping[str, str] | None = None,
+    slots: Mapping[str, ResolvedSlot] | None = None,
+) -> str:
     """Return the ``.mos`` script that builds ``config`` in the current directory.
 
     Args:
@@ -87,8 +115,40 @@ def build_script(config: BuildConfig, file_name_prefix: str, build_values: Mappi
         build_values: Modifier text by parameter name (``{"n": "3", "y0": "{7,8}"}``). When
             given, the script defines ``model <variant> extends <model>(<modifiers>)`` after
             loading the sources and builds that class instead of the model.
+        slots: The resolved class choices. When given, the script defines
+            ``model <composition> extends <model>(<redeclarations>)`` after loading the sources
+            and builds that class instead of the model; a variant then extends the composition.
     """
-    model = variant_class_name(config.model_name) if build_values else config.model_name
+    lines = _load_lines(config)
+    model = config.model_name
+
+    if slots:
+        base, model = model, composition.composition_class_name(config.model_name)
+        lines += _derived_model(model, base, composition.redeclare_modifier(slots))
+
+    if build_values:
+        modifiers = ", ".join(f"{name}={value}" for name, value in sorted(build_values.items()))
+        base, model = model, variant_class_name(config.model_name)
+        lines += _derived_model(model, base, modifiers)
+
+    lines += _data("simulation_options", f"getSimulationOptions({model});")
+    lines += _data("solver", f'getAnnotationModifierValue({model}, "__OpenModelica_simulationFlags", "s");')
+    lines += [_errors(Stage.SIMULATION_OPTIONS)]
+
+    lines += [
+        f"result := buildModel({model}, fileNamePrefix={_string(file_name_prefix)});",
+        _errors(Stage.TRANSLATE),
+        # buildModel reports translation and make failures alike; a makefile means
+        # translation succeeded and make failed.
+        f'if result[1] == "" then'
+        f" if regularFileExists({_string(file_name_prefix + '.makefile')}) then exit({int(Stage.COMPILE)});"
+        f" else exit({int(Stage.TRANSLATE)}); end if; end if;",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _load_lines(config: BuildConfig) -> list[str]:
+    """The stages that set the options and load the libraries and sources."""
     flags = " ".join([f"--simCodeTarget={config.target}", "-q", *map(_flag, config.omc_flags.items())])
     lines = _checked(f"ok := setCommandLineOptions({_string(flags)});", Stage.OPTIONS)
 
@@ -107,26 +167,7 @@ def build_script(config: BuildConfig, file_name_prefix: str, build_values: Mappi
 
     lines += _data("loaded_libraries", "getLoadedLibraries();")
     lines += [_errors(Stage.LOADED_LIBRARIES)]
-
-    if build_values:
-        modifiers = ", ".join(f"{name}={value}" for name, value in sorted(build_values.items()))
-        variant = f"model {model} extends {config.model_name}({modifiers}); end {model};"
-        lines += _checked(f"ok := loadString({_string(variant)});", Stage.LOAD_SOURCES)
-
-    lines += _data("simulation_options", f"getSimulationOptions({model});")
-    lines += _data("solver", f'getAnnotationModifierValue({model}, "__OpenModelica_simulationFlags", "s");')
-    lines += [_errors(Stage.SIMULATION_OPTIONS)]
-
-    lines += [
-        f"result := buildModel({model}, fileNamePrefix={_string(file_name_prefix)});",
-        _errors(Stage.TRANSLATE),
-        # buildModel reports translation and make failures alike; a makefile means
-        # translation succeeded and make failed.
-        f'if result[1] == "" then'
-        f" if regularFileExists({_string(file_name_prefix + '.makefile')}) then exit({int(Stage.COMPILE)});"
-        f" else exit({int(Stage.TRANSLATE)}); end if; end if;",
-    ]
-    return "\n".join(lines) + "\n"
+    return lines
 
 
 def parse_output(stdout: str) -> ScriptOutput:
@@ -155,6 +196,11 @@ def parse_output(stdout: str) -> ScriptOutput:
         diagnostics=errors,
         loaded_libraries=_loaded_libraries(data.get("loaded_libraries", "")),
         experiment=_experiment(data) if "simulation_options" in data else None,
+        instances={
+            name[len(_INSTANCE) :]: json.loads(text) if text else None
+            for name, text in data.items()
+            if name.startswith(_INSTANCE)
+        },
     )
 
 
@@ -169,6 +215,12 @@ def _errors(stage: Stage) -> str:
         "mtoolsErrors := getErrorString();\n"
         f'print("{_BEGIN} errors {int(stage)}\\n" + mtoolsErrors + "\\n{_END}\\n");'
     )
+
+
+def _derived_model(name: str, base: str, modifiers: str) -> list[str]:
+    """Load a model ``name`` that extends ``base`` with ``modifiers``."""
+    model = f"model {name} extends {base}({modifiers}); end {name};"
+    return _checked(f"ok := loadString({_string(model)});", Stage.LOAD_SOURCES)
 
 
 def _data(name: str, call: str) -> list[str]:

@@ -1,0 +1,78 @@
+package Composition "Models for build.class_choices: every kind of replaceable slot"
+  partial model Base
+    parameter Real k = 1;
+    output Real y;
+  end Base;
+
+  model One
+    extends Base;
+  equation
+    y = k * time;
+  end One;
+
+  model Two
+    extends Base;
+    parameter Real onlyTwo = 20;
+  equation
+    y = onlyTwo * time;
+  end Two;
+
+  model Three
+    extends Base;
+    parameter Integer n = 2;
+    parameter Real v[n] = fill(3, n);
+  equation
+    y = sum(v) * time;
+  end Three;
+
+  model Filter
+    parameter Real g = 1;
+  end Filter;
+
+  model FilterFive
+    extends Filter(g = 5);
+  end FilterFive;
+
+  model WithFilter
+    extends Base;
+    replaceable Filter filter;
+  equation
+    y = (100 + filter.g) * time;
+  end WithFilter;
+
+  package Medium
+    constant Real rho = 1;
+  end Medium;
+
+  package Water
+    extends Medium(rho = 1000);
+  end Water;
+
+  partial model HolderBase
+    replaceable package P = Medium;
+  end HolderBase;
+
+  model Holder
+    extends HolderBase;
+    replaceable One c constrainedby Base;
+    replaceable model M = One constrainedby Base;
+    replaceable One wheels[2] constrainedby Base;
+    final replaceable One fixedC;
+    model Local = One;
+    M m;
+    output Real cy = c.y;
+    output Real my = m.y;
+    output Real rho = P.rho * time;
+    output Real wy = wheels[1].y + wheels[2].y;
+  end Holder;
+
+  model Top
+    Holder h;
+    annotation (experiment(StopTime = 1, Interval = 0.5));
+  end Top;
+
+  model Euler "Names its solver, which a model that extends this one does not inherit"
+    Holder h;
+    annotation (experiment(StopTime = 1, Interval = 0.5), __OpenModelica_simulationFlags(s = "euler"));
+  end Euler;
+end Composition;

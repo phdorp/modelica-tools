@@ -11,17 +11,21 @@ from pathlib import Path
 import pandas as pd
 
 from mtools.errors import CompileError, TranslationError
-from mtools.internal.omc import cache, diagnostics, run, variants, workdir
+from mtools.internal.omc import (cache, composition, diagnostics, run,
+                                 variants, workdir)
+from mtools.internal.omc.composition import ResolvedSlot
 from mtools.internal.omc.config import BuildConfig, RunSettings, Target
 from mtools.internal.omc.init_xml import Variable, read_variables
-from mtools.internal.omc.script import (Experiment, LoadedLibrary, Stage,
-                                        build_script, parse_output)
+from mtools.internal.omc.script import (Experiment, LoadedLibrary,
+                                        ScriptOutput, Stage, build_script,
+                                        inspection_script, parse_output)
 
 logger = logging.getLogger(__name__)
 
 OMC = "omc"
 FILE_NAME_PREFIX = "model"
 SCRIPT_NAME = "build.mos"
+INSPECTION_SCRIPT_NAME = "inspect.mos"
 
 
 @dataclass(frozen=True)
@@ -122,21 +126,22 @@ def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) ->
     """
     if workdir.no_cache():
         directory = workdir.new_run_directory("build-")
-        result = _make(config, directory, build_values)
+        result = _make(config, directory, build_values, _slots(config))
         logger.info("Built '%s' without cache in %s", config.model_name, directory)
         return replace(result, owned=True)
 
     key = cache.cache_key(config, build_values)
     hit = cache.lookup(key, config)
     if hit is None:
-        result = _make(config, workdir.new_tmp_directory(), build_values)
+        slots = _slots(config)
+        result = _make(config, workdir.new_tmp_directory(), build_values, slots)
         directory, published = cache.publish(result.directory, key)
         if published:
             logger.info("Built '%s' (cache key %s)", config.model_name, key[:12])
             return replace(result, directory=directory)
         hit = cache.lookup(key, config)
         if hit is None:  # removed again meanwhile; keep this build's data uncached
-            return _make(config, workdir.new_run_directory("build-"), build_values)
+            return _make(config, workdir.new_run_directory("build-"), build_values, slots)
     directory, record = hit
     logger.info("Reused cached build of '%s' (cache key %s)", config.model_name, key[:12])
     return Build(
@@ -150,32 +155,56 @@ def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) ->
     )
 
 
-def _make(config: BuildConfig, directory: Path, build_values: Mapping[str, str] | None) -> Build:
+def _slots(config: BuildConfig) -> dict[str, ResolvedSlot]:
+    """The resolved class choices of ``config``; inspects the model only when it has any."""
+    return _inspect(config) if config.class_choices else {}
+
+
+def _inspect(config: BuildConfig) -> dict[str, ResolvedSlot]:
+    """Resolve ``config.class_choices`` against the instance trees OMC prints for them."""
+    directory = workdir.new_tmp_directory()
+    try:
+        (directory / INSPECTION_SCRIPT_NAME).write_text(inspection_script(config))
+        logger.debug("Inspecting class choices of '%s' in %s", config.model_name, directory)
+        completed = _run_script(directory, INSPECTION_SCRIPT_NAME)
+        output = parse_output(completed.stdout)
+        if completed.returncode != 0:
+            raise _script_error(config, completed, output, directory)
+        slots, _ = composition.resolve_slots(config.model_name, config.class_choices, output.instances)
+        return slots
+    finally:
+        workdir.discard(directory)
+
+
+def _make(
+    config: BuildConfig,
+    directory: Path,
+    build_values: Mapping[str, str] | None,
+    slots: Mapping[str, ResolvedSlot] | None,
+) -> Build:
     """Run OMC in ``directory``; delete the directory if the build fails."""
     try:
-        return _run_omc(config, directory, build_values)
+        return _run_omc(config, directory, build_values, slots)
     except BaseException:
         workdir.discard(directory)
         raise
 
 
-def _run_omc(config: BuildConfig, directory: Path, build_values: Mapping[str, str] | None) -> Build:
+def _run_omc(
+    config: BuildConfig,
+    directory: Path,
+    build_values: Mapping[str, str] | None,
+    slots: Mapping[str, ResolvedSlot] | None,
+) -> Build:
     script = directory / SCRIPT_NAME
-    script.write_text(build_script(config, FILE_NAME_PREFIX, build_values))
+    script.write_text(build_script(config, FILE_NAME_PREFIX, build_values, slots))
     logger.debug("Building '%s' in %s", config.model_name, directory)
 
-    completed = subprocess.run(
-        [OMC, SCRIPT_NAME], cwd=directory, capture_output=True, text=True, errors="replace", check=False
-    )
-    logger.debug(
-        "omc exited with %d.\nstdout:\n%s\nstderr:\n%s", completed.returncode, completed.stdout, completed.stderr
-    )
+    completed = _run_script(directory, SCRIPT_NAME)
     output = parse_output(completed.stdout)
-    stage_text = "\n".join(text for text in output.diagnostics.values() if text)
     if completed.returncode != 0 or output.experiment is None:
-        raise _build_error(
-            config, completed.returncode, stage_text, (completed.stdout + completed.stderr).strip(), directory
-        )
+        raise _script_error(config, completed, output, directory)
+    stage_text = _stage_text(output)
     _log_build_diagnostics(config.model_name, stage_text)
 
     cache.save_record(directory, cache.new_record(config, output.experiment, output.loaded_libraries))
@@ -188,6 +217,29 @@ def _run_omc(config: BuildConfig, directory: Path, build_values: Mapping[str, st
         loaded_libraries=output.loaded_libraries,
         build_values=dict(build_values or {}),
     )
+
+
+def _run_script(directory: Path, script_name: str) -> subprocess.CompletedProcess[str]:
+    """Run OMC on the script ``script_name`` in ``directory``."""
+    completed = subprocess.run(
+        [OMC, script_name], cwd=directory, capture_output=True, text=True, errors="replace", check=False
+    )
+    logger.debug(
+        "omc exited with %d.\nstdout:\n%s\nstderr:\n%s", completed.returncode, completed.stdout, completed.stderr
+    )
+    return completed
+
+
+def _stage_text(output: ScriptOutput) -> str:
+    return "\n".join(text for text in output.diagnostics.values() if text)
+
+
+def _script_error(
+    config: BuildConfig, completed: subprocess.CompletedProcess[str], output: ScriptOutput, directory: Path
+) -> TranslationError | CompileError:
+    """The exception for a script that didn't get through."""
+    raw_output = (completed.stdout + completed.stderr).strip()
+    return _build_error(config, completed.returncode, _stage_text(output), raw_output, directory)
 
 
 def _log_build_diagnostics(model_name: str, stage_text: str) -> None:
