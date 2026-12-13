@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,18 @@ def _composed(choices: dict[str, str], model_name: str = "Composition.Top") -> B
     return build(BuildConfig(model_path=MODEL, model_name=model_name, class_choices=choices))
 
 
+@pytest.fixture
+def omc_runs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[], list[str]]:
+    """Builds uncached with an omc that records the name of each script it runs."""
+    log = tmp_path / "scripts.log"
+    omc = tmp_path / "omc"
+    omc.write_text(f'#!/bin/sh\necho "$1" >> {log}\nexec {shutil.which("omc")} "$@"\n')
+    omc.chmod(0o755)
+    monkeypatch.setattr(build_module, "OMC", str(omc))
+    monkeypatch.setenv("MTOOLS_NO_CACHE", "1")
+    return lambda: log.read_text().split()
+
+
 def _last(build_: Build, **parameters: Any) -> dict[str, float]:
     result = build_.simulate(RunSettings(parameters=parameters))
     return {str(name): float(value) for name, value in result.iloc[-1].items()}
@@ -66,6 +79,41 @@ def test_choices_in_any_order_give_the_same_build() -> None:
 def test_a_nested_slot_inside_a_chosen_class_slot() -> None:
     last = _last(_composed({"h.M": "Composition.WithFilter", "h.M.filter": "Composition.FilterFive"}))
     assert last["h.my"] == 105.0
+
+
+@pytest.mark.parametrize(
+    ("path", "output", "expected"),
+    [("d.M.filter", "d.my", 105.0), ("d.P.F", "d.fg", 5.0), ("d.InPlace.filter", "d.iy", 5.0)],
+    ids=["model", "package", "defined-in-place"],
+)
+def test_a_slot_under_a_class_slot_that_keeps_its_default(path: str, output: str, expected: float) -> None:
+    assert _last(_composed({path: "Composition.FilterFive"}, model_name="Composition.DefaultsTop"))[output] == expected
+
+
+def test_a_slot_under_a_disabled_component() -> None:
+    _composed({"d.off.filter": "Composition.FilterFive"}, model_name="Composition.DefaultsTop")
+
+
+def test_choices_whose_paths_are_expanded_take_one_inspection(omc_runs: Callable[[], list[str]]) -> None:
+    with _composed(ALL_KINDS):
+        assert omc_runs() == ["inspect.mos", "build.mos"]
+
+
+def test_each_unexpanded_class_on_a_path_takes_a_further_inspection(omc_runs: Callable[[], list[str]]) -> None:
+    with _composed({"Nested.M.filter": "Composition.FilterFive"}, model_name="Composition.DefaultsTop") as composed:
+        assert omc_runs() == ["inspect.mos", "inspect.mos", "inspect.mos", "build.mos"]
+        assert _last(composed)["n.my"] == 105.0
+
+
+def test_problems_found_in_different_inspections_are_reported_together_in_path_order() -> None:
+    choices = {"d.zzz": "Composition.Two", "d.M.nope": "Composition.Two", "d.T.x": "Composition.Two"}
+    with pytest.raises(ConfigError) as exc:
+        _composed(choices, model_name="Composition.DefaultsTop")
+    assert exc.value.diagnostics.splitlines() == [
+        "build.class_choices.d.M.nope: 'Composition.WithFilter' has no element 'nope'",
+        "build.class_choices.d.T.x: 'Real' has no element 'x'",
+        "build.class_choices.d.zzz: 'Composition.Defaults' has no element 'zzz'",
+    ]
 
 
 def test_a_parameter_only_the_chosen_class_has_is_set_per_run(caplog: pytest.LogCaptureFixture) -> None:
@@ -109,7 +157,13 @@ def test_a_path_past_a_builtin_type_is_a_config_error() -> None:
 def test_a_path_under_a_class_defined_in_place_is_a_config_error() -> None:
     with pytest.raises(ConfigError) as exc:
         _composed({"R.x": "Composition.Two"}, model_name="Composition.LongForm")
-    assert exc.value.diagnostics == "build.class_choices.R.x: 'R' has no element 'x'"
+    assert exc.value.diagnostics == "build.class_choices.R.x: 'Composition.LongForm.R' has no element 'x'"
+
+
+def test_a_path_past_a_clock_is_a_config_error() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"clk.x": "Composition.Two"}, model_name="Composition.LongForm")
+    assert exc.value.diagnostics == "build.class_choices.clk.x: 'Clock' has no element 'x'"
 
 
 def test_a_broken_chosen_class_is_a_translation_error_without_the_instance_trees() -> None:

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -163,28 +164,42 @@ def _slots(config: BuildConfig) -> dict[str, ResolvedSlot]:
 
 
 def _inspect(config: BuildConfig) -> dict[str, ResolvedSlot]:
-    """Resolve ``config.class_choices`` against the instance trees OMC prints for them."""
+    """Resolve ``config.class_choices`` against the instance trees OMC prints for them.
+
+    One OMC process prints the trees of the model and the chosen classes. A further one
+    runs while a path leads into a class those trees don't expand: at most once per
+    path segment.
+    """
+    instances: dict[str, Mapping[str, Any] | None] = {}
+    needed = list(dict.fromkeys([config.model_name, *config.class_choices.values()]))
+    while needed:
+        instances.update(_instances(config, needed))
+        if instances[config.model_name] is None:
+            return {}  # no such model: the build fails on it with its own error
+        slots, problems, needed = composition.resolve_slots(config.model_name, config.class_choices, instances)
+    if problems:
+        raise ConfigError(
+            f"Invalid config for '{config.model_name}':",
+            model_name=config.model_name,
+            diagnostics="\n".join(problems),
+        )
+    return slots
+
+
+def _instances(config: BuildConfig, class_names: Sequence[str]) -> Mapping[str, Mapping[str, Any] | None]:
+    """``getModelInstance()`` of each of ``class_names``, from one OMC process."""
     directory = workdir.new_tmp_directory()
     try:
-        (directory / INSPECTION_SCRIPT_NAME).write_text(inspection_script(config))
-        logger.debug("Inspecting class choices of '%s' in %s", config.model_name, directory)
+        (directory / INSPECTION_SCRIPT_NAME).write_text(inspection_script(config, class_names))
+        logger.debug("Inspecting %s for the class choices of '%s' in %s", class_names, config.model_name, directory)
         completed = _run_script(directory, INSPECTION_SCRIPT_NAME)
         output = parse_output(completed.stdout)
-        printed = {config.model_name, *config.class_choices.values()} <= output.instances.keys()
+        printed = set(class_names) <= output.instances.keys()
         if completed.returncode != 0 or not printed:  # an aborted script can exit 0
             # The sections hold whole instance trees, too much to report: keep what came after them.
             stdout = output_after_sections(completed.stdout)
             raise _script_error(config, completed, stdout, output, directory)
-        if output.instances[config.model_name] is None:
-            return {}  # no such model: the build fails on it with its own error
-        slots, problems = composition.resolve_slots(config.model_name, config.class_choices, output.instances)
-        if problems:
-            raise ConfigError(
-                f"Invalid config for '{config.model_name}':",
-                model_name=config.model_name,
-                diagnostics="\n".join(problems),
-            )
-        return slots
+        return output.instances
     finally:
         workdir.discard(directory)
 

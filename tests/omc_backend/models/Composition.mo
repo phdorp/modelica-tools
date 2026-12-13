@@ -70,7 +70,42 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     replaceable model R
       Real z = 1;
     end R;
+    Clock clk;
   end LongForm;
+
+  package Library
+    replaceable model F = Filter constrainedby Filter;
+  end Library;
+
+  model Defaults "Slots under elements whose class OMC's instance tree doesn't expand"
+    replaceable model M = WithFilter constrainedby Base;
+    replaceable package P = Library;
+    replaceable model InPlace
+      extends Base;
+      replaceable Filter filter;
+    equation
+      y = filter.g * time;
+    end InPlace;
+    replaceable type T = Real;
+    M m;
+    P.F f;
+    InPlace i;
+    WithFilter off if false;
+    output Real my = m.y;
+    output Real fg = f.g * time;
+    output Real iy = i.y;
+  end Defaults;
+
+  model DefaultsTop
+    Defaults d;
+    replaceable model Nested = Defaults;
+    Nested n;
+    annotation (experiment(StopTime = 1, Interval = 0.5));
+  end DefaultsTop;
+
+  model 'My Top' "A quoted name with a space"
+    Holder h;
+  end 'My Top';
 
   model Broken "Exists, but OMC can't instantiate it"
     extends Composition.Nowhere;
@@ -85,8 +120,4 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     Holder h;
     annotation (experiment(StopTime = 1, Interval = 0.5), __OpenModelica_simulationFlags(s = "euler"));
   end Euler;
-
-  model 'My Top' "A quoted name with a space"
-    Holder h;
-  end 'My Top';
 end Composition;

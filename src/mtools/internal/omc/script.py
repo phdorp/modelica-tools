@@ -7,13 +7,14 @@ loaded libraries and the experiment annotation) are echoed into marked data sect
 
 A build with class choices first runs the inspection script, which loads the same
 libraries and sources and prints the instance trees the choices are resolved against.
+It runs again for the classes those trees only name, when a choice's path leads there.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import IntEnum
 from pathlib import Path
@@ -89,13 +90,14 @@ def variant_class_name(model_name: str) -> str:
     return model_name.replace(".", "_") + "_mtools_variant"
 
 
-def inspection_script(config: BuildConfig) -> str:
-    """Return the ``.mos`` script that prints the instance trees ``config.class_choices`` needs.
+def inspection_script(config: BuildConfig, class_names: Iterable[str]) -> str:
+    """Return the ``.mos`` script that prints the instance trees of ``class_names``.
 
-    The trees of the model and of each chosen class go into ``instance:<class>`` data sections.
+    It loads what a build of ``config`` loads; each tree goes into an ``instance:<class>``
+    data section.
     """
     lines = _load_lines(config)
-    for name in dict.fromkeys([config.model_name, *config.class_choices.values()]):
+    for name in class_names:
         # existClass keeps a missing class from aborting the script.
         lines += _data(_INSTANCE + name, f"if existClass({name}) then print(getModelInstance({name})); end if;")
     return "\n".join(lines) + "\n"
