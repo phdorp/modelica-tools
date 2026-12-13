@@ -79,8 +79,8 @@ def resolve_slots(
                     break
             else:
                 modifications = [*_of_element(modifications, segment), *inherited, *declared]
-                # An enumeration literal is a component without a type.
-                node = element.get("type", segment) if element["$kind"] == "component" else element["baseClass"]
+                # An enumeration literal is a component without a type, and has no elements.
+                node = element.get("type", element) if element["$kind"] == "component" else element["baseClass"]
                 if element.get("condition") is False:  # OMC cuts a disabled component's tree short
                     node = _class_name(node)
                 # OMC's tree shows a redeclared component, but a redeclared class as it was declared.

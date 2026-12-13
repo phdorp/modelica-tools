@@ -267,6 +267,15 @@ def test_a_path_past_a_clock_is_a_config_error() -> None:
     assert exc.value.diagnostics == "build.class_choices.clk.x: 'Clock' has no element 'x'"
 
 
+def test_a_path_past_an_enumeration_literal_is_a_config_error_of_one_inspection(
+    omc_runs: Callable[[], list[str]],
+) -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"mode.low.x": "Composition.Two"}, model_name="Composition.LongForm")
+    assert exc.value.diagnostics == "build.class_choices.mode.low.x: 'low' has no element 'x'"
+    assert omc_runs() == ["inspect.mos"]
+
+
 @pytest.mark.parametrize("class_name", ["Composition.Broken", "Composition.Derived.Faulty"], ids=["own", "inherited"])
 def test_a_broken_chosen_class_is_a_translation_error_without_the_instance_trees(class_name: str) -> None:
     with pytest.raises(TranslationError) as exc:

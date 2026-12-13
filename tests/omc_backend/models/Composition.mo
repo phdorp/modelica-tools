@@ -110,6 +110,8 @@ package Composition "Models for build.class_choices: every kind of replaceable s
       Real z = 1;
     end R;
     Clock clk;
+    type Mode = enumeration(low, high);
+    Mode mode = Mode.low;
   end LongForm;
 
   package Library
