@@ -8,7 +8,7 @@ import zipfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import pandas as pd
 
@@ -204,7 +204,7 @@ def _inspect(config: BuildConfig) -> tuple[dict[str, ResolvedSlot], str | None]:
         output = _inspection(config, needed)
         instances.update(output.instances)
         if instances[config.model_name] is None:
-            return {}, None  # no such model: the build fails on it with its own error
+            _fail_without_instance(config)
         slots, problems, needed = composition.resolve_slots(config.model_name, config.class_choices, instances)
     if problems:
         raise ConfigError(
@@ -213,6 +213,26 @@ def _inspect(config: BuildConfig) -> tuple[dict[str, ResolvedSlot], str | None]:
             diagnostics="\n".join(problems),
         )
     return slots, output.command_line_options
+
+
+def _fail_without_instance(config: BuildConfig) -> NoReturn:
+    """Raise for a model whose instance tree OMC doesn't print, against which no class choice
+    can be resolved.
+
+    Raises:
+        TranslationError: The plain build's, as for a model that doesn't exist; its own when
+            that build succeeds.
+        CompileError: The plain build failed to compile.
+    """
+    directory = workdir.new_tmp_directory()
+    _make(config, directory, None, {}, None)  # deletes the directory when it fails
+    workdir.discard(directory)
+    source = Path(config.model_path).absolute()
+    raise TranslationError(
+        f"Modelica translation failed for '{config.model_name}' ({source}):",
+        model_name=config.model_name,
+        diagnostics="build.class_choices can't be applied: OMC printed no instance tree of the model",
+    )
 
 
 def _inspection(config: BuildConfig, class_names: Sequence[str]) -> ScriptOutput:

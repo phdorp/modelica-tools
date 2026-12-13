@@ -311,6 +311,23 @@ def test_an_inspection_that_stops_early_with_exit_0_is_a_translation_error(
         _composed({"h.c": "Composition.Two"})
 
 
+def test_class_choices_are_never_dropped_for_a_model_that_omc_prints_no_instance_tree_of(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # No model is known to do this, so stand in an omc whose inspection prints nothing for it.
+    omc = tmp_path / "omc"
+    edit = 's/print(getModelInstance(Composition.Top));/print("");/'
+    omc.write_text(f'#!/bin/sh\n[ "$1" = inspect.mos ] && sed -i \'{edit}\' inspect.mos\nexec {shutil.which("omc")} "$@"\n')
+    omc.chmod(0o755)
+    monkeypatch.setenv("MTOOLS_WORK_DIR", str(tmp_path))
+    with monkeypatch.context() as patch:
+        patch.setattr(build_module, "OMC", str(omc))
+        with pytest.raises(TranslationError, match="no instance tree"):
+            _composed({"h.c": "Composition.Two"})
+
+    assert _last(_composed({"h.c": "Composition.Two"}))["h.cy"] == 20.0  # and nothing was cached
+
+
 def test_a_build_time_parameter_of_a_chosen_class_builds_a_variant_of_the_composition(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
