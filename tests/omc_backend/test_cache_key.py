@@ -6,12 +6,13 @@ import dataclasses
 import os
 import subprocess
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from mtools.internal.omc import cache, composition, workdir
-from mtools.internal.omc.config import BuildConfig, Library
+from mtools.internal.omc.config import BuildConfig, FmuExportConfig, Library
 from mtools.internal.omc.packages import package_root
 from mtools.internal.omc.script import Experiment, LoadedLibrary
 
@@ -237,6 +238,43 @@ def test_class_choices_extend_the_key(tmp_path: Path):
     nested_first = dataclasses.replace(plain, class_choices={"c.f": "Lib.F", "c": "Lib.X"})
     parent_first = dataclasses.replace(plain, class_choices={"c": "Lib.X", "c.f": "Lib.F"})
     assert cache.cache_key(nested_first) == cache.cache_key(parent_first)
+
+
+def config(tmp_path: Path) -> BuildConfig:
+    """A native build config of a one-line model in ``tmp_path``."""
+    model = tmp_path / "A.mo"
+    model.write_text("model A end A;")
+    return BuildConfig(model_path=model, model_name="A")
+
+
+def test_fmu_fields_extend_the_key_and_leave_native_keys_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(cache, "cmake_version", lambda: "cmake 1")
+    native = config(tmp_path)
+    before = cache.cache_key(native)
+    me = cache.cache_key(replace(native, fmu=FmuExportConfig("me")))
+
+    assert len({before, me, cache.cache_key(replace(native, fmu=FmuExportConfig("cs")))}) == 3
+    monkeypatch.setattr(cache, "cmake_version", lambda: "cmake 2")
+    assert cache.cache_key(native) == before and cache.cache_key(replace(native, fmu=FmuExportConfig("me"))) != me
+
+
+def test_cmake_version_is_the_version_output_alone(monkeypatch: pytest.MonkeyPatch):
+    commands: list[list[str]] = []
+
+    def output(command: list[str], cwd: str | None = None) -> str:
+        commands.append(command)
+        return "cmake version 3.28.3"
+
+    monkeypatch.setattr(cache, "_tool_output", output)
+    versions = []
+    for path in ("/usr/bin/cmake", "/opt/cmake/bin/cmake"):
+        monkeypatch.setattr(cache.shutil, "which", lambda name, path=path: path)
+        cache.cmake_version.cache_clear()
+        versions.append(cache.cmake_version())
+    cache.cmake_version.cache_clear()
+
+    assert versions == ["cmake version 3.28.3"] * 2  # the same CMake elsewhere on PATH keeps the key
+    assert commands == [["/usr/bin/cmake", "--version"], ["/opt/cmake/bin/cmake", "--version"]]
 
 
 def test_work_directory_defaults_to_the_temp_directory_and_can_be_set(

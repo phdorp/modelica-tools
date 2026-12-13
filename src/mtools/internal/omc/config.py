@@ -26,6 +26,19 @@ class Library:
 
 
 @dataclass(frozen=True)
+class FmuExportConfig:
+    """How a build exports its model as an FMI 2.0 FMU instead of an executable.
+
+    Attributes:
+        fmu_type: ``"me"`` (Model Exchange) or ``"cs"`` (Co-Simulation).
+        emit_protected: Whether protected variables become FMU variables.
+    """
+
+    fmu_type: str = "me"
+    emit_protected: bool = False
+
+
+@dataclass(frozen=True)
 class BuildConfig:
     """The inputs that determine a build.
 
@@ -40,6 +53,7 @@ class BuildConfig:
             the target and ``-q`` itself.
         class_choices: Fully qualified class name by slot path; the model is built with
             these replaceable elements redeclared.
+        fmu: How to export the model as an FMU; ``None`` builds the native executable.
     """
 
     model_path: Path
@@ -49,6 +63,7 @@ class BuildConfig:
     libraries: Sequence[Library] = ()
     omc_flags: Mapping[str, str | None] = field(default_factory=dict)
     class_choices: Mapping[str, str] = field(default_factory=dict)
+    fmu: FmuExportConfig | None = None
 
 
 @dataclass(frozen=True)
