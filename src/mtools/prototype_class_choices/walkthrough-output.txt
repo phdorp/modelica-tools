@@ -1,0 +1,156 @@
+
+=== 1. Defaults
+  $ proto.py 
+  build.class_choices:
+    processing_unit              = ProtoLib.PU.Advanced
+    processing_unit.guidance     = ProtoLib.Guidance.PN
+  settings.parameters: {'front': {'mu': 1.0}, 'rear': {'mu': 1.0}}
+  generated wrapper:
+    model Vehicle__composed
+      extends ProtoLib.Vehicle(redeclare ProtoLib.PU.Advanced processing_unit(redeclare ProtoLib.Guidance.PN guidance));
+    end Vehicle__composed;
+  omc checkModel:
+    Check of Vehicle__composed completed successfully.
+
+=== 2. Pick a registered option for a nested slot
+  $ proto.py slot/guidance=pure_pursuit
+  build.class_choices:
+    processing_unit              = ProtoLib.PU.Advanced
+    processing_unit.guidance     = ProtoLib.Guidance.PurePursuit
+  settings.parameters: {'front': {'mu': 1.0}, 'rear': {'mu': 1.0}}
+  generated wrapper:
+    model Vehicle__composed
+      extends ProtoLib.Vehicle(redeclare ProtoLib.PU.Advanced processing_unit(redeclare ProtoLib.Guidance.PurePursuit guidance));
+    end Vehicle__composed;
+  omc checkModel:
+    Check of Vehicle__composed completed successfully.
+
+=== 3. Pick a model slot and a package slot
+  $ proto.py slot/tire=pacejka slot/medium=water
+  build.class_choices:
+    Medium                       = ProtoLib.Media.Water
+    TireModel                    = ProtoLib.Tire.Pacejka
+    processing_unit              = ProtoLib.PU.Advanced
+    processing_unit.guidance     = ProtoLib.Guidance.PN
+  settings.parameters: {'front': {'mu': 1.0}, 'rear': {'mu': 1.0}}
+  generated wrapper:
+    model Vehicle__composed
+      extends ProtoLib.Vehicle(redeclare package Medium = ProtoLib.Media.Water, redeclare model TireModel = ProtoLib.Tire.Pacejka, redeclare ProtoLib.PU.Advanced processing_unit(redeclare ProtoLib.Guidance.PN guidance));
+    end Vehicle__composed;
+  omc checkModel:
+    Check of Vehicle__composed completed successfully.
+
+=== 4. TRAP: parent choice drops the nested slot, its default stays
+  $ proto.py slot/processing_unit=simple
+  build.class_choices:
+    processing_unit              = ProtoLib.PU.Simple
+    processing_unit.guidance     = ProtoLib.Guidance.PN
+  settings.parameters: {'front': {'mu': 1.0}, 'rear': {'mu': 1.0}}
+  generated wrapper:
+    model Vehicle__composed
+      extends ProtoLib.Vehicle(redeclare ProtoLib.PU.Simple processing_unit(redeclare ProtoLib.Guidance.PN guidance));
+    end Vehicle__composed;
+  omc checkModel:
+    [/tmp/PROTOTYPE_class_choices_wipe_me/wrapper.mo:2:73-2:112:writable] Error: Modified element guidance not found in class Simple.
+
+=== 5. ...fixed by removing the nested choice
+  $ proto.py slot/processing_unit=simple '~slot/guidance'
+  build.class_choices:
+    processing_unit              = ProtoLib.PU.Simple
+  settings.parameters: {'front': {'mu': 1.0}, 'rear': {'mu': 1.0}}
+  generated wrapper:
+    model Vehicle__composed
+      extends ProtoLib.Vehicle(redeclare ProtoLib.PU.Simple processing_unit);
+    end Vehicle__composed;
+  omc checkModel:
+    Check of Vehicle__composed completed successfully.
+
+=== 6. Escape hatch: any class by name, no registration
+  $ proto.py '++build.class_choices={TireModel:ProtoLib.Tire.Pacejka}'
+  build.class_choices:
+    TireModel                    = ProtoLib.Tire.Pacejka
+    processing_unit              = ProtoLib.PU.Advanced
+    processing_unit.guidance     = ProtoLib.Guidance.PN
+  settings.parameters: {'front': {'mu': 1.0}, 'rear': {'mu': 1.0}}
+  generated wrapper:
+    model Vehicle__composed
+      extends ProtoLib.Vehicle(redeclare model TireModel = ProtoLib.Tire.Pacejka, redeclare ProtoLib.PU.Advanced processing_unit(redeclare ProtoLib.Guidance.PN guidance));
+    end Vehicle__composed;
+  omc checkModel:
+    Check of Vehicle__composed completed successfully.
+
+=== 7. Experiment that picks classes
+  $ proto.py experiment=tracking
+  build.class_choices:
+    TireModel                    = ProtoLib.Tire.Pacejka
+    processing_unit              = ProtoLib.PU.Advanced
+    processing_unit.guidance     = ProtoLib.Guidance.PurePursuit
+  settings.parameters: {'front': {'mu': 0.8}, 'rear': {'mu': 1.0}}
+  generated wrapper:
+    model Vehicle__composed
+      extends ProtoLib.Vehicle(redeclare model TireModel = ProtoLib.Tire.Pacejka, redeclare ProtoLib.PU.Advanced processing_unit(redeclare ProtoLib.Guidance.PurePursuit guidance));
+    end Vehicle__composed;
+  omc checkModel:
+    Check of Vehicle__composed completed successfully.
+
+=== 8. Run config with a fixed composition (reference model)
+  $ proto.py --config-name=pacejka_reference 
+  build.class_choices:
+    TireModel                    = ProtoLib.Tire.Pacejka
+    processing_unit              = ProtoLib.PU.Advanced
+    processing_unit.guidance     = ProtoLib.Guidance.PN
+  settings.parameters: {'front': {'mu': 1.0}, 'rear': {'mu': 1.0}}
+  generated wrapper:
+    model Vehicle__composed
+      extends ProtoLib.Vehicle(redeclare model TireModel = ProtoLib.Tire.Pacejka, redeclare ProtoLib.PU.Advanced processing_unit(redeclare ProtoLib.Guidance.PN guidance));
+    end Vehicle__composed;
+  omc checkModel:
+    Check of Vehicle__composed completed successfully.
+
+=== 9. ...and a CLI choice on top wins over it
+  $ proto.py --config-name=pacejka_reference slot/tire=linear
+  build.class_choices:
+    TireModel                    = ProtoLib.Tire.Linear
+    processing_unit              = ProtoLib.PU.Advanced
+    processing_unit.guidance     = ProtoLib.Guidance.PN
+  settings.parameters: {'front': {'mu': 1.0}, 'rear': {'mu': 1.0}}
+  generated wrapper:
+    model Vehicle__composed
+      extends ProtoLib.Vehicle(redeclare model TireModel = ProtoLib.Tire.Linear, redeclare ProtoLib.PU.Advanced processing_unit(redeclare ProtoLib.Guidance.PN guidance));
+    end Vehicle__composed;
+  omc checkModel:
+    Check of Vehicle__composed completed successfully.
+
+=== 10. Parameter that exists only in the chosen class
+  $ proto.py slot/guidance=pure_pursuit ++settings.parameters.processing_unit.guidance.lookahead=5
+  build.class_choices:
+    processing_unit              = ProtoLib.PU.Advanced
+    processing_unit.guidance     = ProtoLib.Guidance.PurePursuit
+  settings.parameters: {'front': {'mu': 1.0}, 'rear': {'mu': 1.0}, 'processing_unit': {'guidance': {'lookahead': 5}}}
+  generated wrapper:
+    model Vehicle__composed
+      extends ProtoLib.Vehicle(redeclare ProtoLib.PU.Advanced processing_unit(redeclare ProtoLib.Guidance.PurePursuit guidance));
+    end Vehicle__composed;
+  omc checkModel:
+    Check of Vehicle__composed completed successfully.
+
+=== 11. Unknown option name
+  $ proto.py slot/guidance=nope
+  ERROR MissingConfigException: In 'default': Could not find 'slot/guidance/nope'
+    
+    Available options in 'slot/guidance':
+    	pn
+    	pure_pursuit
+    Config search path:
+
+=== Sweeps (real command lines, multirun)
+  $ proto.py -m slot/guidance=pn,pure_pursuit slot/tire=linear,pacejka
+    4 jobs
+    JOB {'TireModel': 'ProtoLib.Tire.Linear', 'processing_unit': 'ProtoLib.PU.Advanced', 'processing_unit.guidance': 'ProtoLib.Guidance.PN'}
+    JOB {'TireModel': 'ProtoLib.Tire.Pacejka', 'processing_unit': 'ProtoLib.PU.Advanced', 'processing_unit.guidance': 'ProtoLib.Guidance.PN'}
+    JOB {'TireModel': 'ProtoLib.Tire.Linear', 'processing_unit': 'ProtoLib.PU.Advanced', 'processing_unit.guidance': 'ProtoLib.Guidance.PurePursuit'}
+    JOB {'TireModel': 'ProtoLib.Tire.Pacejka', 'processing_unit': 'ProtoLib.PU.Advanced', 'processing_unit.guidance': 'ProtoLib.Guidance.PurePursuit'}
+  $ proto.py -m '++build.class_choices={processing_unit.guidance:ProtoLib.Guidance.PN},{processing_unit.guidance:ProtoLib.Guidance.PurePursuit}' '++build.class_choices={TireModel:ProtoLib.Tire.Linear},{TireModel:ProtoLib.Tire.Pacejka}'
+    2 jobs
+    JOB {'TireModel': 'ProtoLib.Tire.Linear', 'processing_unit': 'ProtoLib.PU.Advanced', 'processing_unit.guidance': 'ProtoLib.Guidance.PN'}
+    JOB {'TireModel': 'ProtoLib.Tire.Pacejka', 'processing_unit': 'ProtoLib.PU.Advanced', 'processing_unit.guidance': 'ProtoLib.Guidance.PN'}
