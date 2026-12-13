@@ -338,6 +338,7 @@ class TestCreateRun:
             "extra_sources": [extra_source],
             "libraries": [{"name": "Modelica", "version": "4.0.0", "directory": None}],
             "omc_flags": {"-d": "nogen"},
+            "class_choices": {},
         }
         assert mapped.settings.stop_time == 3.0
         assert defaults.build.target == "C"

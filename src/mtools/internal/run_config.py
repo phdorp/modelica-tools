@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import numbers
 import os
+import re
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from mtools.internal.omc import run_cpp
 TARGETS = ("C", "Cpp")
 
 _HEADER = "Invalid config for '{}':"
+_DOTTED_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 
 def instantiate(config: session_config.SimulationRun | DictConfig) -> session_config.SimulationRun:
@@ -81,6 +83,7 @@ def validate(run: session_config.SimulationRun) -> tuple[backend.BuildConfig, ba
             for library in build.libraries
         ),
         omc_flags=dict(build.omc_flags),
+        class_choices=dict(build.class_choices),
     )
     run_settings = backend.RunSettings(
         parameters=settings.parameters,
@@ -111,6 +114,7 @@ def _build_problems(build: session_config.Build) -> Iterator[str]:
             yield from _existing(f"build.extra_sources[{index}]", source, Path.is_file, "file")
     yield from _library_problems(build.libraries)
     yield from _flag_problems(build.omc_flags)
+    yield from _class_choice_problems(build.class_choices)
 
 
 def _library_problems(libraries: Any) -> Iterator[str]:
@@ -138,6 +142,22 @@ def _flag_problems(omc_flags: Any) -> Iterator[str]:
             yield f"build.omc_flags: expected string flags with string or null values, got {flag!r}: {value!r}"
         elif flag.lstrip("-+").split("=")[0] == "simCodeTarget":
             yield f"build.omc_flags: '{flag}' is not allowed; set the simulation target with build.target"
+
+
+def _class_choice_problems(class_choices: Any) -> Iterator[str]:
+    if not isinstance(class_choices, Mapping):
+        yield f"build.class_choices: expected a mapping of slot path to class name, got {class_choices!r}"
+        return
+    for path, class_name in class_choices.items():
+        if not _is_dotted_name(path):
+            yield f"build.class_choices.{path}: expected a slot path such as 'a.b', got {path!r}"
+        if not _is_dotted_name(class_name):
+            yield f"build.class_choices.{path}: expected a fully qualified class name, got {class_name!r}"
+
+
+def _is_dotted_name(value: Any) -> bool:
+    # Both sides are written into the build script, so nothing else may pass.
+    return isinstance(value, str) and _DOTTED_NAME.fullmatch(value) is not None
 
 
 def _settings_problems(settings: session_config.RunSettings) -> Iterator[str]:

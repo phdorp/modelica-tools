@@ -38,6 +38,8 @@ class BuildConfig:
         libraries: Libraries loaded before the sources.
         omc_flags: Extra OMC flags (``{"-d": "nogen", "--flag": None}``); mtools adds
             the target and ``-q`` itself.
+        class_choices: Fully qualified class name by slot path; the model is built with
+            these replaceable elements redeclared.
     """
 
     model_path: Path
@@ -46,6 +48,7 @@ class BuildConfig:
     extra_sources: Sequence[Path] = ()
     libraries: Sequence[Library] = ()
     omc_flags: Mapping[str, str | None] = field(default_factory=dict)
+    class_choices: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

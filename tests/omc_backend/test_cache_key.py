@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import subprocess
 from collections.abc import Iterator
@@ -211,6 +212,19 @@ def test_build_time_values_extend_the_key(tmp_path: Path):
     assert cache.cache_key(config, {"n": "3"}) != cache.cache_key(config)
     assert cache.cache_key(config, {"n": "3"}) != cache.cache_key(config, {"n": "4"})
     assert cache.cache_key(config, {"a": "1", "b": "2"}) == cache.cache_key(config, {"b": "2", "a": "1"})
+
+
+def test_class_choices_extend_the_key(tmp_path: Path):
+    model = tmp_path / "A.mo"
+    model.write_text("model A end A;")
+    plain = BuildConfig(model_path=model, model_name="A")
+    one = dataclasses.replace(plain, class_choices={"c": "Lib.X"})
+
+    assert cache.cache_key(one) != cache.cache_key(plain)
+    assert cache.cache_key(one) != cache.cache_key(dataclasses.replace(plain, class_choices={"c": "Lib.Y"}))
+    nested_first = dataclasses.replace(plain, class_choices={"c.f": "Lib.F", "c": "Lib.X"})
+    parent_first = dataclasses.replace(plain, class_choices={"c": "Lib.X", "c.f": "Lib.F"})
+    assert cache.cache_key(nested_first) == cache.cache_key(parent_first)
 
 
 def test_work_directory_defaults_to_the_temp_directory_and_can_be_set(

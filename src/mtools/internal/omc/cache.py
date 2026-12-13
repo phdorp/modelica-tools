@@ -108,6 +108,7 @@ def cache_key(config: BuildConfig, build_values: Mapping[str, str] | None = None
         "libraries": libraries,
         "target": config.target,
         "omc_flags": sorted((name, value) for name, value in config.omc_flags.items()),
+        "class_choices": sorted(config.class_choices.items()),
         "build_values": sorted((build_values or {}).items()),
         "omc": omc_info().version,
         "compilers": compiler_versions(config.target),

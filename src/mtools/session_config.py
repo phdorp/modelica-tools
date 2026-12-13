@@ -73,6 +73,10 @@ class Build:
     #: Extra OMC flags (``{"-d": "nogen", "--flag": None}``); mtools adds ``-q`` and the
     #: target itself, so ``--simCodeTarget`` is rejected.
     omc_flags: dict[str, str | None] = dataclasses.field(default_factory=dict)
+    #: Class to use per slot, by slot path relative to the model, dotted through chosen
+    #: classes (``{"unit.guidance": "Lib.PurePursuit"}``). The model is built with each
+    #: of these replaceable elements redeclared to the fully qualified class name.
+    class_choices: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
