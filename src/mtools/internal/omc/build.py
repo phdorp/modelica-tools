@@ -1,4 +1,5 @@
-"""Build a model with one OMC process running a generated ``.mos`` script."""
+"""Build a model with an OMC process running a generated ``.mos`` script; a composed or
+variant build first inspects the model with further ones."""
 
 from __future__ import annotations
 
@@ -16,7 +17,8 @@ from mtools.errors import CompileError, ConfigError, TranslationError
 from mtools.internal.omc import (cache, composition, diagnostics, run,
                                  variants, workdir)
 from mtools.internal.omc.composition import ResolvedSlot
-from mtools.internal.omc.config import BuildConfig, RunSettings, Target
+from mtools.internal.omc.config import (INVALID_CONFIG_HEADER, BuildConfig,
+                                        RunSettings, Target)
 from mtools.internal.omc.init_xml import Variable, read_variables
 from mtools.internal.omc.script import (Experiment, LoadedLibrary,
                                         ScriptOutput, Stage, build_script,
@@ -181,7 +183,7 @@ def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) ->
 
 def _wrapper_inputs(
     config: BuildConfig, build_values: Mapping[str, str] | None
-) -> tuple[dict[str, ResolvedSlot], str | None]:
+) -> tuple[Mapping[str, ResolvedSlot], str | None]:
     """What the generated wrappers of a composed or variant build need from OMC: the resolved
     class choices and the model's compiler options. A plain build needs no inspection."""
     if config.class_choices:
@@ -191,7 +193,7 @@ def _wrapper_inputs(
     return {}, None
 
 
-def _inspect(config: BuildConfig) -> tuple[dict[str, ResolvedSlot], str | None]:
+def _inspect(config: BuildConfig) -> tuple[Mapping[str, ResolvedSlot], str | None]:
     """Resolve ``config.class_choices`` against the instance trees OMC prints for them.
 
     One OMC process prints the trees of the model and the chosen classes. A further one
@@ -205,14 +207,15 @@ def _inspect(config: BuildConfig) -> tuple[dict[str, ResolvedSlot], str | None]:
         instances.update(output.instances)
         if instances[config.model_name] is None:
             _fail_without_instance(config)
-        slots, problems, needed = composition.resolve_slots(config.model_name, config.class_choices, instances)
-    if problems:
+        resolution = composition.resolve_slots(config.model_name, config.class_choices, instances)
+        needed = list(resolution.needed)
+    if resolution.problems:
         raise ConfigError(
-            f"Invalid config for '{config.model_name}':",
+            INVALID_CONFIG_HEADER.format(config.model_name),
             model_name=config.model_name,
-            diagnostics="\n".join(problems),
+            diagnostics="\n".join(resolution.problems),
         )
-    return slots, output.command_line_options
+    return resolution.slots, output.command_line_options
 
 
 def _fail_without_instance(config: BuildConfig) -> NoReturn:
@@ -258,7 +261,7 @@ def _make(
     config: BuildConfig,
     directory: Path,
     build_values: Mapping[str, str] | None,
-    slots: Mapping[str, ResolvedSlot] | None,
+    slots: Mapping[str, ResolvedSlot],
     command_line_options: str | None,
 ) -> Build:
     """Run OMC in ``directory``; delete the directory if the build fails."""
@@ -273,7 +276,7 @@ def _run_omc(
     config: BuildConfig,
     directory: Path,
     build_values: Mapping[str, str] | None,
-    slots: Mapping[str, ResolvedSlot] | None,
+    slots: Mapping[str, ResolvedSlot],
     command_line_options: str | None,
 ) -> Build:
     script = directory / SCRIPT_NAME

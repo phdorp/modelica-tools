@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -32,9 +32,25 @@ class ResolvedSlot:
     restriction: str | None
 
 
+@dataclass(frozen=True)
+class Resolution:
+    """How far the slot paths could be resolved.
+
+    Attributes:
+        slots: The resolved slots by path.
+        problems: One line per choice that names no slot or no class.
+        needed: The classes whose instances are needed too. While any are, ``slots``
+            and ``problems`` are incomplete: add those instances and resolve again.
+    """
+
+    slots: Mapping[str, ResolvedSlot]
+    problems: Sequence[str]
+    needed: Sequence[str]
+
+
 def resolve_slots(
     model_name: str, class_choices: Mapping[str, str], instances: Mapping[str, Mapping[str, Any] | None]
-) -> tuple[dict[str, ResolvedSlot], list[str], list[str]]:
+) -> Resolution:
     """Find the element each slot path names.
 
     Args:
@@ -43,54 +59,78 @@ def resolve_slots(
         instances: ``getModelInstance()`` by class name of the model, of each chosen class
             and of the classes asked for by an earlier call; ``None`` for a class that doesn't exist.
             The class of a redeclaration is asked for as ``qualifyPath(<scope>, <name>)``.
-
-    Returns:
-        The slots by path, one problem line per choice that names none, and the classes
-        whose instances are needed too. While any are, the slots and problems are
-        incomplete: add those instances and call again.
     """
     slots: dict[str, ResolvedSlot] = {}
     problems: list[str] = []
     needed: dict[str, None] = {}  # an ordered set
     for path in sorted(class_choices, key=_segments):
-        segments = _segments(path)
-        node: Any = instances[model_name]
-        modifications: list[Modification] = []  # of the elements of node, the outermost first
-        for depth, segment in enumerate(segments, start=1):
-            # Where OMC only names the class, its elements are in the class's own instance.
-            if isinstance(node, str) and node not in BUILTIN_TYPES:
-                if node not in instances:
-                    needed[node] = None
-                    break
-                node = instances[node] or node
-            found = _elements(node).get(segment)
-            if found is None:
-                problems.append(f"build.class_choices.{path}: '{_class_name(node)}' has no element '{segment}'")
-                break
-            element, inherited, declared = found
-            restriction = None if element["$kind"] == "component" else element["restriction"]
-            prefix = ".".join(segments[:depth])
-            if prefix in class_choices:
-                modifications = declared  # OMC drops the outer modifications of what is redeclared
-                node = instances[class_choices[prefix]]
-                if node is None:
-                    if prefix == path:  # paths below it are skipped: this line covers them
-                        problems.append(f"build.class_choices.{path}: class '{class_choices[path]}' not found")
-                    break
-            else:
-                modifications = [*_of_element(modifications, segment), *inherited, *declared]
-                # An enumeration literal is a component without a type, and has no elements.
-                node = element.get("type", element) if element["$kind"] == "component" else element["baseClass"]
-                if element.get("condition") is False:  # OMC cuts a disabled component's tree short
-                    node = _class_name(node)
-                # OMC's tree shows a redeclared component, but a redeclared class as it was declared.
-                lookup = _redeclared(modifications) if element["$kind"] == "class" else None
-                if lookup is not None and instances.get(lookup, {}) is not None:  # else left to the build
-                    node = lookup
-            modifications = _with_redeclaring(modifications)
+        slot = _resolve_path(path, instances[model_name], class_choices, instances, problems, needed)
+        if slot is not None:
+            slots[path] = slot
+    return Resolution(slots, problems, list(needed))
+
+
+def _resolve_path(
+    path: str,
+    node: Any,
+    class_choices: Mapping[str, str],
+    instances: Mapping[str, Mapping[str, Any] | None],
+    problems: list[str],
+    needed: dict[str, None],
+) -> ResolvedSlot | None:
+    """Walk ``path`` down from the model's instance ``node``.
+
+    Returns the slot it names. Returns ``None`` after adding a line to ``problems`` or a
+    class to ``needed``, and for a path below a choice whose class doesn't exist.
+    """
+    segments = _segments(path)
+    modifications: list[Modification] = []  # of the elements of node, the outermost first
+    restriction = None
+    for depth, segment in enumerate(segments, start=1):
+        # Where OMC only names the class, its elements are in the class's own instance.
+        if isinstance(node, str) and node not in BUILTIN_TYPES:
+            if node not in instances:
+                needed[node] = None
+                return None
+            node = instances[node] or node
+        found = _elements(node).get(segment)
+        if found is None:
+            problems.append(f"build.class_choices.{path}: '{_class_name(node)}' has no element '{segment}'")
+            return None
+        element, inherited, declared = found
+        restriction = None if element["$kind"] == "component" else element["restriction"]
+        prefix = ".".join(segments[:depth])
+        if prefix in class_choices:
+            modifications = declared  # OMC drops the outer modifications of what is redeclared
+            node = instances[class_choices[prefix]]
+            if node is None:
+                if prefix == path:  # paths below it are skipped: this line covers them
+                    problems.append(f"build.class_choices.{path}: class '{class_choices[path]}' not found")
+                return None
         else:
-            slots[path] = ResolvedSlot(path, class_choices[path], restriction)
-    return slots, problems, list(needed)
+            modifications = [*_of_element(modifications, segment), *inherited, *declared]
+            node = _element_class(element, modifications, instances)
+        modifications = _with_redeclaring(modifications)
+    return ResolvedSlot(path, class_choices[path], restriction)
+
+
+def _element_class(
+    element: Mapping[str, Any],
+    modifications: list[Modification],
+    instances: Mapping[str, Mapping[str, Any] | None],
+) -> Any:
+    """The instance node of an element that keeps its class: the tree, or what to ask for it by."""
+    # OMC's tree shows a redeclared component, but a redeclared class as it was declared.
+    if element["$kind"] != "component":
+        lookup = _redeclared(modifications)
+        if lookup is not None and instances.get(lookup, {}) is not None:  # else left to the build
+            return lookup
+        return element["baseClass"]
+    # An enumeration literal is a component without a type, and has no elements.
+    node = element.get("type", element)
+    if element.get("condition") is False:  # OMC cuts a disabled component's tree short
+        return _class_name(node)
+    return node
 
 
 def redeclare_modifier(slots: Mapping[str, ResolvedSlot]) -> str:
