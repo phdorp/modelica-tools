@@ -124,6 +124,55 @@ def test_a_wrong_path_past_a_redeclared_slot_names_the_new_class() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("model_name", "class_choices"),
+    [
+        ("Top", {"h.M.extra": "Composition.FilterFive"}),
+        ("Sys", {"M": "Composition.Extended", "h.M.extra": "Composition.FilterFive"}),
+        ("TopInherited", {"h.M.extra": "Composition.FilterFive"}),
+        ("TopEnclosed", {"i.h.M.extra": "Composition.FilterFive"}),
+        ("TopTwice", {"s.h.M.extra": "Composition.FilterFive"}),
+        ("Twice", {"N": "Composition.Extended", "s.h.M.extra": "Composition.FilterFive"}),
+        ("TopMember", {"h.M.extra": "Composition.FilterFive"}),
+        ("Member", {"Q": "Composition.RichPackaged", "h.M.extra": "Composition.FilterFive"}),
+    ],
+    ids=["outer", "chosen", "inherited", "enclosing", "twice", "twice-chosen", "package", "package-chosen"],
+)
+def test_a_path_follows_a_slot_that_a_redeclaration_passes_on(model_name: str, class_choices: dict[str, str]) -> None:
+    assert _last(_composed(class_choices, model_name=f"Composition.Propagated.{model_name}"))["my"] == 5.0
+
+
+@pytest.mark.parametrize(
+    ("model_name", "class_choices", "class_name"),
+    [
+        ("Top", {}, "Composition.Extended"),
+        ("Sys", {"M": "Composition.Extended"}, "Composition.Extended"),
+        ("Sys", {"M": "Composition.Two"}, "Composition.Two"),
+        ("Sys", {}, "Composition.One"),
+    ],
+    ids=["outer", "chosen", "chosen-without-it", "default"],
+)
+def test_a_wrong_path_past_a_passed_on_slot_names_the_class_in_effect(
+    model_name: str, class_choices: dict[str, str], class_name: str
+) -> None:
+    with pytest.raises(ConfigError) as exc:
+        choices = {**class_choices, "h.M.nope": "Composition.Two"}
+        _composed(choices, model_name=f"Composition.Propagated.{model_name}")
+    assert exc.value.diagnostics == f"build.class_choices.h.M.nope: '{class_name}' has no element 'nope'"
+
+
+def test_a_missing_class_of_a_passed_on_slot_is_reported_once() -> None:
+    with pytest.raises(ConfigError) as exc:
+        choices = {"M": "Composition.Nope", "h.M.extra": "Composition.FilterFive"}
+        _composed(choices, model_name="Composition.Propagated.Sys")
+    assert exc.value.diagnostics == "build.class_choices.M: class 'Composition.Nope' not found"
+
+
+def test_a_slot_redeclared_as_itself_fails_without_recursing() -> None:
+    with pytest.raises((ConfigError, TranslationError)):
+        _composed({"M.nope": "Composition.Two"}, model_name="Composition.Propagated.Itself")
+
+
 def test_a_redeclaration_that_cannot_be_looked_up_leaves_the_declared_class() -> None:
     model_name = "Composition.Redeclared.ByLongClass"
     assert _last(_composed({"n.M.filter": "Composition.FilterFive"}, model_name=model_name))["n.my"] == 105.0

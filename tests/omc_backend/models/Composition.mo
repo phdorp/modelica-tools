@@ -176,6 +176,82 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     end ByLongClass;
   end Redeclared;
 
+  package Packaged
+    replaceable model F = One constrainedby Base;
+  end Packaged;
+
+  package RichPackaged
+    extends Packaged(redeclare model F = Extended);
+  end RichPackaged;
+
+  package Propagated "A class slot passed on to an element's own slot; only Extended, the class in effect, has extra"
+    model Holder
+      replaceable model M = Composition.One constrainedby Composition.Base;
+      M m;
+    end Holder;
+
+    model Sys
+      replaceable model M = Composition.One constrainedby Composition.Base;
+      Holder h(redeclare model M = M);
+      output Real my = h.m.y;
+    end Sys;
+
+    model Top
+      extends Sys(redeclare model M = Composition.Extended);
+    end Top;
+
+    model Inherited "Passes on a slot that it inherits"
+      extends Slot;
+      Holder h(redeclare model M = M);
+      output Real my = h.m.y;
+    end Inherited;
+
+    model Slot
+      replaceable model M = Composition.One constrainedby Composition.Base;
+    end Slot;
+
+    model TopInherited
+      extends Inherited(redeclare model M = Composition.Extended);
+    end TopInherited;
+
+    model Enclosed "Passes on a slot of the class around it"
+      replaceable model M = Composition.One constrainedby Composition.Base;
+      model Inner
+        Holder h(redeclare model M = M);
+      end Inner;
+      Inner i;
+      output Real my = i.h.m.y;
+    end Enclosed;
+
+    model TopEnclosed
+      extends Enclosed(redeclare model M = Composition.Extended);
+    end TopEnclosed;
+
+    model Twice
+      replaceable model N = Composition.One constrainedby Composition.Base;
+      Sys s(redeclare model M = N);
+      output Real my = s.my;
+    end Twice;
+
+    model TopTwice
+      extends Twice(redeclare model N = Composition.Extended);
+    end TopTwice;
+
+    model Member "Passes on a member of a package slot"
+      replaceable package Q = Composition.Packaged;
+      Holder h(redeclare model M = Q.F);
+      output Real my = h.m.y;
+    end Member;
+
+    model TopMember
+      extends Member(redeclare package Q = Composition.RichPackaged);
+    end TopMember;
+
+    model Itself "Redeclares a slot as itself, which OMC rejects but still prints a tree of"
+      extends Slot(redeclare model M = M);
+    end Itself;
+  end Propagated;
+
   model DefaultsTop
     Defaults d;
     replaceable model Nested = Defaults;

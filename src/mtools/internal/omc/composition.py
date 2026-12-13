@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 # The type names the instance trees use for builtins, which have no class to inspect
@@ -14,6 +14,8 @@ LOOKUP = "qualifyPath("
 
 #: A modification of an element, as the instance trees record it, and the class it is written in.
 Modification = tuple[Mapping[str, Any], str]
+#: The references being followed: the path of the instance they start at and the name.
+_Followed = frozenset[tuple[tuple[str, ...], str]]
 
 
 @dataclass(frozen=True)
@@ -63,74 +65,169 @@ def resolve_slots(
     slots: dict[str, ResolvedSlot] = {}
     problems: list[str] = []
     needed: dict[str, None] = {}  # an ordered set
+    walk = _Walk(class_choices, instances)
     for path in sorted(class_choices, key=_segments):
-        slot = _resolve_path(path, instances[model_name], class_choices, instances, problems, needed)
-        if slot is not None:
-            slots[path] = slot
+        try:
+            slot = _resolve_path(path, instances[model_name], walk, problems)
+        except _Needed as request:
+            needed[request.class_name] = None
+        else:
+            if slot is not None:
+                slots[path] = slot
     return Resolution(slots, problems, list(needed))
 
 
-def _resolve_path(
-    path: str,
-    node: Any,
-    class_choices: Mapping[str, str],
-    instances: Mapping[str, Mapping[str, Any] | None],
-    problems: list[str],
-    needed: dict[str, None],
-) -> ResolvedSlot | None:
+def _resolve_path(path: str, node: Any, walk: _Walk, problems: list[str]) -> ResolvedSlot | None:
     """Walk ``path`` down from the model's instance ``node``.
 
-    Returns the slot it names. Returns ``None`` after adding a line to ``problems`` or a
-    class to ``needed``, and for a path below a choice whose class doesn't exist.
+    Returns the slot it names. Returns ``None`` after adding a line to ``problems``, and for
+    a path below a choice whose class doesn't exist.
+
+    Raises:
+        _Needed: The instance of a class on the way hasn't been asked for.
     """
     segments = _segments(path)
-    modifications: list[Modification] = []  # of the elements of node, the outermost first
-    restriction = None
+    instance = _Instance(node)
     for depth, segment in enumerate(segments, start=1):
-        # Where OMC only names the class, its elements are in the class's own instance.
-        if isinstance(node, str) and node not in BUILTIN_TYPES:
-            if node not in instances:
-                needed[node] = None
-                return None
-            node = instances[node] or node
-        found = _elements(node).get(segment)
+        instance = walk.expanded(instance)
+        child = walk.child(instance, segment)
+        if child is None:
+            problems.append(f"build.class_choices.{path}: '{_class_name(instance.node)}' has no element '{segment}'")
+            return None
+        instance = child
+        if instance.node is None:  # a choice names no class: paths below it are skipped, its line covers them
+            if depth == len(segments):
+                problems.append(f"build.class_choices.{path}: class '{walk.class_choices[path]}' not found")
+            return None
+    restriction = None if instance.element["$kind"] == "component" else instance.element["restriction"]
+    return ResolvedSlot(path, walk.class_choices[path], restriction)
+
+
+@dataclass(frozen=True)
+class _Instance:
+    """An instance on the way down a path.
+
+    Attributes:
+        node: Its tree, or the name to ask for it by; ``None`` if it is chosen to be a class
+            that doesn't exist.
+        modifications: Of its elements, the outermost first.
+        path: Element names from the model to it.
+        element: The element it is an instance of; empty for the model.
+        outer: The instance it is an element of; ``None`` for the model.
+    """
+
+    node: Any
+    modifications: Sequence[Modification] = ()
+    path: tuple[str, ...] = ()
+    element: Mapping[str, Any] = field(default_factory=dict)
+    outer: _Instance | None = None
+
+
+class _Needed(Exception):
+    """The instance of ``class_name`` is needed to walk on."""
+
+    def __init__(self, class_name: str) -> None:
+        super().__init__(class_name)
+        self.class_name = class_name
+
+
+@dataclass(frozen=True)
+class _Walk:
+    """Steps from instance to instance, with the classes chosen and redeclared on the way."""
+
+    class_choices: Mapping[str, str]
+    instances: Mapping[str, Mapping[str, Any] | None]
+
+    def expanded(self, instance: _Instance) -> _Instance:
+        """``instance`` with its tree: where OMC only names the class, its elements are in the
+        class's own instance.
+
+        Raises:
+            _Needed: That instance hasn't been asked for.
+        """
+        node = instance.node
+        if not isinstance(node, str) or node in BUILTIN_TYPES:
+            return instance
+        if node not in self.instances:
+            raise _Needed(node)
+        return replace(instance, node=self.instances[node] or node)
+
+    def child(self, instance: _Instance, name: str, followed: _Followed = frozenset()) -> _Instance | None:
+        """The instance of the element ``name`` of the expanded ``instance``, or ``None``.
+
+        ``followed`` are the references being resolved, which a redeclaration can't use again.
+        """
+        found = _elements(instance.node).get(name)
         if found is None:
-            problems.append(f"build.class_choices.{path}: '{_class_name(node)}' has no element '{segment}'")
             return None
         element, inherited, declared = found
-        restriction = None if element["$kind"] == "component" else element["restriction"]
-        prefix = ".".join(segments[:depth])
-        if prefix in class_choices:
+        path = (*instance.path, name)
+        prefix = ".".join(path)
+        brought: Sequence[Modification] = ()
+        if prefix in self.class_choices:
             modifications = declared  # OMC drops the outer modifications of what is redeclared
-            node = instances[class_choices[prefix]]
-            if node is None:
-                if prefix == path:  # paths below it are skipped: this line covers them
-                    problems.append(f"build.class_choices.{path}: class '{class_choices[path]}' not found")
-                return None
+            node = self.instances[self.class_choices[prefix]]
         else:
-            modifications = [*_of_element(modifications, segment), *inherited, *declared]
-            node = _element_class(element, modifications, instances)
-        modifications = _with_redeclaring(modifications)
-    return ResolvedSlot(path, class_choices[path], restriction)
+            modifications = [*_of_element(instance.modifications, name), *inherited, *declared]
+            node, brought = self._element_class(element, modifications, instance, followed)
+        return _Instance(node, [*_with_redeclaring(modifications), *brought], path, element, instance)
 
+    def _element_class(
+        self,
+        element: Mapping[str, Any],
+        modifications: list[Modification],
+        outer: _Instance,
+        followed: _Followed,
+    ) -> tuple[Any, Sequence[Modification]]:
+        """The instance node of an element of ``outer`` that keeps its class (the tree, or what to
+        ask for it by) and the modifications that come with a class passed on to it."""
+        # OMC's tree shows a redeclared component, but a redeclared class as it was declared.
+        if element["$kind"] != "component":
+            if (redeclaration := _redeclared(modifications)) is None:
+                return element["baseClass"], ()
+            scope, name = redeclaration
+            # A name of an element on the way here stands for the class in effect there, which
+            # looking the name up from outside (qualifyPath) doesn't see.
+            if (passed_on := self._referenced(outer, scope, name, followed)) is not None:
+                return passed_on.node, passed_on.modifications
+            builtin = name.lstrip(".")
+            lookup = builtin if builtin in BUILTIN_TYPES else f"{LOOKUP}{scope}, {name})"
+            if self.instances.get(lookup, {}) is None:  # left to the build
+                return element["baseClass"], ()
+            return lookup, ()
+        # An enumeration literal is a component without a type, and has no elements.
+        node = element.get("type", element)
+        if element.get("condition") is False:  # OMC cuts a disabled component's tree short
+            return _class_name(node), ()
+        return node, ()
 
-def _element_class(
-    element: Mapping[str, Any],
-    modifications: list[Modification],
-    instances: Mapping[str, Mapping[str, Any] | None],
-) -> Any:
-    """The instance node of an element that keeps its class: the tree, or what to ask for it by."""
-    # OMC's tree shows a redeclared component, but a redeclared class as it was declared.
-    if element["$kind"] != "component":
-        lookup = _redeclared(modifications)
-        if lookup is not None and instances.get(lookup, {}) is not None:  # else left to the build
-            return lookup
-        return element["baseClass"]
-    # An enumeration literal is a component without a type, and has no elements.
-    node = element.get("type", element)
-    if element.get("condition") is False:  # OMC cuts a disabled component's tree short
-        return _class_name(node)
-    return node
+    def _referenced(self, instance: _Instance, scope: str, name: str, followed: _Followed) -> _Instance | None:
+        """The instance that ``name``, written in ``scope``, stands for if it starts with a class
+        element of ``instance`` or of one around it; else ``None``. So too for a reference among
+        those already ``followed`` (a class redeclared as itself), or one that leads nowhere."""
+        segments = _segments(name)
+        while scope:  # names are looked up in the class they are written in, then in those around it
+            enclosing: _Instance | None = instance
+            while enclosing is not None:
+                if scope in _class_names(enclosing.node) and _is_class(enclosing.node, segments[0]):
+                    reference = (enclosing.path, name)
+                    if reference in followed:
+                        return None
+                    return self._follow(enclosing, segments, followed | {reference})
+                enclosing = enclosing.outer
+            scope = scope.rpartition(".")[0]
+        return None
+
+    def _follow(self, instance: _Instance, segments: list[str], followed: _Followed) -> _Instance | None:
+        """The instance at ``segments`` below the expanded ``instance``, or ``None``."""
+        for segment in segments:
+            if instance.node is None:  # a choice names no class
+                break
+            child = self.child(self.expanded(instance), segment, followed)
+            if child is None:
+                return None
+            instance = child
+        return instance
 
 
 def redeclare_modifier(slots: Mapping[str, ResolvedSlot]) -> str:
@@ -164,7 +261,7 @@ def _segments(path: str) -> list[str]:
     return path.split(".")
 
 
-def _of_element(modifications: list[Modification], name: str) -> list[Modification]:
+def _of_element(modifications: Sequence[Modification], name: str) -> list[Modification]:
     """The parts of ``modifications`` that modify the element ``name``."""
     return [part for tree, scope in modifications for part in _modification(tree.get(name), scope)]
 
@@ -184,14 +281,13 @@ def _with_redeclaring(modifications: list[Modification]) -> list[Modification]:
     return parts
 
 
-def _redeclared(modifications: list[Modification]) -> str | None:
-    """What to ask for to get the class of the outermost redeclaration in ``modifications``."""
+def _redeclared(modifications: list[Modification]) -> tuple[str, str] | None:
+    """The scope and the class name, as written in the source, of the outermost redeclaration in
+    ``modifications``."""
     for tree, scope in modifications:
         value = tree.get("$value")
         if isinstance(value, Mapping) and value.get("$kind") == "class" and "baseClass" in value:
-            name = value["baseClass"]  # as written in the source
-            builtin = name.lstrip(".")
-            return builtin if builtin in BUILTIN_TYPES else f"{LOOKUP}{scope}, {name})"
+            return scope, value["baseClass"]
     return None
 
 
@@ -203,6 +299,20 @@ def _scope(node: Mapping[str, Any]) -> str:
         # The tree of a short class (``model N = M(...)``), written in the class around it.
         return name.rpartition(".")[0] or name
     return name
+
+
+def _class_names(node: Any) -> set[str]:
+    """The classes whose elements an instance node holds: its own and those it extends."""
+    if not isinstance(node, Mapping):
+        return set()
+    bases = [element["baseClass"] for element in node.get("elements", ()) if element["$kind"] == "extends"]
+    return {node["name"]}.union(*map(_class_names, bases))
+
+
+def _is_class(node: Any, name: str) -> bool:
+    """Whether an instance node has a class element ``name``."""
+    found = _elements(node).get(name)
+    return found is not None and found[0]["$kind"] == "class"
 
 
 def _class_name(node: Any) -> str:

@@ -197,8 +197,8 @@ def _inspect(config: BuildConfig) -> tuple[Mapping[str, ResolvedSlot], str | Non
     """Resolve ``config.class_choices`` against the instance trees OMC prints for them.
 
     One OMC process prints the trees of the model and the chosen classes. A further one
-    runs while a path leads into a class those trees don't expand: at most once per
-    path segment.
+    runs while a path leads into a class those trees don't expand, printing the classes
+    the last one showed to be missing.
     """
     instances: dict[str, Mapping[str, Any] | None] = {}
     needed = list(dict.fromkeys([config.model_name, *config.class_choices.values()]))
