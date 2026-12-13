@@ -10,21 +10,22 @@ The shape under test:
   an instance path) -> fully qualified class name. The composed config always holds the
   real class names; that is what the build (and its cache key) sees.
 * ``registry.register_slot(path, {option: class_name}, default=..., name=...)`` - the model
-  author names the options. Each slot is its own Hydra group ``slot/<name>`` whose options
+  author names the options. Each slot is its own Hydra group ``build/slot/<name>`` whose options
   are one-entry dicts at package ``build.class_choices``, so groups fill separate entries.
-* Command line: ``slot/guidance=pure_pursuit`` (registered option), ``~slot/guidance``
+* Command line: ``build/slot/guidance=pure_pursuit`` (registered option), ``~build/slot/guidance``
   (back to the model's own default class), ``'++build.class_choices={Tire:Pkg.C}'``
   (escape hatch for an unregistered slot or class).
 
 Run:
     uv run python src/mtools/prototype_class_choices/proto.py walkthrough
-    uv run python src/mtools/prototype_class_choices/proto.py slot/guidance=pure_pursuit   # any overrides
-    uv run python src/mtools/prototype_class_choices/proto.py -m slot/guidance=pn,pure_pursuit slot/tire=linear,pacejka
+    uv run python src/mtools/prototype_class_choices/proto.py build/slot/guidance=pure_pursuit   # any overrides
+    uv run python src/mtools/prototype_class_choices/proto.py -m build/slot/guidance=pn,pure_pursuit build/slot/tire=linear,pacejka
 """
 
 from __future__ import annotations
 
 import dataclasses
+import os
 import shlex
 import subprocess
 import sys
@@ -60,19 +61,19 @@ class Registry(hydra_registry.HydraZenRegistry):
     def register_slot(
         self, path: str, options: Mapping[str, str], *, default: str | None = None, name: str | None = None
     ) -> str:
-        """Register the class options of one slot as group ``slot/<name>``.
+        """Register the class options of one slot as group ``build/slot/<name>``.
 
         ``default=None`` leaves the slot to the model's own default class.
         """
         name = name or path.rsplit(".", 1)[-1].lower()
-        group = f"slot/{name}"
+        group = f"{os.environ.get('PROTO_SLOT_PREFIX', 'build/slot')}/{name}"
         store = self._store(group=group, package="build.class_choices")
         for option, class_name in options.items():
             store({path: class_name}, name=option)
         # Prototype hack: the real registry allows one group per package (#123 findings).
         self._group_names[group] = f"build.class_choices.{name}"
         # Every slot is in the defaults list, ``null`` when it has no default, so
-        # ``slot/<name>=x`` works without a leading ``+`` whether or not it has one.
+        # ``build/slot/<name>=x`` works without a leading ``+`` whether or not it has one.
         self._hydra_defaults[group] = default  # type: ignore[assignment]
         return group
 
@@ -138,7 +139,7 @@ registry.create_run(
 registry.register_experiment(
     name="tracking",
     base_run_config=run_default,
-    selections={"slot/guidance": "pure_pursuit", "slot/tire": "pacejka"},
+    selections={f"{os.environ.get('PROTO_SLOT_PREFIX', 'build/slot')}/guidance": "pure_pursuit", f"{os.environ.get('PROTO_SLOT_PREFIX', 'build/slot')}/tire": "pacejka"},
     overrides={"settings/parameters": VehicleParameters(front=Tire(mu=0.8))},
 )
 
@@ -211,19 +212,19 @@ def show(config: Any, check: bool = True) -> None:
 
 SCENARIOS: list[tuple[str, str, list[str]]] = [
     ("Defaults", "default", []),
-    ("Pick a registered option for a nested slot", "default", ["slot/guidance=pure_pursuit"]),
-    ("Pick a model slot and a package slot", "default", ["slot/tire=pacejka", "slot/medium=water"]),
+    ("Pick a registered option for a nested slot", "default", ["build/slot/guidance=pure_pursuit"]),
+    ("Pick a model slot and a package slot", "default", ["build/slot/tire=pacejka", "build/slot/medium=water"]),
     ("TRAP: parent choice drops the nested slot, its default stays",
-     "default", ["slot/processing_unit=simple"]),
-    ("...fixed by removing the nested choice", "default", ["slot/processing_unit=simple", "~slot/guidance"]),
+     "default", ["build/slot/processing_unit=simple"]),
+    ("...fixed by removing the nested choice", "default", ["build/slot/processing_unit=simple", "~build/slot/guidance"]),
     ("Escape hatch: any class by name, no registration",
      "default", ["++build.class_choices={TireModel:ProtoLib.Tire.Pacejka}"]),
     ("Experiment that picks classes", "default", ["experiment=tracking"]),
     ("Run config with a fixed composition (reference model)", "pacejka_reference", []),
-    ("...and a CLI choice on top wins over it", "pacejka_reference", ["slot/tire=linear"]),
+    ("...and a CLI choice on top wins over it", "pacejka_reference", ["build/slot/tire=linear"]),
     ("Parameter that exists only in the chosen class",
-     "default", ["slot/guidance=pure_pursuit", "++settings.parameters.processing_unit.guidance.lookahead=5"]),
-    ("Unknown option name", "default", ["slot/guidance=nope"]),
+     "default", ["build/slot/guidance=pure_pursuit", "++settings.parameters.processing_unit.guidance.lookahead=5"]),
+    ("Unknown option name", "default", ["build/slot/guidance=nope"]),
 ]
 
 
@@ -241,7 +242,7 @@ def walkthrough() -> None:
 
     print("\n=== Sweeps (real command lines, multirun)")
     for args in (
-        ["-m", "slot/guidance=pn,pure_pursuit", "slot/tire=linear,pacejka"],
+        ["-m", "build/slot/guidance=pn,pure_pursuit", "build/slot/tire=linear,pacejka"],
         ["-m", "++build.class_choices={processing_unit.guidance:ProtoLib.Guidance.PN},"
                "{processing_unit.guidance:ProtoLib.Guidance.PurePursuit}",
          "++build.class_choices={TireModel:ProtoLib.Tire.Linear},{TireModel:ProtoLib.Tire.Pacejka}"],

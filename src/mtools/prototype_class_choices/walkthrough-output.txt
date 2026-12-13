@@ -13,7 +13,7 @@
     Check of Vehicle__composed completed successfully.
 
 === 2. Pick a registered option for a nested slot
-  $ proto.py slot/guidance=pure_pursuit
+  $ proto.py build/slot/guidance=pure_pursuit
   build.class_choices:
     processing_unit              = ProtoLib.PU.Advanced
     processing_unit.guidance     = ProtoLib.Guidance.PurePursuit
@@ -26,7 +26,7 @@
     Check of Vehicle__composed completed successfully.
 
 === 3. Pick a model slot and a package slot
-  $ proto.py slot/tire=pacejka slot/medium=water
+  $ proto.py build/slot/tire=pacejka build/slot/medium=water
   build.class_choices:
     Medium                       = ProtoLib.Media.Water
     TireModel                    = ProtoLib.Tire.Pacejka
@@ -41,7 +41,7 @@
     Check of Vehicle__composed completed successfully.
 
 === 4. TRAP: parent choice drops the nested slot, its default stays
-  $ proto.py slot/processing_unit=simple
+  $ proto.py build/slot/processing_unit=simple
   build.class_choices:
     processing_unit              = ProtoLib.PU.Simple
     processing_unit.guidance     = ProtoLib.Guidance.PN
@@ -54,7 +54,7 @@
     [/tmp/PROTOTYPE_class_choices_wipe_me/wrapper.mo:2:73-2:112:writable] Error: Modified element guidance not found in class Simple.
 
 === 5. ...fixed by removing the nested choice
-  $ proto.py slot/processing_unit=simple '~slot/guidance'
+  $ proto.py build/slot/processing_unit=simple '~build/slot/guidance'
   build.class_choices:
     processing_unit              = ProtoLib.PU.Simple
   settings.parameters: {'front': {'mu': 1.0}, 'rear': {'mu': 1.0}}
@@ -108,7 +108,7 @@
     Check of Vehicle__composed completed successfully.
 
 === 9. ...and a CLI choice on top wins over it
-  $ proto.py --config-name=pacejka_reference slot/tire=linear
+  $ proto.py --config-name=pacejka_reference build/slot/tire=linear
   build.class_choices:
     TireModel                    = ProtoLib.Tire.Linear
     processing_unit              = ProtoLib.PU.Advanced
@@ -122,7 +122,7 @@
     Check of Vehicle__composed completed successfully.
 
 === 10. Parameter that exists only in the chosen class
-  $ proto.py slot/guidance=pure_pursuit ++settings.parameters.processing_unit.guidance.lookahead=5
+  $ proto.py build/slot/guidance=pure_pursuit ++settings.parameters.processing_unit.guidance.lookahead=5
   build.class_choices:
     processing_unit              = ProtoLib.PU.Advanced
     processing_unit.guidance     = ProtoLib.Guidance.PurePursuit
@@ -135,16 +135,16 @@
     Check of Vehicle__composed completed successfully.
 
 === 11. Unknown option name
-  $ proto.py slot/guidance=nope
-  ERROR MissingConfigException: In 'default': Could not find 'slot/guidance/nope'
+  $ proto.py build/slot/guidance=nope
+  ERROR MissingConfigException: In 'default': Could not find 'build/slot/guidance/nope'
     
-    Available options in 'slot/guidance':
+    Available options in 'build/slot/guidance':
     	pn
     	pure_pursuit
     Config search path:
 
 === Sweeps (real command lines, multirun)
-  $ proto.py -m slot/guidance=pn,pure_pursuit slot/tire=linear,pacejka
+  $ proto.py -m build/slot/guidance=pn,pure_pursuit build/slot/tire=linear,pacejka
     4 jobs
     JOB {'TireModel': 'ProtoLib.Tire.Linear', 'processing_unit': 'ProtoLib.PU.Advanced', 'processing_unit.guidance': 'ProtoLib.Guidance.PN'}
     JOB {'TireModel': 'ProtoLib.Tire.Pacejka', 'processing_unit': 'ProtoLib.PU.Advanced', 'processing_unit.guidance': 'ProtoLib.Guidance.PN'}
