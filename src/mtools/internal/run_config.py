@@ -77,7 +77,7 @@ def _reject_unknown_fmu_keys(config: DictConfig, build: session_config.FmuFile) 
         return
     known = {field.name for field in dataclasses.fields(build)} | _HYDRA_KEYS
     problems = [
-        f"build.{key}: a given FMU's build config (FmuFile) has no such key" for key in config if key not in known
+        f"build.{key!s}: a given FMU's build config (FmuFile) has no such key" for key in config if key not in known
     ]
     if problems:
         model_name = str(build.model_name or Path(str(build.fmu_path)).stem)

@@ -166,8 +166,12 @@ def _fmu_file() -> FmuFile:
     return FmuFile(fmu_path=reference_fmu("Dahlquist"))
 
 
+def _no_parameters() -> RunSettings:
+    return RunSettings(parameters={})  # type: ignore[arg-type]
+
+
 def _run_config(build: Any) -> Any:
-    return hydra_zen.make_config(build=build, settings=RunSettings(parameters={}), output_format="mat")
+    return hydra_zen.make_config(build=build, settings=_no_parameters(), output_format="mat")
 
 
 @pytest.mark.parametrize(
@@ -193,7 +197,7 @@ def test_a_given_fmu_run_accepts_hydra_zen_configs(make):
 
 
 def _dahlquist_run(name: str) -> SimulationRun:
-    return SimulationRun(build=_fmu_file(), settings=RunSettings(parameters={}), output_format="mat")
+    return SimulationRun(build=_fmu_file(), settings=_no_parameters(), output_format="mat")
 
 
 def test_a_given_fmu_run_accepts_a_composed_factory_without_a_build_key():
