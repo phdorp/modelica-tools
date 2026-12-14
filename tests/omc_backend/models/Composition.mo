@@ -96,6 +96,11 @@ package Composition "Models for build.class_choices: every kind of replaceable s
       annotation (__OpenModelica_commandLineOptions = "-d=evaluateAllParameters --zeroMQFileSuffix=\"a\\b\"");
     end Flagged;
 
+    model Stepped "Names its solver, and is also reached through inheritance"
+      Holder h;
+      annotation (__OpenModelica_simulationFlags(s = "euler"));
+    end Stepped;
+
     model Faulty "Exists, but OMC can't instantiate it"
       extends Composition.Nowhere;
     end Faulty;

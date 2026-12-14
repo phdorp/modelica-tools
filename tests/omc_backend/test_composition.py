@@ -218,10 +218,11 @@ def test_an_unknown_parameter_still_fails_with_its_config_path() -> None:
 
 
 @pytest.mark.parametrize(("build_values", "expected"), [(None, 6.0), ({"h.c.n": "3"}, 9.0)], ids=["plain", "variant"])
+@pytest.mark.parametrize("model_name", ["Composition.Euler", "Composition.Derived.Stepped"], ids=["own", "inherited"])
 def test_a_composed_build_keeps_the_models_solver_annotation(
-    build_values: dict[str, str] | None, expected: float
+    model_name: str, build_values: dict[str, str] | None, expected: float
 ) -> None:
-    config = BuildConfig(model_path=MODEL, model_name="Composition.Euler", class_choices={"h.c": "Composition.Three"})
+    config = BuildConfig(model_path=MODEL, model_name=model_name, class_choices={"h.c": "Composition.Three"})
     composed = build(config, build_values)
     assert composed.experiment.solver == "euler"
     assert _last(composed)["h.cy"] == expected

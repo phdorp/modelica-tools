@@ -99,6 +99,8 @@ _BEGIN = "@@mtools:begin"
 _END = "@@mtools:end"
 _INSTANCE = "instance:"
 _INSTANCE_ERRORS = "instance-errors:"
+_OPTIONS = "__OpenModelica_commandLineOptions"
+_FLAGS = "__OpenModelica_simulationFlags"
 #: Starts the annotation of a wrapper that repeats the model's compiler options.
 _OPTIONS_ANNOTATION = " annotation(__OpenModelica_commandLineOptions="
 
@@ -120,10 +122,7 @@ def inspection_script(config: BuildConfig, class_names: Iterable[str]) -> str:
         "command_line_options", f"getNamedAnnotation({config.model_name}, __OpenModelica_commandLineOptions);"
     )
     # Of a model named through inheritance (G.B.M where B extends A) that returns nothing; this finds it.
-    lines += _data(
-        "instance_annotation",
-        f'print(getModelInstanceAnnotation({config.model_name}, {{"__OpenModelica_commandLineOptions"}}));',
-    )
+    lines += _data("instance_annotation", _print_instance_annotation(config.model_name, _OPTIONS))
     for name in class_names:
         # A failed getModelInstance aborts the script from inside an ``if``, but not as a statement
         # of its own. No existClass guard: it is false for a class reached through inheritance.
@@ -172,7 +171,9 @@ def build_script(
 
     lines += _data("simulation_options", f"getSimulationOptions({model});")
     # Read from the model: a wrapper's extends passes on experiment, but not this annotation.
-    lines += _data("solver", f'getAnnotationModifierValue({config.model_name}, "__OpenModelica_simulationFlags", "s");')
+    lines += _data("solver", f'getAnnotationModifierValue({config.model_name}, "{_FLAGS}", "s");')
+    # As for the compiler options: of a model named through inheritance only this finds it.
+    lines += _data("instance_solver", _print_instance_annotation(config.model_name, _FLAGS))
     lines += [_errors(Stage.SIMULATION_OPTIONS)]
 
     if config.fmu is not None:
@@ -260,15 +261,24 @@ def parse_output(stdout: str) -> ScriptOutput:
     )
 
 
+def _print_instance_annotation(model_name: str, annotation: str) -> str:
+    return f'print(getModelInstanceAnnotation({model_name}, {{"{annotation}"}}));'
+
+
+def _instance_annotation(data: Mapping[str, str], section: str, annotation: str) -> Any:
+    """The value of ``annotation`` in the ``getModelInstanceAnnotation`` output of ``section``."""
+    if not (text := data.get(section, "")):
+        return None
+    # A string comes with its Modelica escapes, and with any control characters as they are.
+    return json.loads(text, strict=False).get("annotation", {}).get(annotation)
+
+
 def _command_line_options(data: Mapping[str, str]) -> str | None:
     """The Modelica expression of the model's compiler-options annotation, if it has one."""
     # Printed as "{<expression>}", or "{}" without the annotation.
     if expression := data.get("command_line_options", "")[1:-1]:
         return expression
-    if not (text := data.get("instance_annotation", "")):
-        return None
-    # A string comes with its Modelica escapes, and with any control characters as they are.
-    value = json.loads(text, strict=False).get("annotation", {}).get("__OpenModelica_commandLineOptions")
+    value = _instance_annotation(data, "instance_annotation", _OPTIONS)
     return f'"{value}"' if isinstance(value, str) else None
 
 
@@ -396,15 +406,22 @@ def _loaded_libraries(text: str) -> tuple[LoadedLibrary, ...]:
 
 def _experiment(data: Mapping[str, str]) -> Experiment:
     start, stop, tolerance, _intervals, interval = data["simulation_options"].strip("()").split(",")
-    solvers = _QUOTED.findall(data.get("solver", ""))
-    solver = _unquote(solvers[0]) if solvers and solvers[0] else DEFAULT_SOLVER
     return Experiment(
         start_time=float(start),
         stop_time=float(stop),
         interval=float(interval),
         tolerance=float(tolerance),
-        solver=solver,
+        solver=_solver(data) or DEFAULT_SOLVER,
     )
+
+
+def _solver(data: Mapping[str, str]) -> str | None:
+    """The solver that the model's simulation-flags annotation names, if it does."""
+    if (solvers := _QUOTED.findall(data.get("solver", ""))) and solvers[0]:
+        return _unquote(solvers[0])
+    flags = _instance_annotation(data, "instance_solver", _FLAGS)
+    solver = flags.get("s") if isinstance(flags, Mapping) else None
+    return _unquote(solver) if isinstance(solver, str) else None
 
 
 string_literal = _string
