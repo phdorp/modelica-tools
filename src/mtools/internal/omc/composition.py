@@ -40,18 +40,21 @@ class Resolution:
 
     Attributes:
         slots: The resolved slots by path.
-        problems: One line per choice that names no slot or no class.
+        problems: By path, one line per choice that names no slot or no class.
         needed: The classes whose instances are needed too. While any are, ``slots``
             and ``problems`` are incomplete: add those instances and resolve again.
     """
 
     slots: Mapping[str, ResolvedSlot]
-    problems: Sequence[str]
+    problems: Mapping[str, str]
     needed: Sequence[str]
 
 
 def resolve_slots(
-    model_name: str, class_choices: Mapping[str, str], instances: Mapping[str, Mapping[str, Any] | None]
+    model_name: str,
+    class_choices: Mapping[str, str],
+    instances: Mapping[str, Mapping[str, Any] | None],
+    composed: str | None = None,
 ) -> Resolution:
     """Find the element each slot path names.
 
@@ -61,11 +64,14 @@ def resolve_slots(
         instances: ``getModelInstance()`` by class name of the model, of each chosen class
             and of the classes asked for by an earlier call; ``None`` for a class that doesn't exist.
             The class of a redeclaration is asked for as ``qualifyPath(<scope>, <name>)``.
+        composed: The wrapper that redeclares the choices resolved already, if ``model_name``
+            is it. Its tree shows the redeclared components, and its classes are asked for as
+            ``<wrapper>.<path>``, so ``class_choices`` holds only the paths to resolve.
     """
     slots: dict[str, ResolvedSlot] = {}
-    problems: list[str] = []
+    problems: dict[str, str] = {}
     needed: dict[str, None] = {}  # an ordered set
-    walk = _Walk(class_choices, instances)
+    walk = _Walk(class_choices, instances, composed)
     for path in sorted(class_choices, key=_segments):
         try:
             slot = _resolve_path(path, instances[model_name], walk, problems)
@@ -77,7 +83,7 @@ def resolve_slots(
     return Resolution(slots, problems, list(needed))
 
 
-def _resolve_path(path: str, node: Any, walk: _Walk, problems: list[str]) -> ResolvedSlot | None:
+def _resolve_path(path: str, node: Any, walk: _Walk, problems: dict[str, str]) -> ResolvedSlot | None:
     """Walk ``path`` down from the model's instance ``node``.
 
     Returns the slot it names. Returns ``None`` after adding a line to ``problems``, and for
@@ -92,13 +98,16 @@ def _resolve_path(path: str, node: Any, walk: _Walk, problems: list[str]) -> Res
         instance = walk.expanded(instance)
         child = walk.child(instance, segment)
         if child is None:
-            problems.append(f"build.class_choices.{path}: '{_class_name(instance.node)}' has no element '{segment}'")
+            problems[path] = f"build.class_choices.{path}: '{_class_name(instance.node)}' has no element '{segment}'"
             return None
         instance = child
         if instance.node is None:  # a choice names no class: paths below it are skipped, its line covers them
             if depth == len(segments):
-                problems.append(f"build.class_choices.{path}: class '{walk.class_choices[path]}' not found")
+                problems[path] = f"build.class_choices.{path}: class '{walk.class_choices[path]}' not found"
             return None
+    if not instance.element:  # a short class that isn't replaceable
+        problems[path] = f"build.class_choices.{path}: '{segments[-1]}' is not replaceable"
+        return None
     restriction = None if instance.element["$kind"] == "component" else instance.element["restriction"]
     return ResolvedSlot(path, walk.class_choices[path], restriction)
 
@@ -137,6 +146,7 @@ class _Walk:
 
     class_choices: Mapping[str, str]
     instances: Mapping[str, Mapping[str, Any] | None]
+    composed: str | None = None
 
     def expanded(self, instance: _Instance) -> _Instance:
         """``instance`` with its tree: where OMC only names the class, its elements are in the
@@ -158,19 +168,38 @@ class _Walk:
         ``followed`` are the references being resolved, which a redeclaration can't use again.
         """
         found = _elements(instance.node).get(name)
-        if found is None:
-            return None
-        element, inherited, declared = found
         path = (*instance.path, name)
         prefix = ".".join(path)
+        # What the wrapper makes of a class, which OMC only says when asked for it by name.
+        in_wrapper = None
+        if self.composed is not None and (found is None or found[0]["$kind"] != "component"):
+            in_wrapper = self._class_in_wrapper(prefix)
+        if found is None:  # OMC's tree leaves out a short class that isn't replaceable
+            return None if in_wrapper is None else _Instance(in_wrapper, path=path, outer=instance)
+        element, inherited, declared = found
         brought: Sequence[Modification] = ()
-        if prefix in self.class_choices:
+        node: Any
+        if in_wrapper is not None:
+            modifications, node = declared, in_wrapper
+        elif self.composed is None and prefix in self.class_choices:
             modifications = declared  # OMC drops the outer modifications of what is redeclared
             node = self.instances[self.class_choices[prefix]]
         else:
             modifications = [*_of_element(instance.modifications, name), *inherited, *declared]
             node, brought = self._element_class(element, modifications, instance, followed)
         return _Instance(node, [*_with_redeclaring(modifications), *brought], path, element, instance)
+
+    def _class_in_wrapper(self, prefix: str) -> str | None:
+        """The name to ask for the class at ``prefix`` of the wrapper by; ``None`` if there is
+        none, as under a component, whose classes OMC doesn't look up.
+
+        Raises:
+            _Needed: Its instance hasn't been asked for.
+        """
+        name = f"{self.composed}.{prefix}"
+        if name not in self.instances:
+            raise _Needed(name)
+        return None if self.instances[name] is None else name
 
     def _element_class(
         self,
@@ -203,13 +232,15 @@ class _Walk:
 
     def _referenced(self, instance: _Instance, scope: str, name: str, followed: _Followed) -> _Instance | None:
         """The instance that ``name``, written in ``scope``, stands for if it starts with a class
-        element of ``instance`` or of one around it; else ``None``. So too for a reference among
-        those already ``followed`` (a class redeclared as itself), or one that leads nowhere."""
+        element that ``scope`` has, in ``instance`` or in one around it; else ``None``. So too for a
+        reference among those already ``followed`` (a class redeclared as itself), or one that
+        leads nowhere. A class that extends ``scope`` may redeclare that element, but an element
+        of its own with that name isn't the one meant."""
         segments = _segments(name)
         while scope:  # names are looked up in the class they are written in, then in those around it
             enclosing: _Instance | None = instance
             while enclosing is not None:
-                if scope in _class_names(enclosing.node) and _is_class(enclosing.node, segments[0]):
+                if _is_class(_class_node(enclosing.node, scope), segments[0]):
                     reference = (enclosing.path, name)
                     if reference in followed:
                         return None
@@ -301,12 +332,15 @@ def _scope(node: Mapping[str, Any]) -> str:
     return name
 
 
-def _class_names(node: Any) -> set[str]:
-    """The classes whose elements an instance node holds: its own and those it extends."""
+def _class_node(node: Any, name: str) -> Any:
+    """The part of an instance node that holds the elements of the class ``name``: the node
+    itself or one of those it extends; ``None`` if it holds none."""
     if not isinstance(node, Mapping):
-        return set()
-    bases = [element["baseClass"] for element in node.get("elements", ()) if element["$kind"] == "extends"]
-    return {node["name"]}.union(*map(_class_names, bases))
+        return None
+    if node["name"] == name:
+        return node
+    bases = (element["baseClass"] for element in node.get("elements", ()) if element["$kind"] == "extends")
+    return next(filter(None, (_class_node(base, name) for base in bases)), None)
 
 
 def _is_class(node: Any, name: str) -> bool:

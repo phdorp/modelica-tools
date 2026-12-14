@@ -181,6 +181,39 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     end ByLongClass;
   end Redeclared;
 
+  package Lexical "A redeclaration names the M of its package, not the M of a class that extends the one it is in"
+    model Holder
+      replaceable model M = Composition.One constrainedby Composition.Base;
+      M m;
+    end Holder;
+
+    package Outer "Only the package's M has the slot extra"
+      model M = Composition.Extended;
+
+      model Base
+        Holder h(redeclare model M = M);
+      end Base;
+
+      model Derived
+        extends Base;
+        replaceable model M = Composition.One;
+      end Derived;
+    end Outer;
+
+    package Own "Only the derived class's M has the slot extra"
+      model M = Composition.One;
+
+      model Base
+        Holder h(redeclare model M = M);
+      end Base;
+
+      model Derived
+        extends Base;
+        replaceable model M = Composition.Extended;
+      end Derived;
+    end Own;
+  end Lexical;
+
   package Packaged
     replaceable model F = One constrainedby Base;
   end Packaged;
@@ -256,6 +289,35 @@ package Composition "Models for build.class_choices: every kind of replaceable s
       extends Slot(redeclare model M = M);
     end Itself;
   end Propagated;
+
+  model MarkedFilter "A filter with a parameter that shows where it was put"
+    extends Filter;
+    parameter Real mark = 1;
+  end MarkedFilter;
+
+  model ExtraFilter "A filter with a slot of its own"
+    extends Filter;
+    replaceable Filter extra;
+  end ExtraFilter;
+
+  package ExtraLibrary
+    extends Library(redeclare model F = ExtraFilter);
+  end ExtraLibrary;
+
+  model Typed "Elements typed by class slots, and short classes of them"
+    replaceable model M = One constrainedby Base;
+    replaceable package P = Library;
+    M m;
+    model N = M;
+    N n;
+    P.F f;
+    model Q = P.F;
+    Q q;
+  end Typed;
+
+  model TypedTop
+    Typed t;
+  end TypedTop;
 
   model DefaultsTop
     Defaults d;

@@ -162,6 +162,18 @@ def test_a_wrong_path_past_a_passed_on_slot_names_the_class_in_effect(
     assert exc.value.diagnostics == f"build.class_choices.h.M.nope: '{class_name}' has no element 'nope'"
 
 
+def test_a_redeclaration_names_the_class_that_is_visible_where_it_is_written() -> None:
+    model_name = "Composition.Lexical.Outer.Derived"
+    composed = _composed({"h.M.extra": "Composition.MarkedFilter"}, model_name=model_name)
+    assert "h.m.extra.mark" in composed.variables
+
+
+def test_a_redeclaration_does_not_name_a_class_of_a_derived_class() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"h.M.extra": "Composition.MarkedFilter"}, model_name="Composition.Lexical.Own.Derived")
+    assert exc.value.diagnostics == "build.class_choices.h.M.extra: 'Composition.Lexical.Own.M' has no element 'extra'"
+
+
 def test_a_missing_class_of_a_passed_on_slot_is_reported_once() -> None:
     with pytest.raises(ConfigError) as exc:
         choices = {"M": "Composition.Nope", "h.M.extra": "Composition.FilterFive"}
@@ -177,6 +189,47 @@ def test_a_slot_redeclared_as_itself_fails_without_recursing() -> None:
 def test_a_redeclaration_that_cannot_be_looked_up_leaves_the_declared_class() -> None:
     model_name = "Composition.Redeclared.ByLongClass"
     assert _last(_composed({"n.M.filter": "Composition.FilterFive"}, model_name=model_name))["n.my"] == 105.0
+
+
+@pytest.mark.parametrize(
+    ("model_name", "class_choices", "slot", "element"),
+    [
+        ("Typed", {"M": "Composition.Extended"}, "m.extra", "m.extra"),
+        ("Typed", {"M": "Composition.Extended"}, "n.extra", "n.extra"),
+        ("Typed", {"M": "Composition.Extended"}, "N.extra", "n.extra"),
+        ("Typed", {"P": "Composition.ExtraLibrary"}, "f.extra", "f.extra"),
+        ("Typed", {"P": "Composition.ExtraLibrary"}, "q.extra", "q.extra"),
+        ("Typed", {"P": "Composition.ExtraLibrary"}, "Q.extra", "q.extra"),
+        ("TypedTop", {"t.M": "Composition.Extended"}, "t.m.extra", "t.m.extra"),
+        ("Typed", {"M": "Composition.Extended", "m.extra": "Composition.ExtraFilter"}, "m.extra.extra", "m.extra.extra"),
+    ],
+    ids=["component", "of-short-class", "short-class", "package", "of-package-member", "package-member", "nested", "twice"],
+)
+def test_a_path_names_an_element_that_only_the_class_chosen_for_a_class_slot_has(
+    model_name: str, class_choices: dict[str, str], slot: str, element: str
+) -> None:
+    choices = {**class_choices, slot: "Composition.MarkedFilter"}
+    composed = _composed(choices, model_name=f"Composition.{model_name}")
+    assert [name for name in composed.variables if name.endswith(".mark")] == [f"{element}.mark"]
+
+
+@pytest.mark.parametrize(
+    ("path", "class_name", "problem"),
+    [
+        ("m.nope", "Composition.FilterFive", "has no element 'nope'"),
+        ("m.extra", "Composition.Nope", "has no element 'extra'"),
+        ("t.N.extra", "Composition.FilterFive", "has no element 'N'"),
+    ],
+    ids=["no-element", "no-class", "short-class-of-a-component"],
+)
+def test_a_path_that_names_no_element_of_the_chosen_class_stays_a_config_error(
+    path: str, class_name: str, problem: str
+) -> None:
+    model_name, prefix = ("Composition.TypedTop", "t.") if path.startswith("t.") else ("Composition.Typed", "")
+    with pytest.raises(ConfigError) as exc:
+        _composed({f"{prefix}M": "Composition.Extended", path: class_name}, model_name=model_name)
+    assert exc.value.diagnostics.startswith(f"build.class_choices.{path}: ")
+    assert exc.value.diagnostics.endswith(problem)
 
 
 def test_a_slot_under_a_disabled_component() -> None:

@@ -10,7 +10,8 @@ generated wrapper, which repeats the model's compiler options. A variant of the 
 reads them in its build script. A composed build first runs the inspection script, which loads
 the same libraries and sources and prints those options and the instance trees the choices
 are resolved against. It runs again for the classes those trees only name, when a choice's
-path leads there.
+path leads there, and for the composition made so far, when a path is rejected although a
+class slot is chosen.
 """
 
 from __future__ import annotations
@@ -111,13 +112,19 @@ def wrapper_class_name(model_name: str, kind: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", model_name) + f"_mtools_{kind}"
 
 
-def inspection_script(config: BuildConfig, class_names: Iterable[str]) -> str:
+def inspection_script(
+    config: BuildConfig, class_names: Iterable[str], slots: Mapping[str, ResolvedSlot] | None = None
+) -> str:
     """Return the ``.mos`` script that prints the instance trees of ``class_names``.
 
     It loads what a build of ``config`` loads; each tree goes into an ``instance:<class>``
-    data section, and the model's compiler-options annotation into two others.
+    data section, and the model's compiler-options annotation into two others. With ``slots``
+    it first defines the composition wrapper, which ``class_names`` may then name.
     """
     lines = _load_lines(config)
+    if slots:
+        wrapper = wrapper_class_name(config.model_name, "composition")
+        lines += _derived_model(wrapper, config.model_name, composition.redeclare_modifier(slots), None)
     lines += _data(
         "command_line_options", f"getNamedAnnotation({config.model_name}, __OpenModelica_commandLineOptions);"
     )

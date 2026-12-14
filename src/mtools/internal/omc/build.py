@@ -23,7 +23,8 @@ from mtools.internal.omc.init_xml import Variable, read_variables
 from mtools.internal.omc.script import (Experiment, LoadedLibrary,
                                         ScriptOutput, Stage, build_script,
                                         inspection_script,
-                                        output_after_sections, parse_output)
+                                        output_after_sections, parse_output,
+                                        wrapper_class_name)
 
 logger = logging.getLogger(__name__)
 
@@ -192,7 +193,8 @@ def _inspect(config: BuildConfig) -> tuple[Mapping[str, ResolvedSlot], str | Non
 
     One OMC process prints the trees of the model and the chosen classes. A further one
     runs while a path leads into a class those trees don't expand, printing the classes
-    the last one showed to be missing.
+    the last one showed to be missing. Paths still rejected are then looked up in the
+    composition made so far (``_resolve_composed``).
     """
     instances: dict[str, Mapping[str, Any] | None] = {}
     needed = list(dict.fromkeys([config.model_name, *config.class_choices.values()]))
@@ -203,13 +205,50 @@ def _inspect(config: BuildConfig) -> tuple[Mapping[str, ResolvedSlot], str | Non
             _fail_without_instance(config)
         resolution = composition.resolve_slots(config.model_name, config.class_choices, instances)
         needed = list(resolution.needed)
-    if resolution.problems:
+    slots, problems = dict(resolution.slots), dict(resolution.problems)
+    while problems and (found := _resolve_composed(config, slots, problems, instances)):
+        slots |= found
+        problems = {path: line for path, line in problems.items() if path not in found}
+    if problems:
         raise ConfigError(
             INVALID_CONFIG_HEADER.format(config.model_name),
             model_name=config.model_name,
-            diagnostics="\n".join(resolution.problems),
+            diagnostics="\n".join(problems.values()),
         )
-    return resolution.slots, output.command_line_options
+    return slots, output.command_line_options
+
+
+def _resolve_composed(
+    config: BuildConfig,
+    slots: Mapping[str, ResolvedSlot],
+    rejected: Iterable[str],
+    instances: Mapping[str, Mapping[str, Any] | None],
+) -> Mapping[str, ResolvedSlot]:
+    """The slots among the ``rejected`` paths that only the composition of ``slots`` has.
+
+    OMC's trees of the model show a class slot as declared also where a choice redeclares it,
+    so that what is typed by it looks to have the elements of the declared class. Only the
+    composition of a class slot differs in that; without one, or with no tree of it, there
+    are none.
+    """
+    paths = {path: config.class_choices[path] for path in rejected}
+    paths = {path: class_name for path, class_name in paths.items() if instances.get(class_name) is not None}
+    if not paths or all(slot.restriction is None for slot in slots.values()):
+        return {}
+    wrapper = wrapper_class_name(config.model_name, "composition")
+    trees = dict(instances)
+    needed = [wrapper]
+    while needed:
+        try:
+            trees.update(_inspection(config, needed, slots).instances)
+        except TranslationError as error:  # the paths stay rejected
+            logger.debug("Can't inspect the composition of '%s':\n%s", config.model_name, error)
+            return {}
+        if trees[wrapper] is None:
+            return {}
+        resolution = composition.resolve_slots(wrapper, paths, trees, composed=wrapper)
+        needed = list(resolution.needed)
+    return resolution.slots
 
 
 def _fail_without_instance(config: BuildConfig) -> NoReturn:
@@ -232,11 +271,14 @@ def _fail_without_instance(config: BuildConfig) -> NoReturn:
     )
 
 
-def _inspection(config: BuildConfig, class_names: Sequence[str]) -> ScriptOutput:
-    """What one OMC process prints about the model and ``getModelInstance()`` of ``class_names``."""
+def _inspection(
+    config: BuildConfig, class_names: Sequence[str], slots: Mapping[str, ResolvedSlot] | None = None
+) -> ScriptOutput:
+    """What one OMC process prints about the model and ``getModelInstance()`` of ``class_names``,
+    with the composition wrapper of ``slots`` defined if given."""
     directory = workdir.new_tmp_directory()
     try:
-        (directory / INSPECTION_SCRIPT_NAME).write_text(inspection_script(config, class_names))
+        (directory / INSPECTION_SCRIPT_NAME).write_text(inspection_script(config, class_names, slots))
         logger.debug("Inspecting '%s' and the classes %s in %s", config.model_name, list(class_names), directory)
         completed = _run_script(directory, INSPECTION_SCRIPT_NAME)
         output = parse_output(completed.stdout)
