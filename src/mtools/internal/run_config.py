@@ -31,6 +31,9 @@ TARGETS = ("C", "Cpp")
 
 _HEADER = "Invalid config for '{}':"
 
+#: The keys Hydra reads itself in a config without ``_target_``.
+_HYDRA_KEYS = frozenset({"_args_", "_convert_", "_partial_", "_recursive_"})
+
 _CMAKE_MISSING = (
     "build.fmu: no 'cmake' on PATH, which OMC's FMU export needs;"
     " run under 'uv run' or activate the venv that has modelica-tools[fmu]"
@@ -41,7 +44,8 @@ def instantiate(config: session_config.SimulationRun | DictConfig) -> session_co
     """Return ``config`` as config objects; a composed Hydra config is instantiated.
 
     Raises:
-        ConfigError: A value is missing or does not fit its field's type.
+        ConfigError: A value is missing or does not fit its field's type, or a composed
+            given-FMU run has a ``build`` key that ``FmuFile`` has no field for.
     """
     if isinstance(config, session_config.SimulationRun):
         return config
@@ -54,23 +58,26 @@ def instantiate(config: session_config.SimulationRun | DictConfig) -> session_co
             model_name=str(model_name),
             diagnostics=f"{error.full_key}: {error.msg}",  # type: ignore[attr-defined]
         ) from None
-    if isinstance(run.build, session_config.FmuFile):
-        _reject_unknown_fmu_keys(config, run.build)
+    # A hydra-zen config class or instance has no keys beyond its fields.
+    build_node = config.get("build") if isinstance(config, DictConfig) else None
+    if isinstance(build_node, DictConfig) and isinstance(run.build, session_config.FmuFile):
+        _reject_unknown_fmu_keys(build_node, run.build)
     return run
 
 
 def _reject_unknown_fmu_keys(config: DictConfig, build: session_config.FmuFile) -> None:
-    """Instantiating drops the keys of ``config.build`` that ``FmuFile`` has no field for, so a
-    run would silently ignore them (``+build.target=Cpp``).
+    """Instantiating ``config``, the ``build`` node of a run, without a ``_target_`` drops the
+    keys that ``FmuFile`` has no field for, so a run would silently ignore them
+    (``+build.target=Cpp``). A ``_target_`` receives every key, and fails on a stray one itself.
 
     Raises:
         ConfigError: Listing every such key.
     """
-    known = {field.name for field in dataclasses.fields(build)}
+    if "_target_" in config:
+        return
+    known = {field.name for field in dataclasses.fields(build)} | _HYDRA_KEYS
     problems = [
-        f"build.{key}: a given FMU's build config (FmuFile) has no such key"
-        for key in config.build
-        if key not in known and not str(key).startswith("_")  # Hydra's own, such as _target_
+        f"build.{key}: a given FMU's build config (FmuFile) has no such key" for key in config if key not in known
     ]
     if problems:
         model_name = str(build.model_name or Path(str(build.fmu_path)).stem)

@@ -2,6 +2,7 @@
 
 import sys
 import xml.etree.ElementTree as ET
+from typing import Any
 
 import hydra_zen
 import numpy as np
@@ -159,6 +160,58 @@ def test_an_unknown_build_key_of_a_given_fmu_is_a_config_error(key):
         sim_tools.simulate(composed)
 
     assert raised.value.diagnostics == f"build.{key}: a given FMU's build config (FmuFile) has no such key"
+
+
+def _fmu_file() -> FmuFile:
+    return FmuFile(fmu_path=reference_fmu("Dahlquist"))
+
+
+def _run_config(build: Any) -> Any:
+    return hydra_zen.make_config(build=build, settings=RunSettings(parameters={}), output_format="mat")
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: _run_config(_fmu_file()),
+        lambda: _run_config(_fmu_file())(),
+        lambda: _run_config(hydra_zen.builds(FmuFile, fmu_path=reference_fmu("Dahlquist"))),
+        lambda: _run_config(
+            hydra_zen.builds(
+                FmuFile,
+                fmu_path="${.root}/Dahlquist.fmu",
+                zen_meta={"root": str(reference_fmu("Dahlquist").parent)},
+            )
+        )(),
+    ],
+    ids=["class", "instance", "builds", "zen_meta"],
+)
+def test_a_given_fmu_run_accepts_hydra_zen_configs(make):
+    results = sim_tools.simulate(make())
+
+    assert len(results["Dahlquist"]) == 101
+
+
+def _dahlquist_run(name: str) -> SimulationRun:
+    return SimulationRun(build=_fmu_file(), settings=RunSettings(parameters={}), output_format="mat")
+
+
+def test_a_given_fmu_run_accepts_a_composed_factory_without_a_build_key():
+    config = OmegaConf.structured(hydra_zen.builds(_dahlquist_run, name="fmu"))
+
+    results = sim_tools.simulate(config)
+
+    assert len(results["Dahlquist"]) == 101
+
+
+def test_an_underscored_unknown_build_key_of_a_given_fmu_is_a_config_error():
+    registry = HydraZenRegistry()
+    registry.create_fmu_run(fmu_path=reference_fmu("Dahlquist"), settings=RunSettings(parameters={}), name="fmu")
+
+    with pytest.raises(ConfigError) as raised:
+        sim_tools.simulate(registry.compose("fmu", overrides=["+build._target=Cpp"]))
+
+    assert raised.value.diagnostics == "build._target: a given FMU's build config (FmuFile) has no such key"
 
 
 def test_run_directory_is_removed_and_kept_with_keep_runs(monkeypatch, tmp_path):

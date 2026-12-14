@@ -61,6 +61,7 @@ Its other arguments are `model_name`, `fmu_type`, `settings`, `selections`, `inc
 - `fmu_path` must exist and hold a readable `modelDescription.xml` and a Linux binary (`binaries/linux64` for FMI 2.0, `binaries/x86_64-linux` for FMI 3.0); otherwise `simulate` raises a `ConfigError` naming `build.fmu_path`.
 - `fmu_type=None` runs Model Exchange when the FMU offers it, otherwise Co-Simulation. Requesting a type the FMU lacks is a `ConfigError`.
 - The result is keyed by `model_name`, or by the FMU's `modelName` when `model_name` is unset. The test classes handle both, so a given FMU without `model_name` works as candidate or reference unchanged.
+- A key under `build` that `FmuFile` has no field for, such as `+build.target=Cpp`, is a `ConfigError`.
 - FMI 2.0 and 3.0 FMUs run. Given FMUs are not cached: each run extracts the file into its own run directory.
 
 ### Name map
