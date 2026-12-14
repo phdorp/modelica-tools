@@ -7,13 +7,15 @@ import hydra_zen
 import pytest
 from hydra.errors import InstantiationException
 from hydra_zen import MISSING
-from models.kinematic_vehicle import (MODEL_PATH, build_default,
-                                      settings_default, vehicle_default)
+from models.kinematic_vehicle import (MODEL_PATH, KinematicVehicle, State,
+                                      build_default, settings_default,
+                                      vehicle_default)
 from omegaconf import DictConfig, OmegaConf
 
 from mtools.errors import ConfigError
 from mtools.hydra_registry import HydraZenRegistry
 from mtools.internal import run_config
+from mtools.internal.omc.parameters import flatten_parameters
 from mtools.session_config import (Build, FmuExport, Library, RunSettings,
                                    SimulationRun)
 from mtools.sim_tools import simulate
@@ -42,6 +44,8 @@ def _registry(**create_run) -> HydraZenRegistry:
         ("+build.libraries.0.nonsense=1", "build.libraries[0].nonsense"),
         ("+settings.stoptime=2", "settings.stoptime"),
         ("+nonsense=1", "nonsense"),
+        ("+settings.parameters.kk=2", "settings.parameters.kk"),
+        ("+settings.parameters.state_0.kk=2", "settings.parameters.state_0.kk"),
     ],
 )
 def test_an_unknown_key_is_a_config_error_naming_it(override, key):
@@ -128,13 +132,47 @@ def test_legitimate_keys_are_accepted(make):
     assert run.build.model_name == "KinematicVehicle"
 
 
-def test_sweep_jobs_are_checked(tmp_path: Path):
+@dataclasses.dataclass
+class _Extended(KinematicVehicle):
+    gain: float = 2.0
+    table: dict[str, float] = dataclasses.field(default_factory=dict)
+
+
+def _extended_parameters() -> DictConfig:
+    registry = _registry()
+    registry.register_group_options("settings/parameters", {"extended": _Extended(state_0=State())})
+    return registry.compose(
+        "run", overrides=["settings/parameters=extended", "settings.parameters.gain=3", "+settings.parameters.table.a=1"]
+    )
+
+
+def test_a_selected_subclass_of_the_parameters_keeps_its_fields():
+    parameters = run_config.instantiate(_extended_parameters()).settings.parameters
+
+    assert flatten_parameters(parameters)["gain"] == 3
+    assert flatten_parameters(parameters)["table.a"] == 1
+
+
+def test_mapping_parameters_take_any_name():
+    settings = RunSettings(parameters={"state_0": {"px": 1.0}})  # type: ignore[arg-type]
+    composed = OmegaConf.structured(
+        hydra_zen.make_config(build=build_default, settings=settings, output_format="mat")
+    )
+    OmegaConf.update(composed, "settings.parameters.state_0.py", 2.0, force_add=True)
+
+    parameters = run_config.instantiate(composed).settings.parameters
+
+    assert flatten_parameters(parameters) == {"state_0.px": 1.0, "state_0.py": 2.0}
+
+
+@pytest.mark.parametrize("key", ["settings.stoptime", "settings.parameters.kk"])
+def test_sweep_jobs_are_checked(tmp_path: Path, key):
     registry = _registry()
 
-    with pytest.raises(ConfigError, match="settings.stoptime"):
+    with pytest.raises(ConfigError, match=key):
         simulate(
             registry.get_run_config("run"),
-            overrides=["+settings.stoptime=1,2"],
+            overrides=[f"+{key}=1,2"],
             multirun=True,
             sweep_dir=tmp_path,
             registry=registry,

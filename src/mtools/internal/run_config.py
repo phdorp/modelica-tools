@@ -38,9 +38,8 @@ _HEADER = "Invalid config for '{}':"
 #: The keys Hydra reads itself in a config node without ``_target_``.
 _HYDRA_KEYS = frozenset({"_args_", "_convert_", "_partial_", "_recursive_"})
 
-#: Full keys whose content is not checked for unknown keys: parameter names are checked
-#: against the model, and ``hydra`` is Hydra's own config.
-_UNCHECKED = frozenset({"settings.parameters", "hydra"})
+#: Full keys whose content is not checked for unknown keys: ``hydra`` is Hydra's own config.
+_UNCHECKED = frozenset({"hydra"})
 
 _UNEXPECTED_KEYWORD = re.compile(r"got an unexpected keyword argument '([^']+)'")
 
@@ -145,7 +144,7 @@ def _unknown_keys(node: Any, path: str) -> Iterator[tuple[str, str]]:
     A key is declared if it is a field of the node's own config type, which for a
     ``make_config`` class includes its helper fields; the object the node is instantiated
     to does not matter. A node without a config type (a mapping such as
-    ``build.omc_flags``) holds data, so any key is allowed in it.
+    ``build.omc_flags`` or mapping parameters) holds data, so any key is allowed in it.
     """
     children: list[tuple[Any, str]]
     if isinstance(node, ListConfig):
