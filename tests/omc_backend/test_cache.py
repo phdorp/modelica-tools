@@ -255,6 +255,26 @@ def test_editing_a_library_that_translating_loads_rebuilds(
     assert changed.simulate(RunSettings()).iloc[-1]["d.y"] == pytest.approx(2.0)
 
 
+@pytest.mark.parametrize("class_name", ["Foo", "Bar"], ids=["first-class", "second-class"])
+def test_a_source_file_named_unlike_its_class_is_the_only_file_hashed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, class_name: str
+):
+    caplog.set_level(logging.INFO)
+    source = tmp_path / "models.mo"
+    source.write_text(MODEL.format(name="Foo", k=1) + MODEL.format(name="Bar", k=1))
+    config = BuildConfig(model_path=source, model_name=class_name)
+    build(config)
+    (tmp_path / "result.csv").write_text("unrelated output")
+    build(config)
+    assert len(_messages(caplog, "Reused")) == 1
+
+    source.write_text(MODEL.format(name="Foo", k=2) + MODEL.format(name="Bar", k=2))
+    changed = build(config)
+
+    assert len(_messages(caplog, "Built")) == 2
+    assert changed.simulate(RunSettings()).iloc[-1]["x"] == pytest.approx(2.0)
+
+
 def _build_in_process(model: str, work: str, results: "multiprocessing.Queue[tuple[str, str]]") -> None:
     os.environ["MTOOLS_WORK_DIR"] = work
     results.put((str(build(BuildConfig(model_path=Path(model), model_name="A")).directory), "ok"))

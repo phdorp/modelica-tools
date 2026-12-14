@@ -67,10 +67,18 @@ class Experiment:
 
 @dataclass(frozen=True)
 class LoadedLibrary:
-    """A top-level class loaded during the build and the directory it came from."""
+    """A top-level class loaded during the build and where it came from.
+
+    Attributes:
+        name: The class name.
+        path: The directory OMC loaded it from.
+        file: The file that holds it, for a library of one file; ``None`` for one that is
+            the whole directory, with a ``package.mo``.
+    """
 
     name: str
     path: Path
+    file: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -196,6 +204,13 @@ def build_script(
         lines += _build_model(model, file_name_prefix)
     # Only now: translating loads the libraries that the model names without a ``uses``.
     lines += _data("loaded_libraries", "getLoadedLibraries();")
+    # That only gives directories; the source files tell what in one of them is the library.
+    lines += ["mtoolsLibraries := getLoadedLibraries();"]
+    lines += _data(
+        "library_files",
+        "for mtoolsIndex in 1:size(mtoolsLibraries, 1) loop"
+        ' print(getSourceFile(stringTypeName(mtoolsLibraries[mtoolsIndex, 1])) + "\\n"); end for;',
+    )
     lines += [_errors(Stage.LOADED_LIBRARIES)]
     return "\n".join(lines) + "\n"
 
@@ -271,7 +286,7 @@ def parse_output(stdout: str) -> ScriptOutput:
 
     return ScriptOutput(
         diagnostics=errors,
-        loaded_libraries=_loaded_libraries(data.get("loaded_libraries", "")),
+        loaded_libraries=_loaded_libraries(data.get("loaded_libraries", ""), data.get("library_files", "")),
         experiment=_experiment(data) if "simulation_options" in data else None,
         instances=instances,
         instance_failures="\n".join(failures),
@@ -417,9 +432,16 @@ def _unquote(literal: str) -> str:
     return re.sub(r"\\(.)", r"\1", literal)
 
 
-def _loaded_libraries(text: str) -> tuple[LoadedLibrary, ...]:
+def _loaded_libraries(text: str, files: str) -> tuple[LoadedLibrary, ...]:
+    """The libraries of ``getLoadedLibraries()`` output ``text``, with a source file per line of ``files``."""
     strings = [_unquote(match) for match in _QUOTED.findall(text)]
-    return tuple(LoadedLibrary(name, Path(path)) for name, path in zip(strings[::2], strings[1::2]))
+    sources = files.splitlines()
+    libraries = []
+    for index, (name, path) in enumerate(zip(strings[::2], strings[1::2])):
+        source = Path(sources[index]) if index < len(sources) and sources[index] else None
+        single = None if source is None or source.name in ("package.mo", "package.moc") else source
+        libraries.append(LoadedLibrary(name, Path(path), single))
+    return tuple(libraries)
 
 
 def _experiment(data: Mapping[str, str]) -> Experiment:

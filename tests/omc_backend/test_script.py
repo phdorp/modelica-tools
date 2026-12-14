@@ -110,6 +110,11 @@ true
 @@mtools:begin data loaded_libraries
 {{"Modelica", "/root/.openmodelica/libraries/Modelica 4.1.0"}, {"M", "/tmp/src"}}
 @@mtools:end
+@@mtools:begin data library_files
+/root/.openmodelica/libraries/Modelica 4.1.0/package.mo
+/tmp/src/models.mo
+
+@@mtools:end
 @@mtools:begin errors 15
 
 @@mtools:end
@@ -155,7 +160,7 @@ def test_parse_reads_the_loaded_libraries():
 
     assert output.loaded_libraries == (
         LoadedLibrary("Modelica", Path("/root/.openmodelica/libraries/Modelica 4.1.0")),
-        LoadedLibrary("M", Path("/tmp/src")),
+        LoadedLibrary("M", Path("/tmp/src"), Path("/tmp/src/models.mo")),
     )
 
 

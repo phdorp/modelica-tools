@@ -384,13 +384,28 @@ def test_only_installed_libraries_are_identified_by_name_and_path(
     assert (cache.library_hashes(config(tmp_path), loaded) == before) is (directory != "elsewhere")
 
 
+def test_a_library_of_one_file_is_hashed_without_the_files_around_it(tmp_path: Path):
+    libraries = tmp_path / "libs"
+    libraries.mkdir()
+    (libraries / "Lib.mo").write_text("package Lib end Lib;")
+    loaded = (LoadedLibrary("Lib", libraries, libraries / "Lib.mo"),)
+    before = cache.library_hashes(config(tmp_path), loaded)
+
+    (libraries / "Lib 1.0.mo").write_text("package Lib end Lib;")  # another version, not loaded
+    (libraries / "data.txt").write_text("unrelated")
+    assert cache.library_hashes(config(tmp_path), loaded) == before
+
+    (libraries / "Lib.mo").write_text("package Lib constant Real c = 1; end Lib;")
+    assert cache.library_hashes(config(tmp_path), loaded) != before
+
+
 def _checkout(root: Path, in_package: bool) -> tuple[BuildConfig, LoadedLibrary]:
     """A model as OMC loads it: a package by its directory, a single file by the file's directory."""
     if in_package:
         return BuildConfig(model_path=_package(root), model_name="Pkg.M"), LoadedLibrary("Pkg", root / "Pkg")
     root.mkdir(parents=True)
     (root / "A.mo").write_text("model A end A;")
-    return BuildConfig(model_path=root / "A.mo", model_name="A"), LoadedLibrary("A", root)
+    return BuildConfig(model_path=root / "A.mo", model_name="A"), LoadedLibrary("A", root, root / "A.mo")
 
 
 @pytest.mark.parametrize("in_package", [False, True], ids=["single-file", "package"])

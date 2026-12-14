@@ -209,25 +209,24 @@ def _template_hash(sample: BuildConfig) -> str:
 def library_hashes(config: BuildConfig, loaded: Iterable[LoadedLibrary]) -> tuple[str, ...]:
     """Return the input hash of each loaded library.
 
-    A library installed in OMC's own library directory or the package manager's is
-    identified by name and path, which carries its version, so that a lookup stays cheap.
-    Any other is hashed by content: the model's, an ``extra_sources`` entry's or a
-    ``directory`` library's files, or else the library's own package directory or files.
+    A library that comes from the model's, an ``extra_sources`` entry's or a ``directory``
+    library's files is hashed by the content of those. One installed in OMC's own library
+    directory or the package manager's is identified by name and path, which carries its
+    version, so that a lookup stays cheap. Any other is hashed by the content of its own
+    package directory or file, never of the directory around a file.
     """
     roots = _tracked_roots(config)
     installed = [directory.resolve() for directory in omc_info().library_directories]
     hashes = []
     for library in loaded:
-        path = library.path.absolute()
-        files = [root for root in roots if root == path or root in path.parents or path in root.parents]
-        # A root that only lies below ``path`` (a single source file) need not be this library.
-        tracked = any(root == path or root in path.parents for root in files)
-        if not tracked and not any(_is_within(path.resolve(), directory) for directory in installed):
-            files += [file for file in _library_files(path, library.name) if file not in files]
-        if files:
-            hashes.append("content:" + ",".join(hash_path(file) for file in files))
+        own = (library.file or library.path).absolute()  # the file, or the package's directory
+        covering = [root for root in roots if _is_within(own, root)]
+        if covering:
+            hashes.append("content:" + ",".join(hash_path(root) for root in covering))
+        elif any(_is_within(own.resolve(), directory) for directory in installed):
+            hashes.append(f"installed:{library.name}:{own}")
         else:
-            hashes.append(f"installed:{library.name}:{path}")
+            hashes.append("content:" + hash_path(own))
     return tuple(hashes)
 
 
@@ -247,7 +246,10 @@ def load_record(directory: Path) -> BuildRecord | None:
         data = json.loads((directory / RECORD_NAME).read_text())
         return BuildRecord(
             experiment=Experiment(**data["experiment"]),
-            loaded_libraries=tuple(LoadedLibrary(item["name"], Path(item["path"])) for item in data["loaded_libraries"]),
+            loaded_libraries=tuple(
+                LoadedLibrary(item["name"], Path(item["path"]), Path(item["file"]) if item.get("file") else None)
+                for item in data["loaded_libraries"]
+            ),
             hashes=tuple(data["hashes"]),
             roots=tuple(Path(root) for root in data.get("roots", ())),
         )
@@ -304,15 +306,6 @@ def _remove(directory: Path) -> None:
     shutil.rmtree(trash, ignore_errors=True)
 
 
-def _library_files(path: Path, name: str) -> list[Path]:
-    """What holds the library ``name`` that OMC loaded from the directory ``path``: a package's
-    own directory, or the files named after it in a directory of libraries."""
-    if (path / "package.mo").is_file():
-        return [path]
-    files = [file for file in path.glob("*.mo") if file.stem == name or file.stem.startswith(f"{name} ")]
-    return sorted(files) or [path]
-
-
 def _is_within(path: Path, directory: Path) -> bool:
     return path == directory or directory in path.parents
 
@@ -334,17 +327,21 @@ def _relocate(
     """
     if len(built_roots) != len(roots):
         return list(loaded)
+
+    def moved(path: Path) -> Path:
+        for built_root, root in zip(built_roots, roots):
+            if _is_within(path, built_root):
+                return root / path.relative_to(built_root)
+            if path in built_root.parents:
+                return root.parents[built_root.parents.index(path)]
+        return path
+
     relocated = []
     for library in loaded:
-        path = library.path.absolute()
-        for built_root, root in zip(built_roots, roots):
-            if path == built_root or built_root in path.parents:
-                path = root / path.relative_to(built_root)
-                break
-            if path in built_root.parents:
-                path = root.parents[built_root.parents.index(path)]
-                break
-        relocated.append(LoadedLibrary(library.name, path))
+        path, file = moved(library.path.absolute()), library.file
+        if file is not None:  # a source file that is a root itself may have another name there
+            file = moved(file.absolute()) if file.absolute() in built_roots else path / file.name
+        relocated.append(LoadedLibrary(library.name, path, file))
     return relocated
 
 
