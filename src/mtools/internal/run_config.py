@@ -147,6 +147,7 @@ def _unknown_keys(node: Any, path: str) -> Iterator[tuple[str, str]]:
     to does not matter. A node without a config type (a mapping such as
     ``build.omc_flags``) holds data, so any key is allowed in it.
     """
+    children: list[tuple[Any, str]]
     if isinstance(node, ListConfig):
         children = [(index, f"{path}[{index}]") for index in range(len(node))]
     elif isinstance(node, DictConfig):
