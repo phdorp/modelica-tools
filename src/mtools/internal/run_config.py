@@ -85,7 +85,7 @@ def _reject_unknown_keys(config: DictConfig, build: Any) -> None:
     if not problems:
         return
     if isinstance(build, session_config.FmuFile):
-        model_name = str(build.model_name or Path(str(build.fmu_path)).stem)
+        model_name = _fmu_model_name(build.model_name, build.fmu_path)
     else:
         model_name = str(getattr(build, "model_name", ""))
     raise ConfigError(_HEADER.format(model_name), model_name=model_name, diagnostics="\n".join(problems))
@@ -190,10 +190,10 @@ def validate_fmu_file(run: session_config.SimulationRun) -> tuple[FmuFileConfig,
     if not isinstance(build, session_config.FmuFile):
         raise TypeError(f"validate_fmu_file takes a run of an FmuFile, got {type(build).__name__}")
     if isinstance(build.fmu_path, (str, os.PathLike)):
-        model_name = build.model_name or Path(build.fmu_path).stem
+        model_name = _fmu_model_name(build.model_name, build.fmu_path)
         description, problems = read_file(Path(build.fmu_path))
     else:
-        model_name = build.model_name or ""
+        model_name = _fmu_model_name(build.model_name, build.fmu_path)
         description, problems = None, [f"build.fmu_path: expected a path, got {build.fmu_path!r}"]
     problems.extend(_settings_problems(settings))
     if build.fmu_type is not None and build.fmu_type not in FMU_TYPES:
@@ -216,6 +216,14 @@ def validate_fmu_file(run: session_config.SimulationRun) -> tuple[FmuFileConfig,
         description=description,
     )
     return fmu_config, _run_settings(settings)
+
+
+def _fmu_model_name(model_name: Any, fmu_path: Any) -> str:
+    """The name that errors about a given FMU's config go by: ``model_name`` if set,
+    otherwise the FMU file's stem. ``fmu_path`` need not be valid yet."""
+    if model_name:
+        return str(model_name)
+    return Path(fmu_path).stem if isinstance(fmu_path, (str, os.PathLike)) else ""
 
 
 def _run_settings(settings: session_config.RunSettings) -> backend.RunSettings:
