@@ -1,6 +1,9 @@
 """A failed FMU run returns the rows recorded before it failed, shaped like a full result."""
 
+import subprocess
+import time
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pytest
@@ -22,10 +25,41 @@ def test_partial_result_after_an_fmu_error():
     assert list(partial.columns) == list(full.columns) and (partial.dtypes == full.dtypes).all()
 
 
-def test_partial_result_after_a_timeout():
+def _expire_the_time_limit_at_the_hang(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Expire the time limit of an FMU run once its model starts to hang, not after wall time.
+
+    The limit also covers the child's startup, which on a loaded machine can take longer
+    than any short limit. ``Hang`` and ``SlowThenHang`` create the file ``spinning`` in the
+    run directory before they loop forever. Return the list the run's limit is added to.
+    """
+    communicate = subprocess.Popen.communicate
+    limits: list[float] = []
+
+    def expiring(
+        process: subprocess.Popen[str], input: str | None = None, timeout: float | None = None
+    ) -> tuple[str, str]:
+        command = cast(list[str], process.args)
+        if timeout is not None and child.__name__ in command:
+            limits.append(timeout)
+            spinning = Path(command[-1]) / "spinning"
+            give_up = time.monotonic() + 120  # a model that never hangs fails the test, not hangs it
+            while not spinning.exists() and process.poll() is None and time.monotonic() < give_up:
+                time.sleep(0.05)
+            timeout = 0
+        return communicate(process, input, timeout)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", expiring)
+    return limits
+
+
+def test_partial_result_after_a_timeout(monkeypatch):
+    # `SlowThenHang` sleeps 1.5 s in all before it hangs, more than the `save_every` interval, so the
+    # child has saved rows by then.
     simulate_exported("FmuTests.SlowThenHang", stop_time=0.105)  # export first, outside the timed run
-    with pytest.raises(SimulationTimeout) as error:
+    limits = _expire_the_time_limit_at_the_hang(monkeypatch)
+    with pytest.raises(SimulationTimeout, match=r"timed out after 6 s") as error:
         simulate_exported("FmuTests.SlowThenHang", timeout=6)
+    assert limits == [6]
     partial = error.value.partial_result
     assert partial is not None and partial["time"].iloc[-1] <= 0.51
 
@@ -40,8 +74,10 @@ def test_no_partial_result_when_a_hang_is_killed_before_the_first_save(monkeypat
     # not killed early for a reason the test would not notice.
     monkeypatch.setenv("MTOOLS_KEEP_RUNS", "1")
     simulate_exported("FmuTests.Hang", stop_time=0.1)  # export first, outside the timed run
+    limits = _expire_the_time_limit_at_the_hang(monkeypatch)
     with pytest.raises(SimulationTimeout, match=r"^Simulation of 'FmuTests.Hang' timed out after 3 s") as error:
         simulate_exported("FmuTests.Hang", timeout=3)
+    assert limits == [3]
     directory = Path(error.value.diagnostics.splitlines()[-1].removeprefix("Run directory: "))
     assert (directory / "spinning").exists()
     assert not (directory / child.PARTIAL_FILE_NAME).exists()
