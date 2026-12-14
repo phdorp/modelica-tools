@@ -8,14 +8,18 @@ building, and maps them onto the backend's own frozen config types.
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import numbers
 import os
+import re
 import shutil
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
 import hydra_zen
+from hydra.errors import InstantiationException
+from hydra.utils import get_object
 from omegaconf import DictConfig, ListConfig, OmegaConf
 from omegaconf.errors import OmegaConfBaseException
 
@@ -38,6 +42,8 @@ _HYDRA_KEYS = frozenset({"_args_", "_convert_", "_partial_", "_recursive_"})
 #: against the model, and ``hydra`` is Hydra's own config.
 _UNCHECKED = frozenset({"settings.parameters", "hydra"})
 
+_UNEXPECTED_KEYWORD = re.compile(r"got an unexpected keyword argument '([^']+)'")
+
 _CMAKE_MISSING = (
     "build.fmu: no 'cmake' on PATH, which OMC's FMU export needs;"
     " run under 'uv run' or activate the venv that has modelica-tools[fmu]"
@@ -49,7 +55,8 @@ def instantiate(config: session_config.SimulationRun | DictConfig) -> session_co
 
     Raises:
         ConfigError: A value is missing or does not fit its field's type, or a composed
-            config has a key that its config type does not declare.
+            config has a key that its config type does not declare or its ``_target_``
+            does not take.
     """
     if isinstance(config, session_config.SimulationRun):
         return config
@@ -61,6 +68,18 @@ def instantiate(config: session_config.SimulationRun | DictConfig) -> session_co
             _HEADER.format(model_name),
             model_name=str(model_name),
             diagnostics=f"{error.full_key}: {error.msg}",  # type: ignore[attr-defined]
+        ) from None
+    except InstantiationException as error:
+        if not isinstance(config, DictConfig) or (key := _rejected_key(config, error)) is None:
+            raise
+        model_name = _fmu_model_name(
+            OmegaConf.select(config, "build.model_name", throw_on_missing=False),
+            OmegaConf.select(config, "build.fmu_path", throw_on_missing=False),
+        )
+        raise ConfigError(
+            _HEADER.format(model_name),
+            model_name=model_name,
+            diagnostics=f"{key}: the _target_ takes no such argument",
         ) from None
     # A hydra-zen config class or instance has no keys beyond its fields.
     if isinstance(config, DictConfig):
@@ -89,6 +108,34 @@ def _reject_unknown_keys(config: DictConfig, build: Any) -> None:
     else:
         model_name = str(getattr(build, "model_name", ""))
     raise ConfigError(_HEADER.format(model_name), model_name=model_name, diagnostics="\n".join(problems))
+
+
+def _rejected_key(config: DictConfig, error: InstantiationException) -> str | None:
+    """The full key in ``config`` that a ``_target_`` rejected as a keyword argument, if
+    that is what ``error`` reports.
+
+    A ``TypeError`` raised inside the target can report the same, so the key must also be
+    one that the node passes on and the target's signature cannot take.
+    """
+    cause = error.__cause__
+    match = _UNEXPECTED_KEYWORD.search(str(cause)) if isinstance(cause, TypeError) else None
+    # Hydra reports the failing node only in the message; the top level has no full key.
+    path = str(error).partition("\nfull_key: ")[2]
+    node = OmegaConf.select(config, path) if path else config
+    if match is None or not isinstance(node, DictConfig) or match[1] not in node:
+        return None
+    try:
+        # With ``zen_meta`` or ``zen_wrappers``, ``_target_`` is hydra-zen's own function.
+        target = get_object(node.get("_zen_target", node.get("_target_")))
+        parameters = inspect.signature(target).parameters.values()
+    except (ImportError, TypeError, ValueError):
+        return None
+    for parameter in parameters:
+        if parameter.kind is parameter.VAR_KEYWORD:
+            return None
+        if parameter.name == match[1] and parameter.kind is not parameter.POSITIONAL_ONLY:
+            return None
+    return f"{path}.{match[1]}" if path else match[1]
 
 
 def _unknown_keys(node: Any, path: str) -> Iterator[tuple[str, str]]:

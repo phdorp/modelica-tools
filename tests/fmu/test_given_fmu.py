@@ -218,6 +218,16 @@ def test_an_underscored_unknown_build_key_of_a_given_fmu_is_a_config_error():
     assert raised.value.diagnostics == "build._target: FmuFile has no such key"
 
 
+def test_a_stray_key_of_a_built_fmu_file_is_a_config_error():
+    config = OmegaConf.structured(_run_config(hydra_zen.builds(FmuFile, fmu_path=reference_fmu("Dahlquist"))))
+    OmegaConf.update(config, "build.target", "Cpp", force_add=True)
+
+    with pytest.raises(ConfigError, match="^Invalid config for 'Dahlquist':\n") as raised:
+        sim_tools.simulate(config)
+
+    assert raised.value.diagnostics == "build.target: the _target_ takes no such argument"
+
+
 def test_run_directory_is_removed_and_kept_with_keep_runs(monkeypatch, tmp_path):
     monkeypatch.setenv(WORK_DIR_VARIABLE, str(tmp_path))
 

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import hydra_zen
 import pytest
+from hydra.errors import InstantiationException
 from hydra_zen import MISSING
 from models.kinematic_vehicle import (MODEL_PATH, build_default,
                                       settings_default, vehicle_default)
@@ -138,3 +139,77 @@ def test_sweep_jobs_are_checked(tmp_path: Path):
             sweep_dir=tmp_path,
             registry=registry,
         )
+
+
+def _compose_structured(build, *overrides: str) -> DictConfig:
+    """A composed run whose ``build`` node is ``build``, with ``overrides`` added as ``+key=value``."""
+    composed = OmegaConf.structured(
+        hydra_zen.make_config(build=build, settings=settings_default, output_format="mat")
+    )
+    for override in overrides:
+        key, value = override.split("=")
+        OmegaConf.update(composed, key, value, force_add=True)
+    return composed
+
+
+def _build_target(**kwargs):
+    return hydra_zen.builds(Build, model_path=MODEL_PATH, model_name="KinematicVehicle", **kwargs)
+
+
+def _wrapper(target):
+    return target
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(_build_target(), id="builds"),
+        pytest.param(_build_target(zen_meta={"helper": 1}), id="zen_meta"),
+        pytest.param(_build_target(zen_wrappers=_wrapper), id="zen_wrappers"),
+    ],
+)
+def test_a_stray_key_of_a_target_is_a_config_error(build):
+    with pytest.raises(ConfigError, match="^Invalid config for 'KinematicVehicle':\n") as raised:
+        simulate(_compose_structured(build, "build.nonsense=1"))
+
+    assert raised.value.diagnostics == "build.nonsense: the _target_ takes no such argument"
+
+
+def test_a_stray_top_level_key_of_a_target_is_a_config_error():
+    config = OmegaConf.structured(hydra_zen.builds(SimulationRun, build=build_default, settings=settings_default))
+    OmegaConf.update(config, "nonsense", 1, force_add=True)
+
+    with pytest.raises(ConfigError) as raised:
+        simulate(config)
+
+    assert raised.value.diagnostics == "nonsense: the _target_ takes no such argument"
+
+
+def _rejects_its_own_keyword(**kwargs):
+    return Library(**kwargs)
+
+
+def _passes_an_unknown_keyword_on(model_name: str = "KinematicVehicle"):
+    return Build(model_path=MODEL_PATH, model_name=model_name, model=1)  # type: ignore[call-arg]
+
+
+def _passes_its_own_argument_on(model: str = "KinematicVehicle"):
+    return Build(model_path=MODEL_PATH, model_name=model, model=model)  # type: ignore[call-arg]
+
+
+def _fails_otherwise(**kwargs):
+    raise TypeError("unsupported operand")
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(hydra_zen.builds(_passes_an_unknown_keyword_on), id="inside-the-factory"),
+        pytest.param(hydra_zen.builds(_passes_its_own_argument_on, model="x"), id="inside-with-a-config-key"),
+        pytest.param(hydra_zen.builds(_rejects_its_own_keyword, unknown=1), id="var-keyword"),
+        pytest.param(hydra_zen.builds(_fails_otherwise), id="other-type-error"),
+    ],
+)
+def test_other_errors_of_a_target_reach_the_caller(build):
+    with pytest.raises(InstantiationException):
+        simulate(_compose_structured(build))
