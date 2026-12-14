@@ -351,15 +351,15 @@ def _variant_of_model(name: str, model_name: str, modifiers: str) -> list[str]:
     that a variant takes no OMC process besides its build. Like a build of the model, this
     ignores an annotation the model only inherits.
     """
-    # typeNameString gives "{<expression>}", or "{}" without the annotation. The markers tie
-    # the two replacements to its ends, whatever the expression holds.
-    printed = '"<mtools>" + typeNameString(mtoolsOptions) + "</mtools>"'
-    expression = f'stringReplace(stringReplace({printed}, "<mtools>{{", ""), "}}</mtools>", "")'
+    # typeNameString gives "{<expression>}", or "{}" without the annotation. OMC's scripting has
+    # no substring, so a group of the regex takes what is between the braces, whatever it holds.
+    split = '(mtoolsMatches, mtoolsGroups) := regex(typeNameString(mtoolsOptions), "^[{](.*)[}]$", 2);'
     annotation = f'{_string(_OPTIONS_ANNOTATION)} + mtoolsAnnotation + ");"'
     model = f'{_string(_extends(name, model_name, modifiers))} + mtoolsAnnotation + {_string(f" end {name};")}'
     return [
         f"mtoolsOptions := getNamedAnnotation({model_name}, __OpenModelica_commandLineOptions);",
-        f"mtoolsAnnotation := {expression};",
+        split,
+        "mtoolsAnnotation := mtoolsGroups[2];",
         f'if mtoolsAnnotation <> "" then mtoolsAnnotation := {annotation}; end if;',
         *_checked(f"ok := loadString({model});", Stage.LOAD_SOURCES),
     ]

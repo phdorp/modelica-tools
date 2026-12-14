@@ -285,7 +285,11 @@ def test_a_plain_variant_takes_one_omc_process_as_a_plain_build_does(omc_runs: C
         assert omc_runs() == ["build.mos", "build.mos"]
 
 
-@pytest.mark.parametrize("model_name", ["Composition.Flags", "Composition.BracedFlags"], ids=["escapes", "braces"])
+@pytest.mark.parametrize(
+    "model_name",
+    ["Composition.Flags", "Composition.BracedFlags", "Composition.MarkedFlags"],
+    ids=["escapes", "braces", "markers"],
+)
 def test_a_plain_variant_carries_the_models_compiler_options_unchanged(
     model_name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -300,6 +300,11 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     annotation (__OpenModelica_commandLineOptions = "-d=evaluateAllParameters --zeroMQFileSuffix={\"}\\{");
   end BracedFlags;
 
+  model MarkedFlags "Compiler options holding the texts that could delimit a printed expression"
+    parameter Real p = 2;
+    annotation (__OpenModelica_commandLineOptions = "-d=evaluateAllParameters --zeroMQFileSuffix=<mtools>{x}</mtools>");
+  end MarkedFlags;
+
   model InheritedFlags "Inherits an annotation with compiler options, which OMC doesn't apply"
     extends Flags;
   end InheritedFlags;
