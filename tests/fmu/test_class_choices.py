@@ -67,6 +67,17 @@ def test_an_exported_composition_records_the_models_solver_annotation() -> None:
         assert built.experiment.solver == "euler"
 
 
+@pytest.mark.parametrize("parameters", [{}, {"h": {"c": {"n": 3}}}], ids=["plain", "variant"])
+@pytest.mark.parametrize("model_name", ["Composition.Extras.Timed", "Composition.Derived.Timed"], ids=["own", "inherited"])
+def test_an_exported_composition_runs_over_the_models_experiment(model_name: str, parameters: Any) -> None:
+    run = SimulationRun(
+        build=Build(model_path=MODEL, model_name=model_name, class_choices={"h.c": "Composition.Three"}, fmu=FmuExport()),
+        settings=RunSettings(parameters=parameters),
+    )
+    times = sim_tools.simulate(run)[model_name]["time"]
+    assert sorted(set(times.round(9))) == [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+
+
 def test_a_class_choice_that_names_no_slot_is_a_config_error_of_the_export() -> None:
     with pytest.raises(ConfigError) as raised:
         _last_row("Composition.Top", {"h.nope": "Composition.Two"})

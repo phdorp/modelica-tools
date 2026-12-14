@@ -78,7 +78,7 @@ A third-party FMU names its variables its own way. `name_map` maps `{experiment 
 
 Time range, interval, tolerance, solver, variable filter and timeout mean what they mean for native runs, with these differences. Every value is checked before the run, and a `ConfigError` names the config path.
 
-- **Defaults.** Unset `start_time`, `stop_time`, `interval` and `tolerance` come from the FMU's `DefaultExperiment`. A missing field takes OMC's default: start 0, stop 1, interval (stop - start)/500, tolerance 1e-6. `interval` must be greater than 0.
+- **Defaults.** Unset `start_time`, `stop_time`, `interval` and `tolerance` come from the FMU's `DefaultExperiment`. A missing field takes OMC's default: start 0, stop 1, interval (stop - start)/500, tolerance 1e-6. `interval` must be greater than 0. One exception: the FMU exported with `build.class_choices` for a model named through inheritance (`B.M` where `package B extends A`) has only OMC's defaults in its `DefaultExperiment`, so mtools takes these four values from the model's `experiment` annotation instead.
 - **Solver, Model Exchange.** `"cvode"` (the default) or `"euler"`, in lower case. Any other name is a `ConfigError`. For an exported FMU, `settings.solver` is the FMPy solver on both targets, and the model's `__OpenModelica_simulationFlags` isn't consulted. Euler steps once per output interval.
 - **Solver, Co-Simulation.** The FMU's built-in solver runs. An explicit `solver` is ignored with a WARNING. `tolerance` is passed to the FMU, which OMC's Co-Simulation FMUs ignore.
 - **Interval, Co-Simulation.** If the interval doesn't divide `stop_time - start_time` and the FMU can't vary its communication step (`canHandleVariableCommunicationStepSize`), it's a `ConfigError`.

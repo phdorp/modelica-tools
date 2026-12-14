@@ -153,7 +153,7 @@ def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) ->
     if workdir.no_cache():
         composed = _composition(config)  # first: a failed inspection then leaves no run directory
         directory = workdir.new_run_directory("build-")
-        result = _make(config, directory, build_values, *composed)
+        result = _make(config, directory, build_values, composed)
         logger.info("Built '%s' without cache in %s", config.model_name, directory)
         return replace(result, owned=True)
 
@@ -161,14 +161,14 @@ def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) ->
     hit = cache.lookup(key, config)
     if hit is None:
         composed = _composition(config)
-        result = _make(config, workdir.new_tmp_directory(), build_values, *composed)
+        result = _make(config, workdir.new_tmp_directory(), build_values, composed)
         directory, published = cache.publish(result.directory, key)
         if published:
             logger.info("Built '%s' (cache key %s)", config.model_name, key[:12])
             return replace(result, directory=directory)
         hit = cache.lookup(key, config)
         if hit is None:  # removed again meanwhile; keep this build's data uncached
-            return _make(config, workdir.new_run_directory("build-"), build_values, *composed)
+            return _make(config, workdir.new_run_directory("build-"), build_values, composed)
     directory, record = hit
     logger.info("Reused cached build of '%s' (cache key %s)", config.model_name, key[:12])
     return Build(
@@ -182,13 +182,28 @@ def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) ->
     )
 
 
-def _composition(config: BuildConfig) -> tuple[Mapping[str, ResolvedSlot], str | None]:
-    """The resolved class choices of ``config`` and the model's compiler options, which the
-    composed build repeats; inspects the model only when it has class choices."""
-    return _inspect(config) if config.class_choices else ({}, None)
+@dataclass(frozen=True)
+class _Composition:
+    """What a composed build needs from the inspection of the model; empty for a plain build.
+
+    Attributes:
+        slots: The resolved class choices.
+        command_line_options: The model's compiler options, which the composed build repeats.
+        declaring_class: The name of the class that declares the model, if it is named
+            through inheritance.
+    """
+
+    slots: Mapping[str, ResolvedSlot] = field(default_factory=dict)
+    command_line_options: str | None = None
+    declaring_class: str | None = None
 
 
-def _inspect(config: BuildConfig) -> tuple[Mapping[str, ResolvedSlot], str | None]:
+def _composition(config: BuildConfig) -> _Composition:
+    """Inspect the model, only when ``config`` has class choices."""
+    return _inspect(config) if config.class_choices else _Composition()
+
+
+def _inspect(config: BuildConfig) -> _Composition:
     """Resolve ``config.class_choices`` against the instance trees OMC prints for them.
 
     One OMC process prints the trees of the model and the chosen classes. A further one
@@ -215,7 +230,9 @@ def _inspect(config: BuildConfig) -> tuple[Mapping[str, ResolvedSlot], str | Non
             model_name=config.model_name,
             diagnostics="\n".join(problems.values()),
         )
-    return slots, output.command_line_options
+    declared = str((instances[config.model_name] or {}).get("name", config.model_name))
+    declaring_class = None if declared == config.model_name.lstrip(".") else declared
+    return _Composition(slots, output.command_line_options, declaring_class)
 
 
 def _resolve_composed(
@@ -261,7 +278,7 @@ def _fail_without_instance(config: BuildConfig) -> NoReturn:
         CompileError: The plain build failed to compile.
     """
     directory = workdir.new_tmp_directory()
-    _make(config, directory, None, {}, None)  # deletes the directory when it fails
+    _make(config, directory, None, _Composition())  # deletes the directory when it fails
     workdir.discard(directory)
     source = Path(config.model_path).absolute()
     raise TranslationError(
@@ -297,12 +314,11 @@ def _make(
     config: BuildConfig,
     directory: Path,
     build_values: Mapping[str, str] | None,
-    slots: Mapping[str, ResolvedSlot],
-    command_line_options: str | None,
+    composed: _Composition,
 ) -> Build:
     """Run OMC in ``directory``; delete the directory if the build fails."""
     try:
-        return _run_omc(config, directory, build_values, slots, command_line_options)
+        return _run_omc(config, directory, build_values, composed)
     except BaseException:
         workdir.discard(directory)
         raise
@@ -312,29 +328,38 @@ def _run_omc(
     config: BuildConfig,
     directory: Path,
     build_values: Mapping[str, str] | None,
-    slots: Mapping[str, ResolvedSlot],
-    command_line_options: str | None,
+    composed: _Composition,
 ) -> Build:
     script = directory / SCRIPT_NAME
-    script.write_text(build_script(config, FILE_NAME_PREFIX, build_values, slots, command_line_options))
+    script.write_text(
+        build_script(
+            config,
+            FILE_NAME_PREFIX,
+            build_values,
+            composed.slots,
+            composed.command_line_options,
+            composed.declaring_class,
+        )
+    )
     logger.debug("Building '%s' in %s", config.model_name, directory)
 
     completed = _run_script(directory, SCRIPT_NAME)
     output = parse_output(completed.stdout)
     if completed.returncode != 0 or output.experiment is None:
         raise _script_error(config, completed, completed.stdout, output, directory)
+    experiment = replace(output.experiment, from_declaring_class=composed.declaring_class is not None)
     stage_text = _stage_text(output)
     _log_build_diagnostics(config.model_name, stage_text)
 
     if _is_cpp_export(config):
         _extract_init_xml(config, directory)
-    cache.save_record(directory, cache.new_record(config, output.experiment, output.loaded_libraries))
+    cache.save_record(directory, cache.new_record(config, experiment, output.loaded_libraries))
     return Build(
         config=config,
         directory=directory,
         file_name_prefix=FILE_NAME_PREFIX,
         variables=read_variables(directory / f"{FILE_NAME_PREFIX}_init.xml"),
-        experiment=output.experiment,
+        experiment=experiment,
         loaded_libraries=output.loaded_libraries,
         build_values=dict(build_values or {}),
     )

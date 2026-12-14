@@ -65,6 +65,15 @@ def simulate_export(build: Build, settings: RunSettings) -> pd.DataFrame:
     if build.config.fmu is None:
         raise ValueError(f"The build of '{build.model_name}' exported no FMU")
     description = read_description(build.fmu_path)
+    experiment = build.experiment
+    if experiment.from_declaring_class:  # the FMU's DefaultExperiment is only OMC's defaults
+        description = replace(
+            description,
+            start_time=experiment.start_time,
+            stop_time=experiment.stop_time,
+            interval=experiment.interval,
+            tolerance=experiment.tolerance,
+        )
     run = resolve(
         description,
         settings,

@@ -101,6 +101,11 @@ package Composition "Models for build.class_choices: every kind of replaceable s
       annotation (__OpenModelica_simulationFlags(s = "euler"));
     end Stepped;
 
+    model Timed "Names its experiment, and is also reached through inheritance"
+      Holder h;
+      annotation (experiment(StartTime = 0.5, StopTime = 2, Interval = 0.25, Tolerance = 1e-4));
+    end Timed;
+
     model Faulty "Exists, but OMC can't instantiate it"
       extends Composition.Nowhere;
     end Faulty;

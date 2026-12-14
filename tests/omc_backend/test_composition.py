@@ -281,6 +281,20 @@ def test_a_composed_build_keeps_the_models_solver_annotation(
     assert _last(composed)["h.cy"] == expected
 
 
+@pytest.mark.parametrize("build_values", [None, {"h.c.n": "3"}], ids=["plain", "variant"])
+@pytest.mark.parametrize("model_name", ["Composition.Extras.Timed", "Composition.Derived.Timed"], ids=["own", "inherited"])
+def test_a_composed_build_keeps_the_models_experiment_annotation(
+    model_name: str, build_values: dict[str, str] | None
+) -> None:
+    config = BuildConfig(model_path=MODEL, model_name=model_name, class_choices={"h.c": "Composition.Three"})
+    composed = build(config, build_values)
+    experiment = composed.experiment
+    assert (experiment.start_time, experiment.stop_time, experiment.interval) == (0.5, 2.0, 0.25)
+    assert experiment.tolerance == 1e-4
+    times = composed.simulate(RunSettings())["time"]
+    assert sorted(set(times.round(9))) == [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+
+
 def test_a_chosen_class_is_not_shadowed_by_a_local_name() -> None:
     last = _last(_composed({"c": "Alt.Impl", "M": "Alt.Impl"}, model_name="Composition.Shadow"))
     assert (last["c.y"], last["m.y"]) == (8.0, 8.0)

@@ -225,8 +225,8 @@ def test_backend_version_follows_the_plain_variant_script(monkeypatch: pytest.Mo
     version = cache.backend_version()
     original = cache.build_script
 
-    def changed(config, prefix, build_values=None, slots=None, command_line_options=None):
-        script = original(config, prefix, build_values, slots, command_line_options)
+    def changed(config, prefix, build_values=None, slots=None, command_line_options=None, *rest):
+        script = original(config, prefix, build_values, slots, command_line_options, *rest)
         return script + "// changed\n" if build_values and not slots else script
 
     cache.backend_version.cache_clear()

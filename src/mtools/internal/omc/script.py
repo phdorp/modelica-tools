@@ -60,6 +60,9 @@ class Experiment:
     interval: float
     tolerance: float
     solver: str
+    #: Whether it is read from the class that declares a model named through inheritance:
+    #: OMC's translation then drops it, so an exported FMU doesn't have it.
+    from_declaring_class: bool = False
 
 
 @dataclass(frozen=True)
@@ -145,6 +148,7 @@ def build_script(
     build_values: Mapping[str, str] | None = None,
     slots: Mapping[str, ResolvedSlot] | None = None,
     command_line_options: str | None = None,
+    declaring_class: str | None = None,
 ) -> str:
     """Return the ``.mos`` script that builds ``config`` in the current directory.
 
@@ -160,6 +164,8 @@ def build_script(
         command_line_options: The model's ``__OpenModelica_commandLineOptions`` expression,
             given with ``slots``; the added models are annotated with it. Without ``slots`` the
             script reads it for a variant itself.
+        declaring_class: The name of the class that declares the model, given with ``slots``
+            where the model is named through inheritance; the experiment is read from it.
     """
     lines = _load_lines(config)
     model = config.model_name
@@ -176,7 +182,8 @@ def build_script(
         else:
             lines += _variant_of_model(model, base, modifiers)
 
-    lines += _data("simulation_options", f"getSimulationOptions({model});")
+    # Of a class that extends a model named through inheritance OMC knows no experiment.
+    lines += _data("simulation_options", f"getSimulationOptions({declaring_class or model});")
     # Read from the model: a wrapper's extends passes on experiment, but not this annotation.
     lines += _data("solver", f'getAnnotationModifierValue({config.model_name}, "{_FLAGS}", "s");')
     # As for the compiler options: of a model named through inheritance only this finds it.
