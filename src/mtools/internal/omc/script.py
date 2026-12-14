@@ -192,9 +192,17 @@ def build_script(
 
     if config.fmu is not None:
         lines += _export_fmu(model, config.fmu, file_name_prefix)
-        return "\n".join(lines) + "\n"
+    else:
+        lines += _build_model(model, file_name_prefix)
+    # Only now: translating loads the libraries that the model names without a ``uses``.
+    lines += _data("loaded_libraries", "getLoadedLibraries();")
+    lines += [_errors(Stage.LOADED_LIBRARIES)]
+    return "\n".join(lines) + "\n"
 
-    lines += [
+
+def _build_model(model: str, file_name_prefix: str) -> list[str]:
+    """Return the statements that translate ``model`` and compile it."""
+    return [
         f"result := buildModel({model}, fileNamePrefix={_string(file_name_prefix)});",
         _errors(Stage.TRANSLATE),
         # buildModel reports translation and make failures alike; a makefile means
@@ -203,7 +211,6 @@ def build_script(
         f" if regularFileExists({_string(file_name_prefix + '.makefile')}) then exit({int(Stage.COMPILE)});"
         f" else exit({int(Stage.TRANSLATE)}); end if; end if;",
     ]
-    return "\n".join(lines) + "\n"
 
 
 def _load_lines(config: BuildConfig) -> list[str]:
@@ -224,9 +231,6 @@ def _load_lines(config: BuildConfig) -> list[str]:
         root = package_root(Path(source))
         load = root / "package.mo" if root.is_dir() else root
         lines += _checked(f"ok := loadFile({_string(str(load))});", Stage.LOAD_SOURCES)
-
-    lines += _data("loaded_libraries", "getLoadedLibraries();")
-    lines += [_errors(Stage.LOADED_LIBRARIES)]
     return lines
 
 

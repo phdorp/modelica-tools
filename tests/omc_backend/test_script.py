@@ -37,9 +37,9 @@ def test_stages_run_in_spec_order():
         _position(script, "loadModel(MyLib"),
         _position(script, 'loadFile("/src/Base/package.mo")'),
         _position(script, 'loadFile("/src/Pkg/package.mo")'),
-        _position(script, "getLoadedLibraries()"),
         _position(script, "getSimulationOptions(Pkg.M)"),
         _position(script, "buildModel(Pkg.M"),
+        _position(script, "getLoadedLibraries()"),  # after translating, which may load more
     ]
     assert positions == sorted(positions)
 

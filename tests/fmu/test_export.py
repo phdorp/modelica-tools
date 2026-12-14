@@ -91,6 +91,27 @@ def test_second_run_reuses_the_export_and_other_type_exports_anew(fresh_work_dir
     assert [message.split(" ")[0] for message in build_messages(caplog)] == ["Built", "Reused", "Built"]
 
 
+def test_editing_a_library_that_exporting_loads_exports_anew(fresh_work_dir, tmp_path, monkeypatch, caplog):
+    library = tmp_path / "libs" / "LibX" / "package.mo"
+    library.parent.mkdir(parents=True)
+    monkeypatch.setenv("OPENMODELICALIBRARY", str(tmp_path / "libs"))
+    main = tmp_path / "Uses.mo"
+    main.write_text("model Uses LibX.A a; end Uses;\n")  # no ``uses``: OMC loads LibX while translating
+    run = HydraZenRegistry().create_run(
+        model_name="Uses", model_path=main, settings=RunSettings(parameters={}), fmu=FmuExport()
+    )
+
+    for rate in (1, 2):
+        library.write_text(
+            "package LibX\n  model A Real x(start=0, fixed=true); equation "
+            f"der(x) = {rate}; end A;\nend LibX;\n"
+        )
+        result = sim_tools.simulate(OmegaConf.structured(run))["Uses"]
+        assert result["a.x"].iloc[-1] == pytest.approx(rate)
+
+    assert [message.split(" ")[0] for message in build_messages(caplog)] == ["Built", "Built"]
+
+
 def test_native_and_fmu_builds_of_one_model_are_separate(fresh_work_dir, caplog):
     native = HydraZenRegistry().create_run(
         model_name="FmuTests.Decay", model_path=MODEL_PATH, settings=RunSettings(parameters={})

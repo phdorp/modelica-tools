@@ -223,6 +223,38 @@ def test_an_installed_library_is_identified_without_hashing_its_files(
     assert len(_messages(caplog, "Reused")) == 1
 
 
+def _write_auto_library(directory: Path, y: int) -> None:
+    """Write ``LibX``, which OMC loads by itself for a model that names it, without ``uses``."""
+    (directory / "LibX").mkdir(parents=True, exist_ok=True)
+    (directory / "LibX" / "package.mo").write_text(f"package LibX\n  model A Real y = {y}; end A;\nend LibX;\n")
+
+
+@pytest.mark.parametrize("chosen", [False, True], ids=["referenced", "chosen"])
+def test_editing_a_library_that_translating_loads_rebuilds(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, target: Target, chosen: bool
+):
+    caplog.set_level(logging.INFO)
+    libs = tmp_path / "libs"
+    _write_auto_library(libs, y=1)
+    monkeypatch.setenv("OPENMODELICALIBRARY", str(libs))
+    main = tmp_path / "H.mo"
+    if chosen:
+        main.write_text("package H model D Real y = 0; end D; model Top replaceable D d; end Top; end H;\n")
+        config = BuildConfig(model_path=main, model_name="H.Top", target=target, class_choices={"d": "LibX.A"})
+    else:
+        main.write_text("model H LibX.A d; end H;\n")
+        config = BuildConfig(model_path=main, model_name="H", target=target)
+    build(config)
+    build(config)
+    assert len(_messages(caplog, "Reused")) == 1
+
+    _write_auto_library(libs, y=2)
+    changed = build(config)
+
+    assert len(_messages(caplog, "Built")) == 2
+    assert changed.simulate(RunSettings()).iloc[-1]["d.y"] == pytest.approx(2.0)
+
+
 def _build_in_process(model: str, work: str, results: "multiprocessing.Queue[tuple[str, str]]") -> None:
     os.environ["MTOOLS_WORK_DIR"] = work
     results.put((str(build(BuildConfig(model_path=Path(model), model_name="A")).directory), "ok"))
