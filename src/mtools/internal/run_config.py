@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import hydra_zen
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig, ListConfig, OmegaConf
 from omegaconf.errors import OmegaConfBaseException
 
 import mtools.internal.omc.config as backend
@@ -31,8 +31,12 @@ TARGETS = ("C", "Cpp")
 
 _HEADER = "Invalid config for '{}':"
 
-#: The keys Hydra reads itself in a config without ``_target_``.
+#: The keys Hydra reads itself in a config node without ``_target_``.
 _HYDRA_KEYS = frozenset({"_args_", "_convert_", "_partial_", "_recursive_"})
+
+#: Full keys whose content is not checked for unknown keys: parameter names are checked
+#: against the model, and ``hydra`` is Hydra's own config.
+_UNCHECKED = frozenset({"settings.parameters", "hydra"})
 
 _CMAKE_MISSING = (
     "build.fmu: no 'cmake' on PATH, which OMC's FMU export needs;"
@@ -45,7 +49,7 @@ def instantiate(config: session_config.SimulationRun | DictConfig) -> session_co
 
     Raises:
         ConfigError: A value is missing or does not fit its field's type, or a composed
-            given-FMU run has a ``build`` key that ``FmuFile`` has no field for.
+            config has a key that its config type does not declare.
     """
     if isinstance(config, session_config.SimulationRun):
         return config
@@ -59,29 +63,62 @@ def instantiate(config: session_config.SimulationRun | DictConfig) -> session_co
             diagnostics=f"{error.full_key}: {error.msg}",  # type: ignore[attr-defined]
         ) from None
     # A hydra-zen config class or instance has no keys beyond its fields.
-    build_node = config.get("build") if isinstance(config, DictConfig) else None
-    if isinstance(build_node, DictConfig) and isinstance(run.build, session_config.FmuFile):
-        _reject_unknown_fmu_keys(build_node, run.build)
+    if isinstance(config, DictConfig):
+        _reject_unknown_keys(config, getattr(run, "build", None))
     return run
 
 
-def _reject_unknown_fmu_keys(config: DictConfig, build: session_config.FmuFile) -> None:
-    """Instantiating ``config``, the ``build`` node of a run, without a ``_target_`` drops the
-    keys that ``FmuFile`` has no field for, so a run would silently ignore them
-    (``+build.target=Cpp``). A ``_target_`` receives every key, and fails on a stray one itself.
+def _reject_unknown_keys(config: DictConfig, build: Any) -> None:
+    """Instantiating a composed config node without a ``_target_`` drops the keys that its
+    config type has no field for, so a run would silently ignore them
+    (``+settings.stoptime=2``). A ``_target_`` receives every key, and fails on a stray one
+    itself.
+
+    Args:
+        config: The composed run config.
+        build: What ``config``'s ``build`` node was instantiated to.
 
     Raises:
         ConfigError: Listing every such key.
     """
-    if "_target_" in config:
+    problems = [f"{key}: {owner} has no such key" for key, owner in _unknown_keys(config, "")]
+    if not problems:
         return
-    known = {field.name for field in dataclasses.fields(build)} | _HYDRA_KEYS
-    problems = [
-        f"build.{key!s}: a given FMU's build config (FmuFile) has no such key" for key in config if key not in known
-    ]
-    if problems:
+    if isinstance(build, session_config.FmuFile):
         model_name = str(build.model_name or Path(str(build.fmu_path)).stem)
-        raise ConfigError(f"Invalid config for '{model_name}':", model_name=model_name, diagnostics="\n".join(problems))
+    else:
+        model_name = str(getattr(build, "model_name", ""))
+    raise ConfigError(_HEADER.format(model_name), model_name=model_name, diagnostics="\n".join(problems))
+
+
+def _unknown_keys(node: Any, path: str) -> Iterator[tuple[str, str]]:
+    """Yield the full key of every undeclared key in the config under ``node``, the node at
+    ``path``, with the name of the config type that lacks it.
+
+    A key is declared if it is a field of the node's own config type, which for a
+    ``make_config`` class includes its helper fields; the object the node is instantiated
+    to does not matter. A node without a config type (a mapping such as
+    ``build.omc_flags``) holds data, so any key is allowed in it.
+    """
+    if isinstance(node, ListConfig):
+        children = [(index, f"{path}[{index}]") for index in range(len(node))]
+    elif isinstance(node, DictConfig):
+        children = [(key, f"{path}.{key!s}" if path else str(key)) for key in node]
+        config_type = OmegaConf.get_type(node)
+        # A dataclass that derives from ``Dict`` is a typed mapping.
+        if "_target_" not in node and dataclasses.is_dataclass(config_type) and not issubclass(config_type, dict):
+            declared = {field.name for field in dataclasses.fields(config_type)} | _HYDRA_KEYS
+            owner = next(
+                (base.__name__ for base in config_type.__mro__ if base.__module__ == session_config.__name__),
+                config_type.__name__,
+            )
+            yield from ((name, owner) for key, name in children if key not in declared and name not in _UNCHECKED)
+    else:
+        return
+    for key, name in children:
+        # An interpolated node is checked where it is defined.
+        if name not in _UNCHECKED and not OmegaConf.is_interpolation(node, key) and not OmegaConf.is_missing(node, key):
+            yield from _unknown_keys(node[key], name)
 
 
 def validate(run: session_config.SimulationRun) -> tuple[backend.BuildConfig, backend.RunSettings]:

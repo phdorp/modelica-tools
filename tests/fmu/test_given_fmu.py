@@ -159,7 +159,7 @@ def test_an_unknown_build_key_of_a_given_fmu_is_a_config_error(key):
     with pytest.raises(ConfigError, match="^Invalid config for 'Dahlquist':\n") as raised:
         sim_tools.simulate(composed)
 
-    assert raised.value.diagnostics == f"build.{key}: a given FMU's build config (FmuFile) has no such key"
+    assert raised.value.diagnostics == f"build.{key}: FmuFile has no such key"
 
 
 def _fmu_file() -> FmuFile:
@@ -215,7 +215,7 @@ def test_an_underscored_unknown_build_key_of_a_given_fmu_is_a_config_error():
     with pytest.raises(ConfigError) as raised:
         sim_tools.simulate(registry.compose("fmu", overrides=["+build._target=Cpp"]))
 
-    assert raised.value.diagnostics == "build._target: a given FMU's build config (FmuFile) has no such key"
+    assert raised.value.diagnostics == "build._target: FmuFile has no such key"
 
 
 def test_run_directory_is_removed_and_kept_with_keep_runs(monkeypatch, tmp_path):
