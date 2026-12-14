@@ -157,7 +157,8 @@ def uncached_tools(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[list[str]]]
     """Run the real tool lookups against a fake ``subprocess.run``; return the commands it saw."""
     monkeypatch.undo()  # drop fixed_tools
     commands: list[list[str]] = []
-    outputs = {"omc": '"OpenModelica 9"\n"clang"\n"clang++ -std=c++17"\n', "clang": "clang 9", "clang++": "clang++ 9"}
+    omc = '"OpenModelica 9"\n"clang"\n"clang++ -std=c++17"\n"/opt/om"\n"/home/me"\n'
+    outputs = {"omc": omc, "clang": "clang 9", "clang++": "clang++ 9"}
 
     def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         commands.append(list(command))
@@ -179,7 +180,8 @@ def test_tools_are_queried_once_per_process(tmp_path: Path, uncached_tools: list
 
     assert [command[0] for command in uncached_tools] == ["omc", "clang", "clang++"]
     assert uncached_tools[2] == ["clang++", "-std=c++17", "--version"]
-    assert cache.omc_info() == cache.OmcInfo("OpenModelica 9", "clang", "clang++ -std=c++17")
+    directories = (Path("/opt/om/lib/omlibrary"), Path("/home/me/.openmodelica/libraries"))
+    assert cache.omc_info() == cache.OmcInfo("OpenModelica 9", "clang", "clang++ -std=c++17", directories)
 
 
 def test_backend_version_changes_the_key_and_follows_the_script_template(
@@ -345,7 +347,11 @@ def test_a_hit_is_rejected_when_a_listed_source_package_changed_since_the_build(
     assert not (workdir.builds_dir() / key).exists()
 
 
-def test_a_hit_is_rejected_when_an_installed_library_changed_version(tmp_path: Path, _work: None):
+def test_a_hit_is_rejected_when_an_installed_library_changed_version(
+    tmp_path: Path, _work: None, monkeypatch: pytest.MonkeyPatch
+):
+    info = cache.OmcInfo("omc 1", "clang", "clang++ -std=c++17", (tmp_path / "installed",))
+    monkeypatch.setattr(cache, "omc_info", lambda: info)
     model = tmp_path / "A.mo"
     model.write_text("model A end A;")
     config = BuildConfig(model_path=model, model_name="A")
@@ -358,6 +364,24 @@ def test_a_hit_is_rejected_when_an_installed_library_changed_version(tmp_path: P
     cache.save_record(workdir.builds_dir() / key, cache.BuildRecord(record.experiment, upgraded, record.hashes))
 
     assert cache.lookup(key, config) is None
+
+
+@pytest.mark.parametrize("directory", ["prefix/lib/omlibrary", "home/.openmodelica/libraries", "elsewhere"])
+def test_only_installed_libraries_are_identified_by_name_and_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: str
+):
+    installed = (tmp_path / "prefix/lib/omlibrary", tmp_path / "home/.openmodelica/libraries")
+    info = cache.OmcInfo("omc 1", "clang", "clang++ -std=c++17", installed)
+    monkeypatch.setattr(cache, "omc_info", lambda: info)
+    package = tmp_path / directory / "Lib 1.0"
+    package.mkdir(parents=True)
+    (package / "package.mo").write_text("package Lib end Lib;")
+    loaded = (LoadedLibrary("Lib", package),)
+    before = cache.library_hashes(config(tmp_path), loaded)
+
+    (package / "package.mo").write_text("package Lib constant Real c = 1; end Lib;")
+
+    assert (cache.library_hashes(config(tmp_path), loaded) == before) is (directory != "elsewhere")
 
 
 def _checkout(root: Path, in_package: bool) -> tuple[BuildConfig, LoadedLibrary]:

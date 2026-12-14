@@ -34,7 +34,9 @@ logger = logging.getLogger(__name__)
 # Bump when a change to the backend alters builds without altering the build script.
 BACKEND_REVISION = "2"
 RECORD_NAME = "mtools-build.json"
-_TOOLS_SCRIPT = "getVersion();\ngetCompiler();\ngetCXXCompiler();\n"
+_TOOLS_SCRIPT = (
+    "getVersion();\ngetCompiler();\ngetCXXCompiler();\ngetInstallationDirectoryPath();\ngetHomeDirectoryPath();\n"
+)
 _QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
 #: A config using every part of the build-script template, to hash the template by.
 _SAMPLE = BuildConfig(
@@ -58,11 +60,14 @@ class OmcInfo:
         version: ``getVersion()``.
         c_compiler: ``getCompiler()``, the C compiler command OMC builds with.
         cxx_compiler: ``getCXXCompiler()``, the C++ compiler command of Cpp builds.
+        library_directories: Where installed libraries are: OMC's own and the package
+            manager's.
     """
 
     version: str
     c_compiler: str
     cxx_compiler: str
+    library_directories: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -143,14 +148,16 @@ def cache_key(config: BuildConfig, build_values: Mapping[str, str] | None = None
 
 @functools.cache
 def omc_info() -> OmcInfo:
-    """Ask OMC for its version and compilers, once per process."""
+    """Ask OMC for its version, compilers and library directories, once per process."""
     with tempfile.TemporaryDirectory() as directory:
         (Path(directory) / "tools.mos").write_text(_TOOLS_SCRIPT)
         output = _tool_output(["omc", "tools.mos"], cwd=directory)
     strings = [re.sub(r"\\(.)", r"\1", literal) for literal in _QUOTED.findall(output)]
-    if len(strings) != 3:
+    if len(strings) != 5:
         return OmcInfo(output or "unknown", "unknown", "unknown")
-    return OmcInfo(*strings)
+    version, c_compiler, cxx_compiler, installation, home = strings
+    directories = (Path(installation) / "lib" / "omlibrary", Path(home) / ".openmodelica" / "libraries")
+    return OmcInfo(version, c_compiler, cxx_compiler, directories)
 
 
 def compiler_versions(target: Target) -> dict[str, str]:
@@ -201,17 +208,23 @@ def _template_hash(sample: BuildConfig) -> str:
 def library_hashes(config: BuildConfig, loaded: Iterable[LoadedLibrary]) -> tuple[str, ...]:
     """Return the input hash of each loaded library.
 
-    A library that comes from the model's, an ``extra_sources`` entry's or a
-    ``directory`` library's files is hashed by content. Any other (an installed
-    library) is identified by name and path, which carries its version.
+    A library installed in OMC's own library directory or the package manager's is
+    identified by name and path, which carries its version, so that a lookup stays cheap.
+    Any other is hashed by content: the model's, an ``extra_sources`` entry's or a
+    ``directory`` library's files, or else the library's own package directory or files.
     """
     roots = _tracked_roots(config)
+    installed = [directory.resolve() for directory in omc_info().library_directories]
     hashes = []
     for library in loaded:
         path = library.path.absolute()
-        touched = [root for root in roots if root == path or root in path.parents or path in root.parents]
-        if touched:
-            hashes.append("content:" + ",".join(hash_path(root) for root in touched))
+        files = [root for root in roots if root == path or root in path.parents or path in root.parents]
+        # A root that only lies below ``path`` (a single source file) need not be this library.
+        tracked = any(root == path or root in path.parents for root in files)
+        if not tracked and not any(_is_within(path.resolve(), directory) for directory in installed):
+            files += [file for file in _library_files(path, library.name) if file not in files]
+        if files:
+            hashes.append("content:" + ",".join(hash_path(file) for file in files))
         else:
             hashes.append(f"installed:{library.name}:{path}")
     return tuple(hashes)
@@ -288,6 +301,19 @@ def _remove(directory: Path) -> None:
     except OSError:
         return  # another process removed or replaced it
     shutil.rmtree(trash, ignore_errors=True)
+
+
+def _library_files(path: Path, name: str) -> list[Path]:
+    """What holds the library ``name`` that OMC loaded from the directory ``path``: a package's
+    own directory, or the files named after it in a directory of libraries."""
+    if (path / "package.mo").is_file():
+        return [path]
+    files = [file for file in path.glob("*.mo") if file.stem == name or file.stem.startswith(f"{name} ")]
+    return sorted(files) or [path]
+
+
+def _is_within(path: Path, directory: Path) -> bool:
+    return path == directory or directory in path.parents
 
 
 def _tracked_roots(config: BuildConfig) -> list[Path]:

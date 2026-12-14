@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import multiprocessing
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -141,6 +141,86 @@ def test_editing_a_directory_library_rebuilds(tmp_path: Path, caplog: pytest.Log
     build(config)
 
     assert len(_messages(caplog, "Built")) == 2
+
+
+def _library(directory: Path, form: str, k: int) -> Path:
+    """Write library ``Lib`` with model ``M`` as a library path holds it; return the model's file."""
+    if form == "package":
+        return _package(directory, "Lib", k)
+    directory.mkdir(parents=True, exist_ok=True)
+    file = directory / ("Lib 1.0.mo" if form == "versioned-file" else "Lib.mo")
+    version = ' annotation(version="1.0");' if form == "versioned-file" else ""
+    file.write_text("package Lib\n" + MODEL.format(name="M", k=k) + version + "end Lib;\n")
+    return file
+
+
+def _uses_the_library(directory: Path) -> BuildConfig:
+    """A model using ``Lib``, which the config names without a ``directory``."""
+    main = directory / "B.mo"
+    main.write_text("model B Lib.M m; end B;\n")
+    return BuildConfig(model_path=main, model_name="B", libraries=(Library("Lib"),))
+
+
+@pytest.mark.parametrize("form", ["file", "versioned-file", "package"])
+def test_editing_a_library_found_on_the_library_path_rebuilds(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, form: str
+):
+    caplog.set_level(logging.INFO)
+    libs = tmp_path / "libs"
+    _library(libs, form, k=1)
+    monkeypatch.setenv("OPENMODELICALIBRARY", str(libs))
+    config = _uses_the_library(tmp_path)
+    build(config)
+    (libs / "Other.mo").write_text("package Other end Other;\n")  # a neighbour, not loaded
+    build(config)
+    assert len(_messages(caplog, "Reused")) == 1
+
+    _library(libs, form, k=5)
+    changed = build(config)
+
+    assert len(_messages(caplog, "Built")) == 2
+    assert changed.simulate(RunSettings()).iloc[-1]["m.x"] == pytest.approx(5.0)
+
+
+def test_editing_a_library_file_next_to_the_model_file_rebuilds(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+):
+    caplog.set_level(logging.INFO)
+    _library(tmp_path, "file", k=1)
+    monkeypatch.setenv("OPENMODELICALIBRARY", str(tmp_path))
+    config = _uses_the_library(tmp_path)
+    build(config)
+
+    _library(tmp_path, "file", k=5)
+    build(config)
+
+    assert len(_messages(caplog, "Built")) == 2
+
+
+@pytest.fixture
+def fresh_omc_info() -> Iterator[None]:
+    """Ask OMC about itself again, for a test that changes what it answers."""
+    cache.omc_info.cache_clear()
+    yield
+    cache.omc_info.cache_clear()
+
+
+def test_an_installed_library_is_identified_without_hashing_its_files(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, fresh_omc_info: None
+):
+    caplog.set_level(logging.INFO)
+    installed = tmp_path / ".openmodelica" / "libraries"  # where OMC's package manager installs
+    _library(installed, "package", k=1)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("OPENMODELICALIBRARY", str(installed))
+    config = _uses_the_library(tmp_path)
+    build(config)
+
+    _library(installed, "package", k=5)
+    build(config)
+
+    assert len(_messages(caplog, "Built")) == 1
+    assert len(_messages(caplog, "Reused")) == 1
 
 
 def _build_in_process(model: str, work: str, results: "multiprocessing.Queue[tuple[str, str]]") -> None:
