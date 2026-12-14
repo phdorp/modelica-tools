@@ -65,7 +65,7 @@ def instantiate(config: session_config.SimulationRun | DictConfig) -> session_co
     except OmegaConfBaseException as error:
         model_name = OmegaConf.select(config, "build.model_name", default="", throw_on_missing=False)
         raise ConfigError(
-            _HEADER.format(model_name),
+            backend.INVALID_CONFIG_HEADER.format(model_name),
             model_name=str(model_name),
             diagnostics=f"{error.full_key}: {error.msg}",  # type: ignore[attr-defined]
         ) from None
@@ -77,7 +77,7 @@ def instantiate(config: session_config.SimulationRun | DictConfig) -> session_co
             OmegaConf.select(config, "build.fmu_path", throw_on_missing=False),
         )
         raise ConfigError(
-            _HEADER.format(model_name),
+            backend.INVALID_CONFIG_HEADER.format(model_name),
             model_name=model_name,
             diagnostics=f"{key}: the _target_ takes no such argument",
         ) from None
@@ -107,7 +107,7 @@ def _reject_unknown_keys(config: DictConfig, build: Any) -> None:
         model_name = _fmu_model_name(build.model_name, build.fmu_path)
     else:
         model_name = str(getattr(build, "model_name", ""))
-    raise ConfigError(_HEADER.format(model_name), model_name=model_name, diagnostics="\n".join(problems))
+    raise ConfigError(backend.INVALID_CONFIG_HEADER.format(model_name), model_name=model_name, diagnostics="\n".join(problems))
 
 
 def _rejected_key(config: DictConfig, error: InstantiationException) -> str | None:
@@ -193,7 +193,7 @@ def validate(run: session_config.SimulationRun) -> tuple[backend.BuildConfig, ba
     if (format_problem := result_files.output_format_problem(run.output_format)) is not None:
         problems.append(format_problem)
     if problems:
-        raise ConfigError(_HEADER.format(model_name), model_name=model_name, diagnostics="\n".join(problems))
+        raise ConfigError(backend.INVALID_CONFIG_HEADER.format(model_name), model_name=model_name, diagnostics="\n".join(problems))
     build_config = backend.BuildConfig(
         model_path=Path(build.model_path),
         model_name=build.model_name,
@@ -253,7 +253,7 @@ def validate_fmu_file(run: session_config.SimulationRun) -> tuple[FmuFileConfig,
     if (format_problem := result_files.output_format_problem(run.output_format)) is not None:
         problems.append(format_problem)
     if problems:
-        raise ConfigError(_HEADER.format(model_name), model_name=model_name, diagnostics="\n".join(problems))
+        raise ConfigError(backend.INVALID_CONFIG_HEADER.format(model_name), model_name=model_name, diagnostics="\n".join(problems))
     assert description is not None  # read_file returns it when the file has no problems
     fmu_config = FmuFileConfig(
         fmu_path=Path(build.fmu_path),
