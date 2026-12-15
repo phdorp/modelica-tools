@@ -284,4 +284,4 @@ def test_backend_logs_under_module_named_loggers_and_attaches_no_handlers(
 
 
 def test_build_records_the_loaded_libraries(backend_build: Build):
-    assert LoadedLibrary("Backend", MODELS) in backend_build.loaded_libraries
+    assert LoadedLibrary("Backend", MODELS, MODELS / "Backend.mo") in backend_build.loaded_libraries

@@ -33,7 +33,7 @@ from mtools.internal.omc import run_cpp
 
 TARGETS = ("C", "Cpp")
 
-_HEADER = "Invalid config for '{}':"
+_DOTTED_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 #: The keys Hydra reads itself in a config node without ``_target_``.
 _HYDRA_KEYS = frozenset({"_args_", "_convert_", "_partial_", "_recursive_"})
@@ -237,6 +237,7 @@ def validate(run: session_config.SimulationRun) -> tuple[backend.BuildConfig, ba
             for library in build.libraries
         ),
         omc_flags=dict(build.omc_flags),
+        class_choices=dict(build.class_choices),
         fmu=(
             None
             if build.fmu is None
@@ -253,9 +254,10 @@ def validate_fmu_file(run: session_config.SimulationRun) -> tuple[FmuFileConfig,
     """Check a run of a given FMU and map it onto its FMU config and the run settings.
 
     Checks that FMPy is installed, that the FMU file can be run (an archive with a
-    readable model description and a Linux binary), the run settings and the output
-    format. Checks against the model description happen when the run starts, with the
-    description read here, which the FMU config carries.
+    readable model description and a Linux binary), that ``build.class_choices`` is
+    empty, the run settings and the output format. Checks against the model
+    description happen when the run starts, with the description read here, which the
+    FMU config carries.
 
     Raises:
         ImportError: FMPy isn't installed.
@@ -279,6 +281,11 @@ def validate_fmu_file(run: session_config.SimulationRun) -> tuple[FmuFileConfig,
         isinstance(key, str) and isinstance(value, str) for key, value in build.name_map.items()
     ):
         problems.append(f"build.name_map: expected a mapping of experiment names to FMU names, got {build.name_map!r}")
+    if build.class_choices:
+        problems.append(
+            "build.class_choices: a given FMU is already built, so no class choice can be applied;"
+            f" got {build.class_choices!r}"
+        )
     if (format_problem := result_files.output_format_problem(run.output_format)) is not None:
         problems.append(format_problem)
     if problems:
@@ -330,6 +337,7 @@ def _build_problems(build: session_config.Build) -> Iterator[str]:
             yield from _existing(f"build.extra_sources[{index}]", source, Path.is_file, "file")
     yield from _library_problems(build.libraries)
     yield from _flag_problems(build.omc_flags, exported=build.fmu is not None)
+    yield from _class_choice_problems(build.class_choices)
     if build.fmu is not None and shutil.which("cmake") is None:
         yield _CMAKE_MISSING
     if build.fmu is not None and build.fmu.fmu_type not in FMU_TYPES:
@@ -367,6 +375,22 @@ def _flag_problems(omc_flags: Any, *, exported: bool) -> Iterator[str]:
             yield f"build.omc_flags: '{flag}' is not allowed; set the simulation target with build.target"
         elif exported and name == "fmiFilter":
             yield f"build.omc_flags: '{flag}' is not allowed for an exported FMU; set settings.emit_protected"
+
+
+def _class_choice_problems(class_choices: Any) -> Iterator[str]:
+    if not isinstance(class_choices, Mapping):
+        yield f"build.class_choices: expected a mapping of slot path to class name, got {class_choices!r}"
+        return
+    for path, class_name in class_choices.items():
+        if not _is_dotted_name(path):
+            yield f"build.class_choices.{path}: expected a slot path such as 'a.b', got {path!r}"
+        if not _is_dotted_name(class_name):
+            yield f"build.class_choices.{path}: expected a fully qualified class name, got {class_name!r}"
+
+
+def _is_dotted_name(value: Any) -> bool:
+    # Both sides are written into the build script, so nothing else may pass.
+    return isinstance(value, str) and _DOTTED_NAME.fullmatch(value) is not None
 
 
 def _settings_problems(settings: session_config.RunSettings) -> Iterator[str]:

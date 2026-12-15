@@ -10,6 +10,7 @@ from models.kinematic_vehicle import (MODEL_PATH, build_default, run_default,
 from omegaconf import OmegaConf
 
 from mtools.errors import ConfigError
+from mtools.internal import run_config
 from mtools.session_config import Library, SimulationRun
 from mtools.sim_tools import simulate
 
@@ -48,6 +49,18 @@ def _built(caplog) -> list[str]:
         pytest.param({}, {"variable_filter": 1}, "settings.variable_filter", id="variable_filter"),
         pytest.param({}, {"parameters": 3}, "settings.parameters", id="parameters"),
         pytest.param({"target": "Cpp"}, {"solver": "euler"}, "settings.solver", id="cpp-solver"),
+        pytest.param({"class_choices": ["h.c"]}, {}, "build.class_choices", id="class_choices-type"),
+        pytest.param({"class_choices": {"h.c": ""}}, {}, "build.class_choices.h.c", id="class_choices-empty-class"),
+        pytest.param({"class_choices": {"h c": "Lib.X"}}, {}, "build.class_choices.h c", id="class_choices-path"),
+        pytest.param(
+            {"class_choices": {"h.c": 'Lib.X; system("rm -rf x")'}},
+            {},
+            "build.class_choices.h.c",
+            id="class_choices-injection",
+        ),
+        pytest.param(
+            {"class_choices": {"h.c": "Lib.X\n"}}, {}, "build.class_choices.h.c", id="class_choices-newline"
+        ),
     ],
 )
 def test_invalid_config_fails_before_building_and_names_the_path(build_changes, settings_changes, path, caplog):
@@ -58,6 +71,12 @@ def test_invalid_config_fails_before_building_and_names_the_path(build_changes, 
     assert exc.value.model_name == (build_changes.get("model_name", "KinematicVehicle"))
     assert isinstance(exc.value, ValueError)
     assert _built(caplog) == []
+
+
+def test_class_choices_reach_the_build_config():
+    build_config, _ = run_config.validate(_run({"class_choices": {"h.c": "Lib.X"}}))
+
+    assert build_config.class_choices == {"h.c": "Lib.X"}
 
 
 def test_every_invalid_value_is_reported_at_once():

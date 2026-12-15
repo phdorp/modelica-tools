@@ -85,6 +85,10 @@ class Build:
     #: Extra OMC flags (``{"-d": "nogen", "--flag": None}``); mtools adds ``-q`` and the
     #: target itself, so ``--simCodeTarget`` is rejected.
     omc_flags: dict[str, str | None] = dataclasses.field(default_factory=dict)
+    #: Class to use per slot, by slot path relative to the model, dotted through chosen
+    #: classes (``{"unit.guidance": "Lib.PurePursuit"}``). The model is built with each
+    #: of these replaceable elements redeclared to the fully qualified class name.
+    class_choices: dict[str, str] = dataclasses.field(default_factory=dict)
     #: Export the model as an FMU and run that; ``None`` runs the native executable.
     fmu: FmuExport | None = None
 
@@ -103,6 +107,10 @@ class FmuFile:
     #: Experiment name to FMU variable name, for parameters and result columns alike
     #: (``{"ctrl.k": "Kp"}``); unmapped names are used as they are.
     name_map: dict[str, str] = dataclasses.field(default_factory=dict)
+    #: Must stay empty: a given FMU is already built, so ``Build.class_choices`` can't
+    #: apply to it. Declared so that a config or override that sets it is rejected
+    #: instead of dropped.
+    class_choices: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass

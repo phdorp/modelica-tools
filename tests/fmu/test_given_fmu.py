@@ -75,6 +75,31 @@ def test_unset_tolerance_takes_omc_default(monkeypatch):  # Dahlquist has no tol
     assert captured.tolerance == 1e-6 and captured.solver == "CVode" and captured.interval == 0.1
 
 
+_NOTHING_TO_CHOOSE = (
+    "build.class_choices: a given FMU is already built, so no class choice can be applied; got {'c': 'Lib.X'}"
+)
+
+
+def test_class_choices_on_a_given_fmu_are_a_config_error():
+    build = FmuFile(fmu_path=reference_fmu("Dahlquist"), class_choices={"c": "Lib.X"})
+
+    with pytest.raises(ConfigError, match="^Invalid config for 'Dahlquist':\n") as raised:
+        sim_tools.simulate(SimulationRun(build=build, settings=RunSettings(parameters={})))
+
+    assert raised.value.diagnostics == _NOTHING_TO_CHOOSE
+
+
+@pytest.mark.parametrize("override", ["+build.class_choices={c:Lib.X}", "+build.class_choices.c=Lib.X"])
+def test_a_class_choice_override_on_a_given_fmu_run_is_a_config_error(override):
+    registry = HydraZenRegistry()
+    registry.create_fmu_run(fmu_path=reference_fmu("Dahlquist"), settings=RunSettings(parameters={}), name="given")
+
+    with pytest.raises(ConfigError) as raised:
+        sim_tools.simulate(registry.compose("given", overrides=[override]))
+
+    assert raised.value.diagnostics == _NOTHING_TO_CHOOSE
+
+
 def test_model_name_overrides_the_result_key():
     assert list(simulate_given(reference_fmu("Dahlquist"), model_name="ref")) == ["ref"]
 

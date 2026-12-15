@@ -339,6 +339,7 @@ class TestCreateRun:
             "extra_sources": [extra_source],
             "libraries": [{"name": "Modelica", "version": "4.0.0", "directory": None}],
             "omc_flags": {"-d": "nogen"},
+            "class_choices": {},
             "fmu": {"fmu_type": "cs"},
         }
         assert mapped.settings.stop_time == 3.0

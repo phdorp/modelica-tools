@@ -65,6 +65,15 @@ def simulate_export(build: Build, settings: RunSettings) -> pd.DataFrame:
     if build.config.fmu is None:
         raise ValueError(f"The build of '{build.model_name}' exported no FMU")
     description = read_description(build.fmu_path)
+    experiment = build.experiment
+    if experiment.from_declaring_class:  # the FMU's DefaultExperiment is only OMC's defaults
+        description = replace(
+            description,
+            start_time=experiment.start_time,
+            stop_time=experiment.stop_time,
+            interval=experiment.interval,
+            tolerance=experiment.tolerance,
+        )
     run = resolve(
         description,
         settings,
@@ -82,7 +91,8 @@ def simulate_export(build: Build, settings: RunSettings) -> pd.DataFrame:
             if key not in run.build_values
         }
         # A variant keeps the values it was built with, should it need a further variant.
-        with omc_build.build(build.config, {**build.build_values, **run.build_values}) as variant:
+        values = {**build.build_values, **run.build_values}
+        with omc_build.build(build.config, values, experiment.from_declaring_class) as variant:
             return simulate_export(variant, replace(settings, parameters=run_parameters))
     return _run(build.fmu_path, run, settings)
 

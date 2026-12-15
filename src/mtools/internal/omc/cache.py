@@ -22,6 +22,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from mtools.internal.omc import workdir
+from mtools.internal.omc.composition import ResolvedSlot
 from mtools.internal.omc.config import (BuildConfig, FmuExportConfig, Library,
                                         Target)
 from mtools.internal.omc.packages import package_root
@@ -31,9 +32,11 @@ from mtools.internal.omc.script import (FMI_VERSION, Experiment, LoadedLibrary,
 logger = logging.getLogger(__name__)
 
 # Bump when a change to the backend alters builds without altering the build script.
-BACKEND_REVISION = "1"
+BACKEND_REVISION = "2"
 RECORD_NAME = "mtools-build.json"
-_TOOLS_SCRIPT = "getVersion();\ngetCompiler();\ngetCXXCompiler();\n"
+_TOOLS_SCRIPT = (
+    "getVersion();\ngetCompiler();\ngetCXXCompiler();\ngetInstallationDirectoryPath();\ngetHomeDirectoryPath();\n"
+)
 _QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
 #: A config using every part of the build-script template, to hash the template by.
 _SAMPLE = BuildConfig(
@@ -43,7 +46,10 @@ _SAMPLE = BuildConfig(
     extra_sources=(Path("extra.mo"),),
     libraries=(Library("Lib", "1.0", Path("libs")), Library("Other")),
     omc_flags={"-d": "nogen", "--flag": None},
+    class_choices={"a": "Lib.A", "a.M": "Lib.B"},
 )
+#: The class choices of ``_SAMPLE`` resolved, one slot per kind the template writes differently.
+_SAMPLE_SLOTS = {"a": ResolvedSlot("a", "Lib.A", None), "a.M": ResolvedSlot("a.M", "Lib.B", "model")}
 
 
 @dataclass(frozen=True)
@@ -54,11 +60,14 @@ class OmcInfo:
         version: ``getVersion()``.
         c_compiler: ``getCompiler()``, the C compiler command OMC builds with.
         cxx_compiler: ``getCXXCompiler()``, the C++ compiler command of Cpp builds.
+        library_directories: Where installed libraries are: OMC's own and the package
+            manager's.
     """
 
     version: str
     c_compiler: str
     cxx_compiler: str
+    library_directories: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -119,6 +128,7 @@ def cache_key(config: BuildConfig, build_values: Mapping[str, str] | None = None
         "libraries": libraries,
         "target": config.target,
         "omc_flags": sorted((name, value) for name, value in config.omc_flags.items()),
+        "class_choices": sorted(config.class_choices.items()),
         "build_values": sorted((build_values or {}).items()),
         "omc": omc_info().version,
         "compilers": compiler_versions(config.target),
@@ -138,14 +148,16 @@ def cache_key(config: BuildConfig, build_values: Mapping[str, str] | None = None
 
 @functools.cache
 def omc_info() -> OmcInfo:
-    """Ask OMC for its version and compilers, once per process."""
+    """Ask OMC for its version, compilers and library directories, once per process."""
     with tempfile.TemporaryDirectory() as directory:
         (Path(directory) / "tools.mos").write_text(_TOOLS_SCRIPT)
         output = _tool_output(["omc", "tools.mos"], cwd=directory)
     strings = [re.sub(r"\\(.)", r"\1", literal) for literal in _QUOTED.findall(output)]
-    if len(strings) != 3:
+    if len(strings) != 5:
         return OmcInfo(output or "unknown", "unknown", "unknown")
-    return OmcInfo(*strings)
+    version, c_compiler, cxx_compiler, installation, home = strings
+    directories = (Path(installation) / "lib" / "omlibrary", Path(home) / ".openmodelica" / "libraries")
+    return OmcInfo(version, c_compiler, cxx_compiler, directories)
 
 
 def compiler_versions(target: Target) -> dict[str, str]:
@@ -185,25 +197,38 @@ def fmu_script_version() -> str:
 
 def _template_hash(sample: BuildConfig) -> str:
     """Return a short hash of the build script written for ``sample``."""
-    return hashlib.sha256(build_script(sample, "model").encode()).hexdigest()[:16]
+    # Plain, a variant, a variant of a composition and a wrapper without choices:
+    # they differ by more than the added models.
+    scripts = (
+        build_script(sample, "model")
+        + build_script(sample, "model", {"n": "1"})
+        + build_script(sample, "model", {"n": "1"}, _SAMPLE_SLOTS, '"-d"', "Base.Model")
+        + build_script(sample, "model", None, {}, '"-d"', "Base.Model")
+    )
+    return hashlib.sha256(scripts.encode()).hexdigest()[:16]
 
 
 def library_hashes(config: BuildConfig, loaded: Iterable[LoadedLibrary]) -> tuple[str, ...]:
     """Return the input hash of each loaded library.
 
-    A library that comes from the model's, an ``extra_sources`` entry's or a
-    ``directory`` library's files is hashed by content. Any other (an installed
-    library) is identified by name and path, which carries its version.
+    A library that comes from the model's, an ``extra_sources`` entry's or a ``directory``
+    library's files is hashed by the content of those. One installed in OMC's own library
+    directory or the package manager's is identified by name and path, which carries its
+    version, so that a lookup stays cheap. Any other is hashed by the content of its own
+    package directory or file, never of the directory around a file.
     """
     roots = _tracked_roots(config)
+    installed = [directory.resolve() for directory in omc_info().library_directories]
     hashes = []
     for library in loaded:
-        path = library.path.absolute()
-        touched = [root for root in roots if root == path or root in path.parents or path in root.parents]
-        if touched:
-            hashes.append("content:" + ",".join(hash_path(root) for root in touched))
+        own = (library.file or library.path).absolute()  # the file, or the package's directory
+        covering = [root for root in roots if _is_within(own, root)]
+        if covering:
+            hashes.append("content:" + ",".join(hash_path(root) for root in covering))
+        elif any(_is_within(own.resolve(), directory) for directory in installed):
+            hashes.append(f"installed:{library.name}:{own}")
         else:
-            hashes.append(f"installed:{library.name}:{path}")
+            hashes.append("content:" + hash_path(own))
     return tuple(hashes)
 
 
@@ -223,7 +248,10 @@ def load_record(directory: Path) -> BuildRecord | None:
         data = json.loads((directory / RECORD_NAME).read_text())
         return BuildRecord(
             experiment=Experiment(**data["experiment"]),
-            loaded_libraries=tuple(LoadedLibrary(item["name"], Path(item["path"])) for item in data["loaded_libraries"]),
+            loaded_libraries=tuple(
+                LoadedLibrary(item["name"], Path(item["path"]), Path(item["file"]) if item.get("file") else None)
+                for item in data["loaded_libraries"]
+            ),
             hashes=tuple(data["hashes"]),
             roots=tuple(Path(root) for root in data.get("roots", ())),
         )
@@ -280,6 +308,10 @@ def _remove(directory: Path) -> None:
     shutil.rmtree(trash, ignore_errors=True)
 
 
+def _is_within(path: Path, directory: Path) -> bool:
+    return path == directory or directory in path.parents
+
+
 def _tracked_roots(config: BuildConfig) -> list[Path]:
     roots = [package_root(Path(source)) for source in [*config.extra_sources, config.model_path]]
     roots += [library.directory.absolute() for library in config.libraries if library.directory is not None]
@@ -297,17 +329,21 @@ def _relocate(
     """
     if len(built_roots) != len(roots):
         return list(loaded)
+
+    def moved(path: Path) -> Path:
+        for built_root, root in zip(built_roots, roots):
+            if _is_within(path, built_root):
+                return root / path.relative_to(built_root)
+            if path in built_root.parents:
+                return root.parents[built_root.parents.index(path)]
+        return path
+
     relocated = []
     for library in loaded:
-        path = library.path.absolute()
-        for built_root, root in zip(built_roots, roots):
-            if path == built_root or built_root in path.parents:
-                path = root / path.relative_to(built_root)
-                break
-            if path in built_root.parents:
-                path = root.parents[built_root.parents.index(path)]
-                break
-        relocated.append(LoadedLibrary(library.name, path))
+        path, file = moved(library.path.absolute()), library.file
+        if file is not None:  # a source file that is a root itself may have another name there
+            file = moved(file.absolute()) if file.absolute() in built_roots else path / file.name
+        relocated.append(LoadedLibrary(library.name, path, file))
     return relocated
 
 
