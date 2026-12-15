@@ -118,12 +118,12 @@ registry.register_slot("guidance", {"pn": "Lib.PN", "pp": "Lib.PP"}, default="pn
 
 - `path` is the slot's dotted path in the model. Selecting an option sets `build.class_choices[path]` to its class name, so a slot is an ordinary group whose options fill that one entry.
 - `name` defaults to the lower-cased last segment of `path`. It must be a Hydra group name (letters, digits and underscores, not starting with a digit); otherwise pass one as `name=`. A `ValueError` also reports a name that is already registered, or a `default` that is not one of the options.
-- Every slot is in the defaults list of a run config, `null` when it has no `default`. The defaults lists are built in `create_run`, so register slots before creating run configs.
+- Every slot is in the defaults list of a run config, `null` when it has no `default`. The defaults lists are built in `build_run_config`, so register slots before creating run configs: a run config created earlier has no `build/slot/<name>` default, and `build/slot/<name>=opt` fails with "No match in the defaults list".
 
 ```bash
 uv run python -m my_simulation build/slot/guidance=pp                 # choose an option
 uv run python -m my_simulation '~build/slot/guidance'                 # drop the default: no class is chosen
-uv run python -m my_simulation -m build/slot/a=x,y build/slot/b=u,v   # sweep two slots: four runs
+uv run python -m my_simulation -m build/slot/guidance=pn,pp build/slot/sensor=a,b   # sweep two slots (`sensor` is a second registered slot): four runs
 ```
 
 In an experiment, `selections={"build/slot/guidance": "pp"}` chooses an option, and `None` drops the default.
