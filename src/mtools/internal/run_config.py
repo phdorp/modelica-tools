@@ -163,10 +163,13 @@ def _unknown_keys(node: Any, path: str) -> Iterator[tuple[str, str]]:
                 (base.__name__ for base in config_type.__mro__ if base.__module__ == session_config.__name__),
                 config_type.__name__,
             )
+            is_run_config = not path
             yield from (
                 (name, owner)
                 for key, name in children
-                if key not in declared and name not in _UNCHECKED and not (not path and _is_config_group(node, key))
+                if key not in declared
+                and name not in _UNCHECKED
+                and not (is_run_config and _is_config_group(node, key))
             )
     else:
         return
@@ -179,9 +182,11 @@ def _unknown_keys(node: Any, path: str) -> Iterator[tuple[str, str]]:
 def _is_config_group(root: DictConfig, key: Any) -> bool:
     """Whether ``root.key`` is a config group's option rather than a stray key.
 
-    Only a config group in the defaults list (or added with ``+group=option``) puts a node
-    with a config type at the top level of a composed run config without a field for it,
-    typically as a source for interpolations. A key added by an override has no config type.
+    Only a config group in the defaults list puts a node with a config type at the top
+    level of a composed run config without a field for it, typically as a source for
+    interpolations. A key added by an override has no config type. The group's own keys are
+    checked against its config type, but not if the group is a ``_target_`` node, which
+    nothing instantiates here.
     """
     if OmegaConf.is_interpolation(root, key) or OmegaConf.is_missing(root, key):
         return False
