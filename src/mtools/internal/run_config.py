@@ -114,7 +114,8 @@ def _rejected_key(config: DictConfig, error: InstantiationException) -> str | No
     that is what ``error`` reports.
 
     A ``TypeError`` raised inside the target can report the same, so the key must also be
-    one that the node passes on and the target's signature cannot take.
+    one that the node passes on (not a ``zen_meta`` key) and the target's signature cannot
+    take.
     """
     cause = error.__cause__
     match = _UNEXPECTED_KEYWORD.search(str(cause)) if isinstance(cause, TypeError) else None
@@ -122,6 +123,9 @@ def _rejected_key(config: DictConfig, error: InstantiationException) -> str | No
     path = str(error).partition("\nfull_key: ")[2]
     node = OmegaConf.select(config, path) if path else config
     if match is None or not isinstance(node, DictConfig) or match[1] not in node:
+        return None
+    # hydra-zen keeps ``zen_meta`` keys in the node but never passes them to the target.
+    if match[1] in (node.get("_zen_exclude") or ()):
         return None
     try:
         # With ``zen_meta`` or ``zen_wrappers``, ``_target_`` is hydra-zen's own function.

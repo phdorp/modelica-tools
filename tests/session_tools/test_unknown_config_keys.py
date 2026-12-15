@@ -272,6 +272,10 @@ def _passes_an_unknown_keyword_on(model_name: str = "KinematicVehicle"):
     return Build(model_path=MODEL_PATH, model_name=model_name, model=1)  # type: ignore[call-arg]
 
 
+def _passes_a_meta_name_on(model_name: str = "KinematicVehicle"):
+    return Build(model_path=MODEL_PATH, model_name=model_name, helper=2)  # type: ignore[call-arg]
+
+
 def _passes_its_own_argument_on(model: str = "KinematicVehicle"):
     return Build(model_path=MODEL_PATH, model_name=model, model=model)  # type: ignore[call-arg]
 
@@ -285,6 +289,7 @@ def _fails_otherwise(**kwargs):
     [
         pytest.param(hydra_zen.builds(_passes_an_unknown_keyword_on), id="inside-the-factory"),
         pytest.param(hydra_zen.builds(_passes_its_own_argument_on, model="x"), id="inside-with-a-config-key"),
+        pytest.param(hydra_zen.builds(_passes_a_meta_name_on, zen_meta={"helper": 1}), id="inside-with-a-meta-key"),
         pytest.param(hydra_zen.builds(_rejects_its_own_keyword, unknown=1), id="var-keyword"),
         pytest.param(hydra_zen.builds(_fails_otherwise), id="other-type-error"),
     ],
