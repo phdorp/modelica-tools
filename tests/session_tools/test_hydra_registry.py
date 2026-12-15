@@ -475,11 +475,14 @@ class TestRegisterGroupOptions:
             selections={"parameters/state_0": None},
             name="dropped",
         )
+        registry.create_run(model_name="KinematicVehicle", settings=settings, model_path=model_path, name="plain")
         registry.add_to_hydra_store(overwrite_ok=True)
 
         with initialize(version_base=None, config_path=None):
             dropped_cfg = compose(config_name="dropped")
+            plain_cfg = compose(config_name="plain")
 
+        assert dropped_cfg.settings == plain_cfg.settings
         assert dropped_cfg.settings.parameters.state_0.px == 7.0
 
     def test_selections_mapping_is_not_mutated(self) -> None:
