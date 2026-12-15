@@ -343,9 +343,10 @@ class HydraZenRegistry:
                 the group is already registered, or ``default`` is not one of
                 the ``options``. Nothing is registered then.
         """
-        if not path.strip():
+        path = path.strip()
+        if not path:
             raise ValueError("slot path must not be empty")
-        slot_name = name if name is not None else path.strip().split(".")[-1].lower()
+        slot_name = name if name is not None else path.split(".")[-1].lower()
         if not (slot_name.isascii() and slot_name.isidentifier()):
             raise ValueError(
                 f"slot name {slot_name!r} is not a Hydra group name (letters, digits and "
@@ -504,6 +505,7 @@ class HydraZenRegistry:
         Returns:
             A config type created by ``hydra_zen.make_config``.
         """
+        choices = dict(class_choices or {})
         build = session_config.Build(
             model_path=model_path,
             model_name=model_name,
@@ -511,12 +513,12 @@ class HydraZenRegistry:
             extra_sources=list(extra_sources),
             libraries=list(libraries),
             omc_flags=dict(omc_flags or {}),
-            class_choices=dict(class_choices or {}),
+            class_choices=choices,
             fmu=fmu,
         )
         run_selections: dict[str, str | None] = dict(selections or {})
         for group, slot_path in self._slots.items():
-            if slot_path in (class_choices or {}):
+            if slot_path in choices:
                 run_selections.setdefault(group, None)
         return self.build_run_config(
             base=session_config.SimulationRun,

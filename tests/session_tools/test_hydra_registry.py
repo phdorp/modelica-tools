@@ -864,6 +864,13 @@ class TestRegisterSlot:
             with pytest.raises(Exception):
                 self._choices(registry, [f"build/slot/law={option}"])
 
+    def test_slot_path_is_stripped_before_it_is_stored(self):
+        registry = self._registry()
+        registry.register_slot(" g", {"a": "L.A"}, default="a")
+        self._run(registry, class_choices={"g": "L.Mine"})
+
+        assert self._choices(registry) == {"g": "L.Mine"}
+
     def test_register_slot_rejects_a_default_outside_the_options(self):
         registry = self._registry()
 
