@@ -13,7 +13,8 @@ SimulationRun
 │   ├── target                   "C" (default) or "Cpp"
 │   ├── extra_sources            list of files
 │   ├── libraries                list of Library(name, version, directory)
-│   └── omc_flags                {"-d": "initialization", "--flag": None}
+│   ├── omc_flags                {"-d": "initialization", "--flag": None}
+│   └── class_choices            {"guidance": "Lib.PN"}, the class chosen for each slot
 ├── settings: RunSettings        how to run it
 │   ├── parameters               a (nested) parameter dataclass
 │   ├── start_time, stop_time, interval, tolerance, solver
@@ -26,6 +27,7 @@ SimulationRun
 | `build.model_path`, `build.model_name` | Source file and fully qualified model class. Results are keyed by the name. |
 | `build.target` | `C` (default) or `Cpp`; see [Targets](omc-backend.md#targets). |
 | `build.extra_sources`, `build.libraries`, `build.omc_flags` | Extra packages, libraries (`name`, `version`, `directory`) and OMC flags. `--simCodeTarget` is rejected; use `build.target`. |
+| `build.class_choices` | The class to use for each replaceable slot of the model, `{path: class}`; see [Slots](#slots). |
 | `settings.parameters.*` | Parameter values. The structure follows the parameter dataclass. |
 | `settings.start_time`, `stop_time`, `interval`, `tolerance`, `solver` | Values left unset come from the model's `experiment` annotation, or OMC's defaults (0 to 1 s) if it has none. The default solver comes from the `__OpenModelica_simulationFlags(s=...)` annotation, else `dassl`. |
 | `settings.variable_filter`, `emit_protected`, `timeout`, `abort_on_chattering` | Result columns (an OMC regular expression; Python's `re` for FMU runs), protected variables, a time limit in seconds, and aborting a chattering run (C only). |
@@ -87,6 +89,7 @@ run_default = registry.create_run(
 |---|---|
 | `model_name`, `model_path` | The model class and its source file. A model inside a package is loaded from the package's `package.mo`. |
 | `target`, `extra_sources`, `libraries`, `omc_flags` | The other `build` fields. |
+| `class_choices` | `{path: class}` for the slots of this run config. A path it fixes drops that slot's registry-wide default for this run config; a command-line override still wins. See [Slots](#slots). |
 | `settings` | A `RunSettings`. When it is omitted, the parameters come from the `settings/parameters` group and every other value comes from the model's annotation. A `settings` group default replaces it either way. |
 | `selections` | `{group: option}`, choosing a non-default option of a registered group for this run config. `None` as the option drops the group's registry-wide default for this run config only. |
 | `include_experiment_group` | Whether experiments can be applied to this run config (`experiment=<name>`). |
@@ -104,6 +107,38 @@ To run an FMU instead of a native build, pass `fmu=FmuExport()` to `create_run`,
 - **`settings`** holds `RunSettings` instances. Their `parameters` are merged with the `settings/parameters` group, so leave them `MISSING`.
 
 Group options are shared by every run config in the registry.
+
+## Slots
+
+A slot is a place in the model where one of several classes can be plugged in, for example a replaceable guidance law. `register_slot(path, options, default=None, name=None)` registers the choices and returns the config group `build/slot/<name>`:
+
+```python
+registry.register_slot("guidance", {"pn": "Lib.PN", "pp": "Lib.PP"}, default="pn")  # "build/slot/guidance"
+```
+
+- `path` is the slot's dotted path in the model. Selecting an option sets `build.class_choices[path]` to its class name, so a slot is an ordinary group whose options fill that one entry.
+- `name` defaults to the lower-cased last segment of `path`. It must be a Hydra group name (letters, digits and underscores, not starting with a digit); otherwise pass one as `name=`. A `ValueError` also reports a name that is already registered, or a `default` that is not one of the options.
+- Every slot is in the defaults list of a run config, `null` when it has no `default`. The defaults lists are built in `create_run`, so register slots before creating run configs.
+
+```bash
+uv run python -m my_simulation build/slot/guidance=pp                 # choose an option
+uv run python -m my_simulation '~build/slot/guidance'                 # drop the default: no class is chosen
+uv run python -m my_simulation -m build/slot/a=x,y build/slot/b=u,v   # sweep two slots: four runs
+```
+
+In an experiment, `selections={"build/slot/guidance": "pp"}` chooses an option, and `None` drops the default.
+
+`create_run(class_choices={"guidance": "Lib.Mine"})` fixes a slot for one run config without registering it. It beats a slot default (which it drops for that run config only) and loses to a command-line override. An explicit `selections` entry for the slot group wins over that drop.
+
+For a slot that is not registered, set the entry directly with `++`:
+
+```bash
+uv run python -m my_simulation '++build.class_choices={guidance:Lib.PN}'
+```
+
+Two dict sweeps of `build.class_choices` in one multirun collapse into one dimension, because Hydra cannot tell them apart. Register the slots to sweep several of them.
+
+When several models share a registry, register a slot without a `default`. A slot default reaches every run config, including one from `create_fmu_run`, and so a run config whose model has no such slot. Drop it there with `selections={"build/slot/<name>": None}`.
 
 ## Experiments
 
