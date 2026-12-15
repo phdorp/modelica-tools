@@ -7,6 +7,7 @@ import hydra_zen
 import pytest
 from hydra import compose, initialize
 from hydra.core.global_hydra import GlobalHydra
+from hydra.errors import ConfigCompositionException
 from hydra_zen import MISSING
 from omegaconf import OmegaConf
 
@@ -860,9 +861,9 @@ class TestRegisterSlot:
         self._run(registry)
 
         assert self._choices(registry) == {"b.law": "Lib.X"}
-        for option in ("other1", "other2", "other3"):
-            with pytest.raises(Exception):
-                self._choices(registry, [f"build/slot/law={option}"])
+        for group, option in (("law", "other1"), ("law", "other2"), ("law2", "other3")):
+            with pytest.raises(ConfigCompositionException):
+                self._choices(registry, [f"build/slot/{group}={option}"])
 
     def test_slot_path_is_stripped_before_it_is_stored(self):
         registry = self._registry()
