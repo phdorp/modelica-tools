@@ -871,6 +871,17 @@ class TestRegisterSlot:
 
         assert self._choices(registry) == {"g": "L.Mine"}
 
+    def test_group_registered_after_a_slot_cannot_reuse_its_group(self):
+        registry = self._registry()
+        registry.register_slot("b.law", {"x": "Lib.X"}, default="x")
+
+        with pytest.raises(ValueError, match="build/slot/law"):
+            registry.register_group_name("build/slot/law")
+        with pytest.raises(ValueError, match="build/slot/law"):
+            registry.register_group_option("build/slot/law", "other", {"k": 1})
+        self._run(registry)
+        assert self._choices(registry) == {"b.law": "Lib.X"}
+
     def test_register_slot_rejects_a_default_outside_the_options(self):
         registry = self._registry()
 

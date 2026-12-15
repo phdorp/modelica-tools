@@ -220,7 +220,7 @@ class HydraZenRegistry:
         group_id = group_name or self._group_name(normalized_path)
 
         # Check for conflicts: group_id -> package and package -> group_id
-        if group_id in self._group_names:
+        if group_id in self._group_names or group_id in self._slots:
             raise ValueError(f"Hydra group name '{group_id}' is already registered")
 
         if normalized_path in self._package_to_group:
