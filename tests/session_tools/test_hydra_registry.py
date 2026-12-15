@@ -11,7 +11,7 @@ from hydra_zen import MISSING
 from omegaconf import OmegaConf
 
 import mtools.session_config as session_config
-from mtools.hydra_registry import ExperimentSpec, HydraZenRegistry
+from mtools.hydra_registry import ExperimentSpec, HydraZenRegistry, RunConfig
 
 
 @dataclasses.dataclass
@@ -258,6 +258,52 @@ class TestExperimentConfigs:
 
         with pytest.raises(KeyError, match="unknown experiment"):
             registry.compose_experiment("missing")
+
+    def _registry_with_group_default(self) -> tuple[HydraZenRegistry, RunConfig]:
+        registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+        registry.register_group_name("settings.parameters.state_0", "parameters/state_0")
+        registry.register_group_options(
+            "parameters/state_0",
+            {"zero_state": State(), "front_position": State(px=1.0)},
+            default="front_position",
+        )
+        run_default = registry.create_run(
+            model_name="KinematicVehicle",
+            settings=session_config.RunSettings(parameters=KinematicVehicle(state_0=State(px=7.0))),
+            model_path=Path("tests/session_tools/models/kinematic_vehicle.mo").resolve(),
+            include_experiment_group=True,
+            name="default",
+        )
+        return registry, run_default
+
+    def test_experiment_none_selection_drops_default_for_that_experiment_only(self) -> None:
+        registry, run_default = self._registry_with_group_default()
+        registry.register_experiment(
+            name="dropped", base_run_config=run_default, selections={"parameters/state_0": None}
+        )
+        registry.register_experiment(
+            name="zero", base_run_config=run_default, selections={"parameters/state_0": "zero_state"}
+        )
+        registry.add_to_hydra_store(overwrite_ok=True)
+
+        dropped_cfg = registry.compose_experiment("dropped")
+        zero_cfg = registry.compose_experiment("zero")
+        plain_cfg = registry.compose("default")
+
+        assert dropped_cfg.settings.parameters.state_0.px == 7.0
+        assert zero_cfg.settings.parameters.state_0.px == 0.0
+        assert plain_cfg.settings.parameters.state_0.px == 1.0
+
+    def test_experiment_spec_none_selection_drops_default(self) -> None:
+        registry, run_default = self._registry_with_group_default()
+        registry.register_experiments(
+            [ExperimentSpec(name="dropped", selections={"parameters/state_0": None})],
+            base_run_config=run_default,
+        )
+        registry.add_to_hydra_store(overwrite_ok=True)
+
+        assert registry.compose_experiment("dropped").settings.parameters.state_0.px == 7.0
+        assert registry.compose("default").settings.parameters.state_0.px == 1.0
 
 
 def test_register_experiment_can_be_reused_across_registries():

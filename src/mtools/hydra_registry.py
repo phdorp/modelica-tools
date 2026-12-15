@@ -93,15 +93,16 @@ class ExperimentSpec:
         name: Experiment name registered under the ``experiment`` group.
         overrides: Mapping of hierarchy path to config instance, replacing the
             selected group's default.
-        selections: Mapping of hierarchy path to group option name.
+        selections: Mapping of hierarchy path to group option name; ``None``
+            drops the group's default for this experiment only.
     """
 
     #: Experiment name registered under the ``experiment`` group.
     name: str
     #: Mapping of hierarchy path to config instance.
     overrides: Mapping[str, DataClass] | None = None
-    #: Mapping of hierarchy path to group option name.
-    selections: Mapping[str, str] | None = None
+    #: Mapping of hierarchy path to group option name; ``None`` drops the group's default.
+    selections: Mapping[str, str | None] | None = None
 
 
 class HydraZenRegistry:
@@ -728,7 +729,7 @@ class HydraZenRegistry:
         *,
         name: str,
         base_run_config: RunConfig,
-        selections: Mapping[str, str] | None = None,
+        selections: Mapping[str, str | None] | None = None,
         overrides: Mapping[str, DataClass] | None = None,
     ) -> None:
         """Register an experiment config under the ``experiment`` group.
@@ -750,7 +751,9 @@ class HydraZenRegistry:
                 or ``create_run`` with ``name``), so the experiment stays
                 connected to it. It defaults for ``compose_experiment`` /
                 ``get_experiment_run_config`` when no run config is given.
-            selections: Mapping of hierarchy path to selected option names.
+            selections: Mapping of hierarchy path to selected option names;
+                ``None`` drops the group's registry-wide default for this
+                experiment only.
             overrides: Mapping of hierarchy path to dataclass config instances
                 to use as override targets.
 
