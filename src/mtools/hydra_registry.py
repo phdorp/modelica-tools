@@ -135,7 +135,10 @@ class HydraZenRegistry:
         # options can later be attached to the package using the registered
         # group identifier as an alias.
         self._package_to_group: dict[str, str] = {}
-        self._hydra_defaults: dict[str, str] = {}
+        self._hydra_defaults: dict[str, str | None] = {}
+        # Map from slot group (``build/slot/<name>``) to the slot's class path,
+        # in registration order. Slots fill ``build.class_choices``.
+        self._slots: dict[str, str] = {}
         # Map from registered run config name to the run config type, so
         # callers (e.g. multirun sweeps) can retrieve it without keeping
         # their own reference.
@@ -309,6 +312,60 @@ class HydraZenRegistry:
         for name, config in options.items():
             self.register_group_option(group_id, name=name, config=config, default=(name == default))
 
+    def register_slot(
+        self,
+        path: str,
+        options: Mapping[str, str],
+        *,
+        default: str | None = None,
+        name: str | None = None,
+    ) -> str:
+        """Register a slot: a choice among class names that fills ``build.class_choices``.
+
+        Each option is stored in the group ``build/slot/<name>``; selecting an
+        option sets ``build.class_choices[path]`` to its class name. Every slot
+        is in the defaults list (``None`` without a ``default``), after every
+        other group and after the slots it contains.
+
+        Args:
+            path: Dotted path of the slot in the model, the key in ``class_choices``.
+            options: Mapping of option name to the fully qualified class name.
+            default: Name of the option selected by default; ``None`` selects none.
+            name: Group name of the slot. Defaults to the lower-cased last
+                segment of ``path``.
+
+        Returns:
+            The slot's Hydra group, ``build/slot/<name>``.
+
+        Raises:
+            ValueError: If ``path`` is empty, the name is not a group name
+                (letters, digits and underscores, not starting with a digit),
+                the group is already registered, or ``default`` is not one of
+                the ``options``. Nothing is registered then.
+        """
+        if not path.strip():
+            raise ValueError("slot path must not be empty")
+        slot_name = name if name is not None else path.strip().split(".")[-1].lower()
+        if not (slot_name.isascii() and slot_name.isidentifier()):
+            raise ValueError(
+                f"slot name {slot_name!r} is not a Hydra group name (letters, digits and "
+                "underscores, not starting with a digit); pass a valid one as `name=`"
+            )
+        group = f"build/slot/{slot_name}"
+        if group in self._slots or group in self._group_names:
+            raise ValueError(f"Hydra group name '{group}' is already registered")
+        if default is not None and default not in options:
+            raise ValueError(
+                f"default option {default!r} is not among the registered options {sorted(options)}"
+            )
+
+        group_store = self._store(group=group, package="build.class_choices")
+        for option_name, class_name in options.items():
+            group_store({path: class_name}, name=option_name)
+        self._slots[group] = path
+        self._hydra_defaults[group] = default
+        return group
+
     def _build_hydra_defaults(
         self, selections: Mapping[str, str | None] | None = None, include_self: bool = True, override: bool = False
     ) -> DefaultsList:
@@ -337,6 +394,12 @@ class HydraZenRegistry:
             key = f"override /{group}" if override else group
             if hierarchy_path in selections:
                 defaults.append({key: selections[hierarchy_path]})
+
+        # Slots follow every other group; a parent slot sorts before its nested slots so
+        # the nested choice is composed last.
+        for group, slot_path in sorted(self._slots.items(), key=lambda x: tuple(x[1].split("."))):
+            if group in selections:
+                defaults.append({f"override /{group}" if override else group: selections[group]})
         return defaults
 
     def build_run_config(
