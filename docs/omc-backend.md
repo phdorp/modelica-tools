@@ -87,6 +87,12 @@ There is no automatic eviction; delete `<work dir>/builds/` to clear it. C heade
 
 Exported FMUs are cached under the same rules; their key adds the FMU settings and the CMake version (not its path), and a run without a `cmake` on `PATH` fails its config check before the export; see [FMU runs](fmu-runs.md#caching).
 
+## Known limitations
+
+- **Class choices.** mtools checks neither that a chosen class fits its slot's kind or `constrainedby` interface, nor that a slot isn't `final`: OMC accepts both, so the build is of the wrong model, without an error (OpenModelica 1.27.2 checks neither; the `final` check is #134). A path *through* a class that isn't replaceable (`t.N.extra` with `N = M` a non-replaceable short class) can't be followed and is rejected as having no element `N`.
+- **Models named through inheritance** (`B.M` where `package B extends A`) build as a wrapper of the model. Its exported FMU, and your own `model Y extends B.M`, carry OMC's default `DefaultExperiment`: mtools runs use the model's `experiment` annotation, other tools see the defaults.
+- **Library hashes.** Data or include files beside a single-file library aren't hashed. A large `MODELICAPATH` library makes cache hits slower. The Windows library directories are untested.
+
 ## Errors and logging
 
 All failures raise public exceptions from `mtools.errors`, with a header naming the model and stage, followed by OMC's filtered diagnostics:
