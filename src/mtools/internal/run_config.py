@@ -159,13 +159,33 @@ def _unknown_keys(node: Any, path: str) -> Iterator[tuple[str, str]]:
                 (base.__name__ for base in config_type.__mro__ if base.__module__ == session_config.__name__),
                 config_type.__name__,
             )
-            yield from ((name, owner) for key, name in children if key not in declared and name not in _UNCHECKED)
+            yield from (
+                (name, owner)
+                for key, name in children
+                if key not in declared and name not in _UNCHECKED and not (not path and _is_config_group(node, key))
+            )
     else:
         return
     for key, name in children:
         # An interpolated node is checked where it is defined.
         if name not in _UNCHECKED and not OmegaConf.is_interpolation(node, key) and not OmegaConf.is_missing(node, key):
             yield from _unknown_keys(node[key], name)
+
+
+def _is_config_group(root: DictConfig, key: Any) -> bool:
+    """Whether ``root.key`` is a config group's option rather than a stray key.
+
+    Only a config group in the defaults list (or added with ``+group=option``) puts a node
+    with a config type at the top level of a composed run config without a field for it,
+    typically as a source for interpolations. A key added by an override has no config type.
+    """
+    if OmegaConf.is_interpolation(root, key) or OmegaConf.is_missing(root, key):
+        return False
+    node = root[key]
+    if not isinstance(node, DictConfig):
+        return False
+    config_type = OmegaConf.get_type(node)
+    return dataclasses.is_dataclass(config_type) and not issubclass(config_type, dict)
 
 
 def validate(run: session_config.SimulationRun) -> tuple[backend.BuildConfig, backend.RunSettings]:

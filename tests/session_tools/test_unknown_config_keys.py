@@ -133,6 +133,47 @@ def test_legitimate_keys_are_accepted(make):
 
 
 @dataclasses.dataclass
+class _Source:
+    k: float = 3.0
+
+
+def _compose_with_group_source(*overrides: str) -> DictConfig:
+    """A hand-written run config that lists the config group ``source`` before ``_self_`` and
+    only interpolates from it."""
+    store = hydra_zen.ZenStore()
+    store(group="source", name="a")(_Source())
+    run = hydra_zen.make_config(
+        bases=(SimulationRun,),
+        hydra_defaults=[{"source": "a"}, "_self_"],
+        build=build_default,
+        settings=RunSettings(parameters={"k": "${source.k}"}),  # type: ignore[arg-type]
+    )
+    store(run, name="run")
+    return HydraZenRegistry(store=store).compose("run", overrides=list(overrides))
+
+
+def test_a_config_group_of_the_defaults_may_only_be_an_interpolation_source():
+    run = run_config.instantiate(_compose_with_group_source())
+
+    assert run.settings.parameters == {"k": 3.0}
+
+
+def test_a_config_group_of_the_defaults_is_checked_inside():
+    with pytest.raises(ConfigError) as raised:
+        run_config.instantiate(_compose_with_group_source("+source.nonsense=1"))
+
+    assert raised.value.diagnostics == "source.nonsense: _Source has no such key"
+
+
+@pytest.mark.parametrize("override", ["+nonsense=1", "+nonsense.k=1"])
+def test_a_top_level_key_that_is_no_config_group_is_still_unknown(override):
+    with pytest.raises(ConfigError) as raised:
+        run_config.instantiate(_compose_with_group_source(override))
+
+    assert raised.value.diagnostics == "nonsense: SimulationRun has no such key"
+
+
+@dataclasses.dataclass
 class _Extended(KinematicVehicle):
     gain: float = 2.0
     table: dict[str, float] = dataclasses.field(default_factory=dict)
