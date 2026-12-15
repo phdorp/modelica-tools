@@ -197,11 +197,12 @@ def fmu_script_version() -> str:
 
 def _template_hash(sample: BuildConfig) -> str:
     """Return a short hash of the build script written for ``sample``."""
-    # Plain, a variant, and a variant of a composition: they differ by more than the added models.
+    # Plain, a variant, a variant of a composition and a wrapper without choices: they differ by more than the added models.
     scripts = (
         build_script(sample, "model")
         + build_script(sample, "model", {"n": "1"})
         + build_script(sample, "model", {"n": "1"}, _SAMPLE_SLOTS, '"-d"', "Base.Model")
+        + build_script(sample, "model", None, {}, '"-d"', "Base.Model")
     )
     return hashlib.sha256(scripts.encode()).hexdigest()[:16]
 

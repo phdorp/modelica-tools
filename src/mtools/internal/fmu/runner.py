@@ -91,7 +91,8 @@ def simulate_export(build: Build, settings: RunSettings) -> pd.DataFrame:
             if key not in run.build_values
         }
         # A variant keeps the values it was built with, should it need a further variant.
-        with omc_build.build(build.config, {**build.build_values, **run.build_values}) as variant:
+        values = {**build.build_values, **run.build_values}
+        with omc_build.build(build.config, values, experiment.from_declaring_class) as variant:
             return simulate_export(variant, replace(settings, parameters=run_parameters))
     return _run(build.fmu_path, run, settings)
 

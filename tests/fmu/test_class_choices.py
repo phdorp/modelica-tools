@@ -9,7 +9,7 @@ import pytest
 from mtools import sim_tools
 from mtools.errors import ConfigError
 from mtools.internal.omc import build
-from mtools.internal.omc.config import BuildConfig, FmuExportConfig
+from mtools.internal.omc.config import BuildConfig, FmuExportConfig, Target
 from mtools.session_config import Build, FmuExport, RunSettings, SimulationRun
 
 MODEL = Path(__file__).parents[1] / "omc_backend" / "models" / "Composition.mo"
@@ -83,3 +83,21 @@ def test_a_class_choice_that_names_no_slot_is_a_config_error_of_the_export() -> 
         _last_row("Composition.Top", {"h.nope": "Composition.Two"})
 
     assert raised.value.diagnostics == "build.class_choices.h.nope: 'Composition.Holder' has no element 'nope'"
+
+
+@pytest.mark.parametrize("target", ["C", "Cpp"])
+@pytest.mark.parametrize("fmu_type", ["me", "cs"])
+@pytest.mark.parametrize("parameters", [{}, {"p": 3.0}], ids=["plain", "variant"])
+def test_an_exported_inherited_model_runs_over_the_models_experiment(
+    target: Target, fmu_type: str, parameters: Any
+) -> None:
+    """A build of ``Derived.Tuned`` needs the wrapper; the FMU's DefaultExperiment is only OMC's defaults."""
+    if target == "Cpp" and fmu_type == "cs":
+        pytest.skip("Co-Simulation export isn't supported on the Cpp target")
+    model_name = "Composition.Derived.Tuned"
+    run = SimulationRun(
+        build=Build(model_path=MODEL, model_name=model_name, target=target, fmu=FmuExport(fmu_type)),
+        settings=RunSettings(parameters=parameters),
+    )
+    times = sim_tools.simulate(run)[model_name]["time"]
+    assert sorted(set(times.round(9))) == [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]

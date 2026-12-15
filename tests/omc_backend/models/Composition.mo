@@ -106,6 +106,13 @@ package Composition "Models for build.class_choices: every kind of replaceable s
       annotation (experiment(StartTime = 0.5, StopTime = 2, Interval = 0.25, Tolerance = 1e-4));
     end Timed;
 
+    model Tuned "Names compiler options and an experiment, and is also reached through inheritance"
+      parameter Real p = 2;
+      Holder h;
+      annotation (experiment(StartTime = 0.5, StopTime = 2, Interval = 0.25),
+        __OpenModelica_commandLineOptions = "-d=evaluateAllParameters");
+    end Tuned;
+
     model Faulty "Exists, but OMC can't instantiate it"
       extends Composition.Nowhere;
     end Faulty;

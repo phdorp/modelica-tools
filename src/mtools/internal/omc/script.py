@@ -11,7 +11,8 @@ reads them in its build script. A composed build first runs the inspection scrip
 the same libraries and sources and prints those options and the instance trees the choices
 are resolved against. It runs again for the classes those trees only name, when a choice's
 path leads there, and for the composition made so far, when a path is rejected although a
-class slot is chosen.
+class slot is chosen. A model named through inheritance, which OMC 1.27.2 can't translate under that
+name, is built the same way as a composed build without choices.
 """
 
 from __future__ import annotations
@@ -166,9 +167,11 @@ def build_script(
         build_values: Modifier text by parameter name (``{"n": "3", "y0": "{7,8}"}``). When
             given, the script defines ``model <variant> extends <model>(<modifiers>)`` after
             loading the sources and builds that class instead of the model.
-        slots: The resolved class choices. When given, the script defines
+        slots: The resolved class choices. When given, even if empty, the script defines
             ``model <composition> extends <model>(<redeclarations>)`` after loading the sources
             and builds that class instead of the model; a variant then extends the composition.
+            An empty one is the build of a model named through inheritance, which OMC can't translate
+            under that name.
         command_line_options: The model's ``__OpenModelica_commandLineOptions`` expression,
             given with ``slots``; the added models are annotated with it. Without ``slots`` the
             script reads it for a variant itself.
@@ -178,14 +181,14 @@ def build_script(
     lines = _load_lines(config)
     model = config.model_name
 
-    if slots:
+    if slots is not None:
         base, model = model, wrapper_class_name(config.model_name, "composition")
         lines += _derived_model(model, base, composition.redeclare_modifier(slots), command_line_options)
 
     if build_values:
         modifiers = ", ".join(f"{name}={value}" for name, value in sorted(build_values.items()))
         base, model = model, wrapper_class_name(config.model_name, "variant")
-        if slots:
+        if slots is not None:
             lines += _derived_model(model, base, modifiers, command_line_options)
         else:
             lines += _variant_of_model(model, base, modifiers)

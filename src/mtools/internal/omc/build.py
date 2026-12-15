@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 import subprocess
 import zipfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NoReturn
@@ -117,7 +117,7 @@ class Build:
             split = variants.split_parameters(settings.parameters, self.variables, self.model_name)
             if split.build_values:
                 log_variant(self.model_name, split.build_values)
-                with build(self.config, split.build_values) as variant:
+                with build(self.config, split.build_values, self.experiment.from_declaring_class) as variant:
                     return variant.simulate(replace(settings, parameters=dict(split.run_parameters)))
         return run.simulate(self, settings)
 
@@ -132,7 +132,9 @@ def log_variant(model_name: str, names: Iterable[str]) -> None:
     )
 
 
-def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) -> Build:
+def build(
+    config: BuildConfig, build_values: Mapping[str, str] | None = None, named_through_inheritance: bool = False
+) -> Build:
     """Build ``config``, or take it from the cache when nothing changed.
 
     With ``MTOOLS_NO_CACHE=1`` the build is made in a directory of its own under
@@ -142,6 +144,9 @@ def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) ->
         config: What to build.
         build_values: Modifier text by name of parameters to fix at build time; makes a
             variant (see ``Build.simulate``), cached under a key that includes them.
+        named_through_inheritance: Whether an earlier build of ``config`` found the model to
+            be named through inheritance (``Experiment.from_declaring_class``). A variant is then
+            built as a wrapper of the model with its annotations, as that build was.
 
     Raises:
         ConfigError: A ``config.class_choices`` path names no element, or its class doesn't exist.
@@ -151,24 +156,24 @@ def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) ->
     if _is_cpp_export(config):
         logger.warning(CPP_FMU_WARNING.format(model=config.model_name))
     if workdir.no_cache():
-        composed = _composition(config)  # first: a failed inspection then leaves no run directory
-        directory = workdir.new_run_directory("build-")
-        result = _make(config, directory, build_values, composed)
+        composed = _composition(config, named_through_inheritance)  # first: a failed inspection leaves no run directory
+        result = _make_or_wrap(config, lambda: workdir.new_run_directory("build-"), build_values, composed)
+        directory = result.directory
         logger.info("Built '%s' without cache in %s", config.model_name, directory)
         return replace(result, owned=True)
 
     key = cache.cache_key(config, build_values)
     hit = cache.lookup(key, config)
     if hit is None:
-        composed = _composition(config)
-        result = _make(config, workdir.new_tmp_directory(), build_values, composed)
+        composed = _composition(config, named_through_inheritance)
+        result = _make_or_wrap(config, workdir.new_tmp_directory, build_values, composed)
         directory, published = cache.publish(result.directory, key)
         if published:
             logger.info("Built '%s' (cache key %s)", config.model_name, key[:12])
             return replace(result, directory=directory)
         hit = cache.lookup(key, config)
         if hit is None:  # removed again meanwhile; keep this build's data uncached
-            return _make(config, workdir.new_run_directory("build-"), build_values, composed)
+            return _make_or_wrap(config, lambda: workdir.new_run_directory("build-"), build_values, composed)
     directory, record = hit
     logger.info("Reused cached build of '%s' (cache key %s)", config.model_name, key[:12])
     return Build(
@@ -184,23 +189,28 @@ def build(config: BuildConfig, build_values: Mapping[str, str] | None = None) ->
 
 @dataclass(frozen=True)
 class _Composition:
-    """What a composed build needs from the inspection of the model; empty for a plain build.
+    """What a build that extends the model in a wrapper needs from the inspection of the model;
+    empty for a plain build.
 
     Attributes:
-        slots: The resolved class choices.
+        slots: The resolved class choices; ``None`` for a build of the model itself. Empty for
+            a wrapper that redeclares nothing, which builds a model named through inheritance.
         command_line_options: The model's compiler options, which the composed build repeats.
         declaring_class: The name of the class that declares the model, if it is named
             through inheritance.
     """
 
-    slots: Mapping[str, ResolvedSlot] = field(default_factory=dict)
+    slots: Mapping[str, ResolvedSlot] | None = None
     command_line_options: str | None = None
     declaring_class: str | None = None
 
 
-def _composition(config: BuildConfig) -> _Composition:
-    """Inspect the model, only when ``config`` has class choices."""
-    return _inspect(config) if config.class_choices else _Composition()
+def _composition(config: BuildConfig, named_through_inheritance: bool = False) -> _Composition:
+    """Inspect the model, only when ``config`` has class choices or the model is known to be
+    named through inheritance."""
+    if config.class_choices:
+        return _inspect(config)
+    return (_wrapper_of_inherited(config) if named_through_inheritance else None) or _Composition()
 
 
 def _inspect(config: BuildConfig) -> _Composition:
@@ -230,9 +240,30 @@ def _inspect(config: BuildConfig) -> _Composition:
             model_name=config.model_name,
             diagnostics="\n".join(problems.values()),
         )
+    return _Composition(slots, output.command_line_options, _declaring_class(config, instances))
+
+
+def _declaring_class(config: BuildConfig, instances: Mapping[str, Mapping[str, Any] | None]) -> str | None:
+    """The name of the class that declares the model if it is named through inheritance, else ``None``."""
     declared = str((instances[config.model_name] or {}).get("name", config.model_name))
-    declaring_class = None if declared == config.model_name.lstrip(".") else declared
-    return _Composition(slots, output.command_line_options, declaring_class)
+    return None if declared == config.model_name.lstrip(".") else declared
+
+
+def _wrapper_of_inherited(config: BuildConfig) -> _Composition | None:
+    """The wrapper that builds the model with no redeclarations, if it is named through inheritance.
+
+    OMC 1.27.2 can't translate such a model itself (``Internal error createModelInfo failed``), but
+    a wrapper that extends it has a real name. One OMC process tells whether the model is named
+    through inheritance; ``None`` if it isn't, or if that can't be told.
+    """
+    try:
+        output = _inspection(config, [config.model_name])
+    except (TranslationError, CompileError) as error:
+        logger.debug("Can't inspect '%s':\n%s", config.model_name, error)
+        return None
+    if (declaring_class := _declaring_class(config, output.instances)) is None:
+        return None
+    return _Composition({}, output.command_line_options, declaring_class)
 
 
 def _resolve_composed(
@@ -308,6 +339,29 @@ def _inspection(
         return output
     finally:
         workdir.discard(directory)
+
+
+#: What OMC 1.27.2 says when it can't translate a model that is named through inheritance.
+_INTERNAL_ERROR = "Internal error createModelInfo failed"
+
+
+def _make_or_wrap(
+    config: BuildConfig,
+    new_directory: Callable[[], Path],
+    build_values: Mapping[str, str] | None,
+    composed: _Composition,
+) -> Build:
+    """``_make`` in a new directory; for a build of the model itself that fails with OMC's internal
+    error, once more as the wrapper of a model named through inheritance, if it is one."""
+    try:
+        return _make(config, new_directory(), build_values, composed)
+    except TranslationError as error:
+        if composed.slots is not None or _INTERNAL_ERROR not in error.diagnostics:
+            raise
+        if (wrapped := _wrapper_of_inherited(config)) is None:
+            raise
+        logger.debug("Building '%s' as a wrapper of the class %s", config.model_name, wrapped.declaring_class)
+        return _make(config, new_directory(), build_values, wrapped)
 
 
 def _make(

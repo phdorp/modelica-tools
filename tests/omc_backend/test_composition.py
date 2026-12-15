@@ -13,7 +13,7 @@ import pytest
 from mtools.errors import ConfigError, TranslationError
 from mtools.internal.omc import build as build_module
 from mtools.internal.omc.build import Build, build
-from mtools.internal.omc.config import BuildConfig, RunSettings
+from mtools.internal.omc.config import BuildConfig, RunSettings, Target
 from mtools.internal.omc.script import wrapper_class_name
 
 MODEL = Path(__file__).parent / "models" / "Composition.mo"
@@ -538,3 +538,71 @@ def test_a_composition_runs_on_cpp() -> None:
         )
     )
     assert _last(built)["h.cy"] == 20.0
+
+
+TIMED_GRID = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+
+
+@pytest.mark.parametrize("model_name", ["Composition.Extras.Timed", "Composition.Derived.Timed"], ids=["own", "inherited"])
+def test_a_plain_build_of_an_inherited_model_keeps_its_experiment_annotation(model_name: str) -> None:
+    built = build(BuildConfig(model_path=MODEL, model_name=model_name))
+    experiment = built.experiment
+    assert (experiment.start_time, experiment.stop_time, experiment.interval) == (0.5, 2.0, 0.25)
+    assert experiment.tolerance == 1e-4
+    assert sorted(set(built.simulate(RunSettings())["time"].round(9))) == TIMED_GRID
+    assert _last(built)["h.cy"] == 2.0
+
+
+def test_a_plain_build_of_an_inherited_model_keeps_its_solver_and_compiler_options() -> None:
+    stepped = build(BuildConfig(model_path=MODEL, model_name="Composition.Derived.Stepped"))
+    assert stepped.experiment.solver == "euler"
+    flagged = build(BuildConfig(model_path=MODEL, model_name="Composition.Derived.Flagged"))
+    assert not flagged.variables["p"].changeable  # the annotation's -d=evaluateAllParameters
+
+
+def test_a_plain_build_of_an_inherited_model_inspects_the_model_only_after_it_failed(
+    omc_runs: Callable[[], list[str]],
+) -> None:
+    with build(BuildConfig(model_path=MODEL, model_name="Composition.Extras.Timed")):
+        assert omc_runs() == ["build.mos"]
+    with build(BuildConfig(model_path=MODEL, model_name="Composition.Derived.Timed")):
+        assert omc_runs() == ["build.mos", "build.mos", "inspect.mos", "build.mos"]
+
+
+def test_a_translation_error_of_a_class_that_is_not_inherited_is_the_builds_own(
+    omc_runs: Callable[[], list[str]],
+) -> None:
+    with pytest.raises(TranslationError, match="Composition.Nowhere"):
+        build(BuildConfig(model_path=MODEL, model_name="Composition.Broken"))
+    assert omc_runs() == ["build.mos"]
+
+
+def test_a_missing_model_is_the_builds_translation_error_without_a_retry(omc_runs: Callable[[], list[str]]) -> None:
+    with pytest.raises(TranslationError, match="Composition.Missing"):
+        build(BuildConfig(model_path=MODEL, model_name="Composition.Missing"))
+    assert omc_runs() == ["build.mos"]
+
+
+@pytest.mark.parametrize(
+    "model_name", ["Composition.Extras.Tuned", "Composition.Derived.Tuned"], ids=["own", "inherited"]
+)
+def test_a_variant_of_a_model_keeps_its_compiler_options_and_experiment(model_name: str) -> None:
+    config = BuildConfig(model_path=MODEL, model_name=model_name)
+    plain = build(config)
+    variant = build(config, {"p": "3"}, named_through_inheritance=plain.experiment.from_declaring_class)
+    assert not variant.variables["h.c.k"].changeable  # the annotation's -d=evaluateAllParameters
+    assert variant.experiment.stop_time == 2.0
+    assert sorted(set(variant.simulate(RunSettings())["time"].round(9))) == TIMED_GRID
+
+
+def test_a_run_that_needs_a_variant_of_an_inherited_model_keeps_its_experiment() -> None:
+    plain = build(BuildConfig(model_path=MODEL, model_name="Composition.Derived.Tuned"))
+    result = plain.simulate(RunSettings(parameters={"p": 3.0}))
+    assert sorted(set(result["time"].round(9))) == TIMED_GRID
+
+
+def test_a_plain_build_of_an_inherited_model_runs_on_cpp(target: Target) -> None:
+    built = build(BuildConfig(model_path=MODEL, model_name="Composition.Derived.Timed", target=target))
+    assert (built.experiment.start_time, built.experiment.stop_time) == (0.5, 2.0)
+    times = built.simulate(RunSettings(solver="cvode"))["time"]  # dassl on Cpp ignores the interval
+    assert (times.iloc[0], times.iloc[-1]) == (0.5, 2.0)

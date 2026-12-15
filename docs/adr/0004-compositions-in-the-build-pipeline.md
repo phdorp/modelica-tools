@@ -28,3 +28,4 @@ Extended by ADR-0005
 Implemented by #132
 Amended by #132 (2026-12-13): a path through a class OMC only names costs further inspection processes
 Amended by #139 (2026-12-14): the build script of a variant without class choices now reads the compiler-options annotation of the model itself
+Amended by #132 (2026-12-15): a plain build of a model named through inheritance, which OMC can't translate, is retried as the composition wrapper with no redeclarations
