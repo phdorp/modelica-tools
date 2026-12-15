@@ -43,11 +43,15 @@ class Resolution:
         problems: By path, one line per choice that names no slot or no class.
         needed: The classes whose instances are needed too. While any are, ``slots``
             and ``problems`` are incomplete: add those instances and resolve again.
+        missing: For a path whose last element its class lacks in OMC's tree, the name of the
+            class the element would be. OMC leaves out a class that isn't replaceable, so the
+            instance of that name tells (``not_replaceable``); a path in ``problems`` too.
     """
 
     slots: Mapping[str, ResolvedSlot]
     problems: Mapping[str, str]
     needed: Sequence[str]
+    missing: Mapping[str, str] = field(default_factory=dict)
 
 
 def resolve_slots(
@@ -71,23 +75,32 @@ def resolve_slots(
     slots: dict[str, ResolvedSlot] = {}
     problems: dict[str, str] = {}
     needed: dict[str, None] = {}  # an ordered set
+    missing: dict[str, str] = {}
     walk = _Walk(class_choices, instances, composed)
     for path in sorted(class_choices, key=_segments):
         try:
-            slot = _resolve_path(path, instances[model_name], walk, problems)
+            slot = _resolve_path(path, instances[model_name], walk, problems, missing)
         except _Needed as request:
             needed[request.class_name] = None
         else:
             if slot is not None:
                 slots[path] = slot
-    return Resolution(slots, problems, list(needed))
+    return Resolution(slots, problems, list(needed), missing)
 
 
-def _resolve_path(path: str, node: Any, walk: _Walk, problems: dict[str, str]) -> ResolvedSlot | None:
+def not_replaceable(path: str) -> str:
+    """The problem line of a choice for a class that isn't replaceable."""
+    return f"build.class_choices.{path}: '{_segments(path)[-1]}' is not replaceable"
+
+
+def _resolve_path(
+    path: str, node: Any, walk: _Walk, problems: dict[str, str], missing: dict[str, str]
+) -> ResolvedSlot | None:
     """Walk ``path`` down from the model's instance ``node``.
 
     Returns the slot it names. Returns ``None`` after adding a line to ``problems``, and for
-    a path below a choice whose class doesn't exist.
+    a path below a choice whose class doesn't exist. A last element that is missing is also
+    added to ``missing``.
 
     Raises:
         _Needed: The instance of a class on the way hasn't been asked for.
@@ -98,11 +111,11 @@ def _resolve_path(path: str, node: Any, walk: _Walk, problems: dict[str, str]) -
         instance = walk.expanded(instance)
         child = walk.child(instance, segment)
         if child is None:
-            # Only for the slot itself: a path through such a class can't be followed, which is a limit.
-            if depth == len(segments) and walk.hides_class(instance, segment):
-                problems[path] = f"build.class_choices.{path}: '{segment}' is not replaceable"
-            else:
-                problems[path] = f"build.class_choices.{path}: '{_class_name(instance.node)}' has no element '{segment}'"
+            owner = _class_name(instance.node)
+            problems[path] = f"build.class_choices.{path}: '{owner}' has no element '{segment}'"
+            # Only the slot itself: a path through a class that isn't replaceable can't be followed.
+            if depth == len(segments) and _has_elements(instance.node):
+                missing[path] = f"{owner}.{segment}"
             return None
         instance = child
         if instance.node is None:  # a choice names no class: paths below it are skipped, its line covers them
@@ -110,7 +123,7 @@ def _resolve_path(path: str, node: Any, walk: _Walk, problems: dict[str, str]) -
                 problems[path] = f"build.class_choices.{path}: class '{walk.class_choices[path]}' not found"
             return None
     if not instance.element:  # a short class that isn't replaceable
-        problems[path] = f"build.class_choices.{path}: '{segments[-1]}' is not replaceable"
+        problems[path] = not_replaceable(path)
         return None
     restriction = None if instance.element["$kind"] == "component" else instance.element["restriction"]
     return ResolvedSlot(path, walk.class_choices[path], restriction)
@@ -165,23 +178,6 @@ class _Walk:
         if node not in self.instances:
             raise _Needed(node)
         return replace(instance, node=self.instances[node] or node)
-
-    def hides_class(self, instance: _Instance, name: str) -> bool:
-        """Whether the class of ``instance`` has a class ``name`` that its tree leaves out, which
-        OMC does for one that isn't replaceable; it only finds it when asked for it by name.
-
-        Raises:
-            _Needed: Its instance hasn't been asked for.
-        """
-        node = instance.node
-        # Only a class has elements: not a builtin type or a literal of an enumeration.
-        is_class = node not in BUILTIN_TYPES if isinstance(node, str) else isinstance(node, Mapping) and "restriction" in node
-        if not is_class:
-            return False
-        qualified = f"{_class_name(node)}.{name}"
-        if qualified not in self.instances:
-            raise _Needed(qualified)
-        return self.instances[qualified] is not None
 
     def child(self, instance: _Instance, name: str, followed: _Followed = frozenset()) -> _Instance | None:
         """The instance of the element ``name`` of the expanded ``instance``, or ``None``.
@@ -368,6 +364,13 @@ def _is_class(node: Any, name: str) -> bool:
     """Whether an instance node has a class element ``name``."""
     found = _elements(node).get(name)
     return found is not None and found[0]["$kind"] == "class"
+
+
+def _has_elements(node: Any) -> bool:
+    """Whether an instance node is a class (not a builtin type or an enumeration literal)."""
+    if isinstance(node, str):
+        return node not in BUILTIN_TYPES
+    return isinstance(node, Mapping) and "restriction" in node
 
 
 def _class_name(node: Any) -> str:

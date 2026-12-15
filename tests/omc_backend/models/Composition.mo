@@ -362,6 +362,20 @@ package Composition "Models for build.class_choices: every kind of replaceable s
 
   model ShortFixed = Fixed;
 
+  model HoldsBoth
+    Fixed m;
+    HoldsBad o;
+  end HoldsBoth;
+
+  model HoldsBad "Has a class that isn't replaceable and that OMC can't instantiate"
+    model Bad = Nowhere;
+    Real x = 1;
+  end HoldsBad;
+
+  model OwnsBad
+    HoldsBad o;
+  end OwnsBad;
+
   model Broken "Exists, but OMC can't instantiate it"
     extends Composition.Nowhere;
   end Broken;

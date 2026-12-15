@@ -417,6 +417,30 @@ def test_a_class_that_is_not_replaceable_is_reported_as_such(path: str, owner: s
     ]
 
 
+def test_a_class_that_is_not_replaceable_and_cannot_be_instantiated_is_a_missing_element() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"o.Bad": "Composition.Two"}, model_name="Composition.OwnsBad")
+    assert exc.value.diagnostics == "build.class_choices.o.Bad: 'Composition.HoldsBad' has no element 'Bad'"
+
+
+def test_a_class_that_cannot_be_instantiated_does_not_hide_one_that_is_not_replaceable() -> None:
+    choices = {"m.Inner": "Composition.Two", "o.Bad": "Composition.Two"}
+    with pytest.raises(ConfigError) as exc:
+        _composed(choices, model_name="Composition.HoldsBoth")
+    assert exc.value.diagnostics.splitlines() == [
+        "build.class_choices.m.Inner: 'Inner' is not replaceable",
+        "build.class_choices.o.Bad: 'Composition.HoldsBad' has no element 'Bad'",
+    ]
+
+
+def test_a_valid_choice_costs_no_inspection_for_a_class_that_is_not_replaceable(
+    omc_runs: Callable[[], list[str]],
+) -> None:
+    choices = {"M": "Composition.Extended", "m.extra": "Composition.MarkedFilter"}
+    with _composed(choices, model_name="Composition.Typed"):
+        assert omc_runs() == ["inspect.mos", "inspect.mos", "build.mos"]
+
+
 def test_a_path_through_a_class_that_is_not_replaceable_is_not_followed() -> None:
     with pytest.raises(ConfigError) as exc:
         _composed({"m.Inner.nope": "Composition.Two"}, model_name="Composition.HoldsFixed")
@@ -568,7 +592,9 @@ def test_a_composition_runs_on_cpp() -> None:
 TIMED_GRID = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 
 
-@pytest.mark.parametrize("model_name", ["Composition.Extras.Timed", "Composition.Derived.Timed"], ids=["own", "inherited"])
+@pytest.mark.parametrize(
+    "model_name", ["Composition.Extras.Timed", "Composition.Derived.Timed"], ids=["own", "inherited"]
+)
 def test_a_plain_build_of_an_inherited_model_keeps_its_experiment_annotation(model_name: str) -> None:
     built = build(BuildConfig(model_path=MODEL, model_name=model_name))
     experiment = built.experiment

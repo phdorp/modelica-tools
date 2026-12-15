@@ -235,12 +235,37 @@ def _inspect(config: BuildConfig) -> _Composition:
         slots |= found
         problems = {path: line for path, line in problems.items() if path not in found}
     if problems:
+        missing = {path: name for path, name in resolution.missing.items() if path in problems}
+        problems |= _unreplaceable(config, missing)
         raise ConfigError(
             INVALID_CONFIG_HEADER.format(config.model_name),
             model_name=config.model_name,
             diagnostics="\n".join(problems.values()),
         )
     return _Composition(slots, output.command_line_options, _declaring_class(config, instances))
+
+
+def _unreplaceable(config: BuildConfig, missing: Mapping[str, str]) -> dict[str, str]:
+    """The problem line of each path whose last element is a class that isn't replaceable.
+
+    ``missing`` holds the name of the class each path's last element would be. OMC's tree
+    leaves such a class out, but it prints the class when asked for it by name; that costs a
+    process, so it only runs once a path is rejected. A class OMC can't instantiate stays
+    "has no element".
+    """
+    if not missing:
+        return {}
+    names = list(dict.fromkeys(missing.values()))
+    try:
+        found = _inspection(config, names).instances
+    except TranslationError:  # one of them can't be instantiated: ask for each
+        found = {}
+        for name in names:
+            try:
+                found |= _inspection(config, [name]).instances
+            except TranslationError as error:
+                logger.debug("Can't inspect '%s':\n%s", name, error)
+    return {path: composition.not_replaceable(path) for path, name in missing.items() if found.get(name) is not None}
 
 
 def _declaring_class(config: BuildConfig, instances: Mapping[str, Mapping[str, Any] | None]) -> str | None:
