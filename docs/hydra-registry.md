@@ -39,6 +39,8 @@ Parameters:
 
 `simulate` validates the whole run config before building anything, and reports every invalid value by its path in one `ConfigError`.
 
+Unknown keys are invalid too: `+build.nonsense=1`, `+settings.stoptime=2` or `+nonsense=1` raise `ConfigError` instead of being ignored. What is known is set by the config type of each node, so the helper fields of a `make_config` class are known, and a mapping such as `build.omc_flags` takes any key. A top-level config group of a hand-written run config's defaults list is known too (for example one that only serves as an interpolation source); it is recognised by its config type, so only a group option that is a dataclass (or a `hydra_zen.builds` node) qualifies; a plain dict option, like a top-level key that an override adds, is still unknown. The keys inside such a group are checked against its dataclass, but not those of a `builds` node, which nothing instantiates when it only serves as an interpolation source. This includes a parameter dataclass and the dataclasses nested in it; the names in mapping parameters are checked against the model when the run starts. A node with a `_target_` hands its keys to the target instead, and a key that the target does not take is a `ConfigError` as well.
+
 ## Creating a run config
 
 ```python

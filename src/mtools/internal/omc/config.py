@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 Target = Literal["C", "Cpp"]
+#: The header of a ``ConfigError`` about a model's config, to be formatted with its name.
+INVALID_CONFIG_HEADER = "Invalid config for '{}':"
 
 
 @dataclass(frozen=True)
