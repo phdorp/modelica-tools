@@ -197,7 +197,8 @@ def fmu_script_version() -> str:
 
 def _template_hash(sample: BuildConfig) -> str:
     """Return a short hash of the build script written for ``sample``."""
-    # Plain, a variant, a variant of a composition and a wrapper without choices: they differ by more than the added models.
+    # Plain, a variant, a variant of a composition and a wrapper without choices:
+    # they differ by more than the added models.
     scripts = (
         build_script(sample, "model")
         + build_script(sample, "model", {"n": "1"})
