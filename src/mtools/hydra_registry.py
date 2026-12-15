@@ -466,6 +466,7 @@ class HydraZenRegistry:
         extra_sources: Sequence[Path] = (),
         libraries: Sequence[session_config.Library] = (),
         omc_flags: Mapping[str, str | None] | None = None,
+        class_choices: Mapping[str, str] | None = None,
         settings: session_config.RunSettings | None = None,
         selections: Mapping[str, str | None] | None = None,
         include_experiment_group: bool = False,
@@ -484,6 +485,9 @@ class HydraZenRegistry:
             extra_sources: Source files or packages loaded before ``model_path``.
             libraries: Libraries loaded before the sources.
             omc_flags: Extra OMC flags; the target is set with ``target`` only.
+            class_choices: Fixes the class of each slot path; a path it fixes drops that slot's
+                registry-wide default for this run config, and a group override on the command
+                line still wins.
             settings: Run settings. Defaults to settings whose parameters come from the
                 ``settings/parameters`` group and whose other values come from the
                 model's experiment annotation; a ``settings`` group default replaces it.
@@ -507,13 +511,18 @@ class HydraZenRegistry:
             extra_sources=list(extra_sources),
             libraries=list(libraries),
             omc_flags=dict(omc_flags or {}),
+            class_choices=dict(class_choices or {}),
             fmu=fmu,
         )
+        run_selections: dict[str, str | None] = dict(selections or {})
+        for group, slot_path in self._slots.items():
+            if slot_path in (class_choices or {}):
+                run_selections.setdefault(group, None)
         return self.build_run_config(
             base=session_config.SimulationRun,
             build=build,
             settings=settings if settings is not None else session_config.RunSettings(parameters=MISSING),
-            selections=selections,
+            selections=run_selections,
             include_experiment_group=include_experiment_group,
             name=name,
         )
