@@ -98,7 +98,11 @@ def _resolve_path(path: str, node: Any, walk: _Walk, problems: dict[str, str]) -
         instance = walk.expanded(instance)
         child = walk.child(instance, segment)
         if child is None:
-            problems[path] = f"build.class_choices.{path}: '{_class_name(instance.node)}' has no element '{segment}'"
+            # Only for the slot itself: a path through such a class can't be followed, which is a limit.
+            if depth == len(segments) and walk.hides_class(instance, segment):
+                problems[path] = f"build.class_choices.{path}: '{segment}' is not replaceable"
+            else:
+                problems[path] = f"build.class_choices.{path}: '{_class_name(instance.node)}' has no element '{segment}'"
             return None
         instance = child
         if instance.node is None:  # a choice names no class: paths below it are skipped, its line covers them
@@ -161,6 +165,23 @@ class _Walk:
         if node not in self.instances:
             raise _Needed(node)
         return replace(instance, node=self.instances[node] or node)
+
+    def hides_class(self, instance: _Instance, name: str) -> bool:
+        """Whether the class of ``instance`` has a class ``name`` that its tree leaves out, which
+        OMC does for one that isn't replaceable; it only finds it when asked for it by name.
+
+        Raises:
+            _Needed: Its instance hasn't been asked for.
+        """
+        node = instance.node
+        # Only a class has elements: not a builtin type or a literal of an enumeration.
+        is_class = node not in BUILTIN_TYPES if isinstance(node, str) else isinstance(node, Mapping) and "restriction" in node
+        if not is_class:
+            return False
+        qualified = f"{_class_name(node)}.{name}"
+        if qualified not in self.instances:
+            raise _Needed(qualified)
+        return self.instances[qualified] is not None
 
     def child(self, instance: _Instance, name: str, followed: _Followed = frozenset()) -> _Instance | None:
         """The instance of the element ``name`` of the expanded ``instance``, or ``None``.

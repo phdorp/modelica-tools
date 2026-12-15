@@ -403,6 +403,31 @@ def test_a_missing_slot_path_and_a_missing_class_are_config_errors_before_transl
     assert str(exc.value).startswith("Invalid config for 'Composition.Top':")
 
 
+@pytest.mark.parametrize("name", ["Inner", "Long"])
+@pytest.mark.parametrize(
+    ("path", "owner"), [("m", "Composition.Fixed"), ("s", "Composition.ShortFixed")], ids=["class", "short-class"]
+)
+def test_a_class_that_is_not_replaceable_is_reported_as_such(path: str, owner: str, name: str) -> None:
+    choices = {f"{path}.{name}": "Composition.Two", f"{path}.Nope": "Composition.Two"}
+    with pytest.raises(ConfigError) as exc:
+        _composed(choices, model_name="Composition.HoldsFixed")
+    assert exc.value.diagnostics.splitlines() == [
+        f"build.class_choices.{path}.{name}: '{name}' is not replaceable",
+        f"build.class_choices.{path}.Nope: '{owner}' has no element 'Nope'",
+    ]
+
+
+def test_a_path_through_a_class_that_is_not_replaceable_is_not_followed() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"m.Inner.nope": "Composition.Two"}, model_name="Composition.HoldsFixed")
+    assert exc.value.diagnostics == "build.class_choices.m.Inner.nope: 'Composition.Fixed' has no element 'Inner'"
+
+
+def test_a_replaceable_class_beside_those_that_are_not_is_chosen() -> None:
+    composed = _composed({"m.Slot": "Composition.Two"}, model_name="Composition.HoldsFixed")
+    assert composed.directory.is_dir()
+
+
 def test_a_path_past_a_builtin_type_is_a_config_error() -> None:
     with pytest.raises(ConfigError) as exc:
         _composed({"h.c.k.x": "Composition.Two"})

@@ -347,6 +347,21 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     One Composition;
   end Masked;
 
+  model Fixed "Has classes that aren't replaceable, which OMC's instance tree leaves out"
+    model Inner = One;
+    model Long
+      extends Base;
+    end Long;
+    replaceable model Slot = One constrainedby Base;
+  end Fixed;
+
+  model HoldsFixed
+    Fixed m;
+    ShortFixed s;
+  end HoldsFixed;
+
+  model ShortFixed = Fixed;
+
   model Broken "Exists, but OMC can't instantiate it"
     extends Composition.Nowhere;
   end Broken;
