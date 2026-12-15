@@ -34,8 +34,8 @@ class Stage(IntEnum):
 DEFAULT_SOLVER = "dassl"
 #: The FMI version of every FMU export.
 FMI_VERSION = "2.0"
-# Read the error string into a variable first: printing a concatenation that calls
-# getErrorString() directly prints nothing after a failed buildModel (OMC 1.27.2).
+# Read the error string once into a variable: a read empties it, and the same text is
+# then printed into the stage's section.
 _READ_ERRORS = "mtoolsErrors := getErrorString();"
 
 
