@@ -208,11 +208,13 @@ def build_script(
     # Only now: translating loads the libraries that the model names without a ``uses``.
     lines += _data("loaded_libraries", "getLoadedLibraries();")
     # That only gives directories; the source files tell what in one of them is the library.
+    # Each line names its library, so that a library without a file leaves the others in place.
     lines += ["mtoolsLibraries := getLoadedLibraries();"]
     lines += _data(
         "library_files",
         "for mtoolsIndex in 1:size(mtoolsLibraries, 1) loop"
-        ' print(getSourceFile(stringTypeName(mtoolsLibraries[mtoolsIndex, 1])) + "\\n"); end for;',
+        ' print(mtoolsLibraries[mtoolsIndex, 1] + "\\t"'
+        ' + getSourceFile(stringTypeName(mtoolsLibraries[mtoolsIndex, 1])) + "\\n"); end for;',
     )
     lines += [_errors(Stage.LOADED_LIBRARIES)]
     return "\n".join(lines) + "\n"
@@ -436,12 +438,13 @@ def _unquote(literal: str) -> str:
 
 
 def _loaded_libraries(text: str, files: str) -> tuple[LoadedLibrary, ...]:
-    """The libraries of ``getLoadedLibraries()`` output ``text``, with a source file per line of ``files``."""
+    """The libraries of ``getLoadedLibraries()`` output ``text``, with the source file that each
+    ``<library>\\t<file>`` line of ``files`` gives."""
     strings = [_unquote(match) for match in _QUOTED.findall(text)]
-    sources = files.splitlines()
+    sources = {name: file for name, _tab, file in (line.partition("\t") for line in files.splitlines())}
     libraries = []
-    for index, (name, path) in enumerate(zip(strings[::2], strings[1::2])):
-        source = Path(sources[index]) if index < len(sources) and sources[index] else None
+    for name, path in zip(strings[::2], strings[1::2]):
+        source = Path(sources[name]) if sources.get(name) else None
         single = None if source is None or source.name in ("package.mo", "package.moc") else source
         libraries.append(LoadedLibrary(name, Path(path), single))
     return tuple(libraries)

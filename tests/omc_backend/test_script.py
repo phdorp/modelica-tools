@@ -111,8 +111,8 @@ true
 {{"Modelica", "/root/.openmodelica/libraries/Modelica 4.1.0"}, {"M", "/tmp/src"}}
 @@mtools:end
 @@mtools:begin data library_files
-/root/.openmodelica/libraries/Modelica 4.1.0/package.mo
-/tmp/src/models.mo
+Modelica	/root/.openmodelica/libraries/Modelica 4.1.0/package.mo
+M	/tmp/src/models.mo
 
 @@mtools:end
 @@mtools:begin errors 15
@@ -159,6 +159,28 @@ def test_parse_reads_the_loaded_libraries():
     output = parse_output(CAPTURED_SUCCESS)
 
     assert output.loaded_libraries == (
+        LoadedLibrary("Modelica", Path("/root/.openmodelica/libraries/Modelica 4.1.0")),
+        LoadedLibrary("M", Path("/tmp/src"), Path("/tmp/src/models.mo")),
+    )
+
+
+def test_parse_pairs_each_source_file_with_its_own_library():
+    # OMC gave no source file for the first library: the second one's must not move up to it.
+    stdout = CAPTURED_SUCCESS.replace("Modelica\t/root/.openmodelica/libraries/Modelica 4.1.0/package.mo", "Modelica\t")
+
+    assert parse_output(stdout).loaded_libraries == (
+        LoadedLibrary("Modelica", Path("/root/.openmodelica/libraries/Modelica 4.1.0")),
+        LoadedLibrary("M", Path("/tmp/src"), Path("/tmp/src/models.mo")),
+    )
+
+
+def test_parse_pairs_source_files_by_library_name_not_by_position():
+    stdout = CAPTURED_SUCCESS.replace(
+        "Modelica\t/root/.openmodelica/libraries/Modelica 4.1.0/package.mo\nM\t/tmp/src/models.mo",
+        "M\t/tmp/src/models.mo",
+    )
+
+    assert parse_output(stdout).loaded_libraries == (
         LoadedLibrary("Modelica", Path("/root/.openmodelica/libraries/Modelica 4.1.0")),
         LoadedLibrary("M", Path("/tmp/src"), Path("/tmp/src/models.mo")),
     )
