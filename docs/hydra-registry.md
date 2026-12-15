@@ -88,7 +88,7 @@ run_default = registry.create_run(
 | `model_name`, `model_path` | The model class and its source file. A model inside a package is loaded from the package's `package.mo`. |
 | `target`, `extra_sources`, `libraries`, `omc_flags` | The other `build` fields. |
 | `settings` | A `RunSettings`. When it is omitted, the parameters come from the `settings/parameters` group and every other value comes from the model's annotation. A `settings` group default replaces it either way. |
-| `selections` | `{group: option}`, choosing a non-default option of a registered group for this run config. |
+| `selections` | `{group: option}`, choosing a non-default option of a registered group for this run config. `None` as the option drops the group's registry-wide default for this run config only. |
 | `include_experiment_group` | Whether experiments can be applied to this run config (`experiment=<name>`). |
 | `name` | The name to register the run config under. It becomes the `config_name` for `@hydra.main` and for `compose`. |
 

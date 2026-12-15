@@ -431,6 +431,78 @@ class TestRegisterGroupOptions:
         assert front_cfg.settings.parameters.state_0.px == 1.0
         assert later_cfg.settings.parameters.state_0.px == 0.0
 
+    def test_none_selection_drops_default_for_one_run_config_only(self) -> None:
+        registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+        registry.register_group_name("settings.parameters.state_0", "parameters/state_0")
+        registry.register_group_options(
+            "parameters/state_0",
+            {"zero_state": State(), "front_position": State(px=1.0)},
+            default="front_position",
+        )
+        model_path = Path("tests/session_tools/models/kinematic_vehicle.mo").resolve()
+        settings = session_config.RunSettings(parameters=KinematicVehicle(state_0=State(px=7.0)))
+        registry.create_run(
+            model_name="KinematicVehicle",
+            settings=settings,
+            model_path=model_path,
+            selections={"parameters/state_0": None},
+            name="dropped",
+        )
+        registry.create_run(model_name="KinematicVehicle", settings=settings, model_path=model_path, name="kept")
+        registry.add_to_hydra_store(overwrite_ok=True)
+
+        with initialize(version_base=None, config_path=None):
+            dropped_cfg = compose(config_name="dropped")
+            kept_cfg = compose(config_name="kept")
+
+        assert dropped_cfg.settings.parameters.state_0.px == 7.0
+        assert kept_cfg.settings.parameters.state_0.px == 1.0
+        assert registry._hydra_defaults == {"parameters/state_0": "front_position"}
+
+    def test_none_selection_for_group_without_default_is_harmless(self) -> None:
+        registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+        registry.register_group_name("settings.parameters.state_0", "parameters/state_0")
+        registry.register_group_options(
+            "parameters/state_0",
+            {"zero_state": State(), "front_position": State(px=1.0)},
+        )
+        model_path = Path("tests/session_tools/models/kinematic_vehicle.mo").resolve()
+        settings = session_config.RunSettings(parameters=KinematicVehicle(state_0=State(px=7.0)))
+        registry.create_run(
+            model_name="KinematicVehicle",
+            settings=settings,
+            model_path=model_path,
+            selections={"parameters/state_0": None},
+            name="dropped",
+        )
+        registry.add_to_hydra_store(overwrite_ok=True)
+
+        with initialize(version_base=None, config_path=None):
+            dropped_cfg = compose(config_name="dropped")
+
+        assert dropped_cfg.settings.parameters.state_0.px == 7.0
+
+    def test_selections_mapping_is_not_mutated(self) -> None:
+        registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+        registry.register_group_name("settings.parameters.state_0", "parameters/state_0")
+        registry.register_group_options(
+            "parameters/state_0",
+            {"zero_state": State(), "front_position": State(px=1.0)},
+            default="front_position",
+        )
+        model_path = Path("tests/session_tools/models/kinematic_vehicle.mo").resolve()
+        selections = {"parameters/state_0": None}
+
+        registry.create_run(
+            model_name="KinematicVehicle",
+            settings=session_config.RunSettings(parameters=KinematicVehicle(state_0=State(px=7.0))),
+            model_path=model_path,
+            selections=selections,
+            name="dropped",
+        )
+
+        assert selections == {"parameters/state_0": None}
+
     def test_unknown_default_raises_value_error(self):
         registry = HydraZenRegistry(store=hydra_zen.ZenStore())
 

@@ -309,12 +309,13 @@ class HydraZenRegistry:
             self.register_group_option(group_id, name=name, config=config, default=(name == default))
 
     def _build_hydra_defaults(
-        self, selections: Mapping[str, str] | None = None, include_self: bool = True, override: bool = False
+        self, selections: Mapping[str, str | None] | None = None, include_self: bool = True, override: bool = False
     ) -> DefaultsList:
         """Build a Hydra defaults list from group selections.
 
         Args:
             selections: Mapping from hierarchy path to selected option name.
+                ``None`` selects no option for the group.
             include_self: Whether to prepend ``"_self_"`` to defaults.
             override: Whether each selection should use Hydra override syntax.
 
@@ -343,7 +344,7 @@ class HydraZenRegistry:
         base: type[DataClass],
         build: session_config.BuildSpec | type[DataClass],
         settings: session_config.RunSettings | type[DataClass],
-        selections: Mapping[str, str] | None = None,
+        selections: Mapping[str, str | None] | None = None,
         include_experiment_group: bool = False,
         name: Optional[str] = None,
     ) -> RunConfig:
@@ -355,7 +356,8 @@ class HydraZenRegistry:
             build: Build config for the generated config.
             settings: Run settings for the generated config; a group default for
                 ``settings`` or ``settings/parameters`` replaces the parts it sets.
-            selections: Optional mapping of hierarchy path to selected option.
+            selections: Optional mapping of hierarchy path to selected option; ``None``
+                drops the group's registry-wide default for this run config only.
             include_experiment_group: Whether to include ``{"experiment": None}``
                 in defaults to allow experiment overrides.
             name: Optional name to register the created run config under the
@@ -365,7 +367,7 @@ class HydraZenRegistry:
         Returns:
             A config type created by ``hydra_zen.make_config``.
         """
-        selected_defaults = dict(self._hydra_defaults)
+        selected_defaults: dict[str, str | None] = dict(self._hydra_defaults)
         if selections:
             selected_defaults.update(selections)
         default = self._build_hydra_defaults(selections=selected_defaults)
@@ -401,7 +403,7 @@ class HydraZenRegistry:
         libraries: Sequence[session_config.Library] = (),
         omc_flags: Mapping[str, str | None] | None = None,
         settings: session_config.RunSettings | None = None,
-        selections: Mapping[str, str] | None = None,
+        selections: Mapping[str, str | None] | None = None,
         include_experiment_group: bool = False,
         name: Optional[str] = None,
         fmu: session_config.FmuExport | None = None,
@@ -421,7 +423,8 @@ class HydraZenRegistry:
             settings: Run settings. Defaults to settings whose parameters come from the
                 ``settings/parameters`` group and whose other values come from the
                 model's experiment annotation; a ``settings`` group default replaces it.
-            selections: Optional mapping of hierarchy path to selected option.
+            selections: Optional mapping of hierarchy path to selected option; ``None``
+                drops the group's registry-wide default for this run config only.
             include_experiment_group: Whether to include ``{"experiment": None}``
                 in defaults to allow experiment overrides.
             name: Optional name to register the created run config under the
@@ -459,7 +462,7 @@ class HydraZenRegistry:
         fmu_type: str | None = None,
         name_map: Mapping[str, str] | None = None,
         settings: session_config.RunSettings | None = None,
-        selections: Mapping[str, str] | None = None,
+        selections: Mapping[str, str | None] | None = None,
         include_experiment_group: bool = False,
         name: Optional[str] = None,
     ) -> RunConfig:
@@ -477,7 +480,8 @@ class HydraZenRegistry:
             settings: Run settings. Defaults to settings whose parameters come from the
                 ``settings/parameters`` group and whose other values come from the
                 FMU's default experiment; a ``settings`` group default replaces it.
-            selections: Optional mapping of hierarchy path to selected option.
+            selections: Optional mapping of hierarchy path to selected option; ``None``
+                drops the group's registry-wide default for this run config only.
             include_experiment_group: Whether to include ``{"experiment": None}``
                 in defaults to allow experiment overrides.
             name: Optional name to register the created run config under the
