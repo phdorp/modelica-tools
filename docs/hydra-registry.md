@@ -88,7 +88,7 @@ run_default = registry.create_run(
 | `model_name`, `model_path` | The model class and its source file. A model inside a package is loaded from the package's `package.mo`. |
 | `target`, `extra_sources`, `libraries`, `omc_flags` | The other `build` fields. |
 | `settings` | A `RunSettings`. When it is omitted, the parameters come from the `settings/parameters` group and every other value comes from the model's annotation. A `settings` group default replaces it either way. |
-| `selections` | `{group: option}`, choosing a non-default option of a registered group for this run config. |
+| `selections` | `{group: option}`, choosing a non-default option of a registered group for this run config. `None` as the option drops the group's registry-wide default for this run config only. |
 | `include_experiment_group` | Whether experiments can be applied to this run config (`experiment=<name>`). |
 | `name` | The name to register the run config under. It becomes the `config_name` for `@hydra.main` and for `compose`. |
 
@@ -122,7 +122,7 @@ registry.register_experiment(
 )
 ```
 
-- `overrides` maps a group to a config instance that replaces that group's default. `selections` maps a group to the name of a registered option.
+- `overrides` maps a group to a config instance that replaces that group's default. `selections` maps a group to the name of a registered option, or to `None` to drop that group's default for this experiment only.
 - Each experiment is bound to every run config whose defaults include the `experiment` group, both the ones registered now and the ones registered later. A reference model's run config therefore gets the same experiments.
 - `ExperimentSpec(name, overrides, selections)` with `register_experiments(specs, base_run_config=...)` replays one set of experiments in several registries.
 - `compose_experiment(name, run_config=...)` returns the composed config, and `get_experiment_run_config` returns the run config it uses. The `mtools.testing` base classes run experiments in pytest.
