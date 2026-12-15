@@ -61,7 +61,9 @@ The plotting tool (`uv run python -m mtools <directory>`) lists the `.csv` files
 - An event at the start time that changes no discrete variable in the result gives one row at the start time instead of C's three.
 - `abort_on_chattering` has no effect.
 - Events are reported about 1e-6 late.
-- Division by zero and singular linear systems do not fail the run.
+- With `dassl` or `cvode`, a division by zero in an initial or `when` equation, a `log` of zero or below, and a consistent singular linear system end with exit code 0 and no message, where C fails them. The first three leave wrong values (`x(0) = 1` for `x = 1/p`, `-nan` for the `log`); the singular system gets an arbitrary solution.
+- A division by zero or a linear system that is singular for only an instant (`1/(1 - time)` at t = 1) does not fail on C, which warns and drops that row. On Cpp the outcome depends on the solver: `dassl` does not fail, and `cvode` can fail or write huge values.
+- A division by zero in a parameter, a constant, an `if` branch or an Integer `/` fails on both targets; `div(k, 0)` ends Cpp with SIGFPE.
 - A failed initialization gives a one-row partial result instead of `None`.
 
 `--simCodeTarget` is rejected in `build.omc_flags`; use `build.target`.
