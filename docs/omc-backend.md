@@ -128,4 +128,18 @@ MtoolsError
 
 A failed or timed-out run never returns data as a result; what was written before the failure is in `SimulationError.partial_result`. Every exception has `.model_name` and `.diagnostics`.
 
+A header and a log line of a composed build (one with `build.class_choices`) name every choice, so a failure or a log line says which composition it belongs to:
+
+```
+Modelica translation failed for 'Lib.M' with class choices a=Lib.X, b.c=Lib.Y (/path/to/Lib.mo):
+```
+
+- The form is `'M' with class choices a=Lib.X, b.c=Lib.Y`: all choices, in path order, never shortened. Without choices it is `'M'` alone, and a build without choices reads as before.
+- It is in the headers of `TranslationError`, `CompileError`, `SimulationError` and `SimulationTimeout` (also of an FMU run of a composed export), and of the `Invalid run settings for … :` `ConfigError`, for example `Invalid run settings for 'Lib.M' with class choices a=Lib.X:`. The timeout and crash headers read `Simulation of 'Lib.M' with class choices a=Lib.X timed out after 2 s:` and `… crashed with SIGSEGV:`.
+- `.model_name` stays the user's model. The per-line texts, such as `settings.parameters.x: 'M' has no parameter 'y'`, and the `Invalid config for 'M':` header of the choice problems, which comes before any build, keep the plain model name. OMC's own text may name `M_mtools_composition`.
+- Log lines, with `…` for the choices:
+  - INFO: `Built 'M' with class choices … (cache key …)`, `Reused cached build of 'M' with class choices … (cache key …)`, `Built 'M' with class choices … without cache in …` and `Building a variant of 'M' with class choices … because 'x' is fixed at build time`.
+  - WARNING: `Modelica translation of 'M' with class choices … reported warnings:`, `Simulation of 'M' with class choices … reported warnings:` and the Cpp warnings about the FMU export and the output interval. An FMU run of a composed export also names the choices in the Co-Simulation solver warning.
+  - DEBUG: `Building 'M' with class choices … in …`, and OMC's notifications and the C compiler's warnings (`OMC notifications for 'M' with class choices …:`, `C compiler warnings for 'M' with class choices …:`). The inspection logs at DEBUG only: `Inspecting class choices of 'M' with class choices … and the classes …` and `omc exited with 0 while inspecting 'M' with class choices ….`.
+
 mtools logs to the `mtools` logger (builds, cache hits, warnings from OMC and from the run). It attaches no handlers and sets no levels. That includes sweeps run from Python: mtools tells Hydra not to configure logging there, unless you pass a `hydra/job_logging` or `hydra/hydra_logging` option yourself.

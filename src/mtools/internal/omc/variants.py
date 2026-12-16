@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from mtools.errors import ConfigError
+from mtools.internal.omc.config import describe_model
 from mtools.internal.omc.init_xml import Variable
 from mtools.internal.omc.parameters import (expand_parameters,
                                             flatten_parameters, is_array_like)
@@ -31,11 +32,15 @@ class Split:
     run_parameters: Mapping[str, Any]
 
 
-def split_parameters(parameters: Any, variables: Mapping[str, Variable], model_name: str) -> Split:
+def split_parameters(
+    parameters: Any, variables: Mapping[str, Variable], model_name: str, *, described: str | None = None
+) -> Split:
     """Divide the requested ``parameters`` by whether the plain build fixed them.
 
     The original (unexpanded) config value is available here, so a build-time array is
     written whole from it (``y0={7,8}``).
+
+    ``described`` is how the error header names the model (default ``'model_name'``).
 
     Raises:
         ConfigError: A requested parameter is protected (changeable or not).
@@ -58,7 +63,9 @@ def split_parameters(parameters: Any, variables: Mapping[str, Variable], model_n
                 problems.append(f"settings.parameters.{key}: {error}")
     if problems:
         raise ConfigError(
-            f"Invalid run settings for '{model_name}':", model_name=model_name, diagnostics="\n".join(problems)
+            f"Invalid run settings for {described or describe_model(model_name, {})}:",
+            model_name=model_name,
+            diagnostics="\n".join(problems),
         )
     return Split(build_values, run_parameters)
 

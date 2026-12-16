@@ -1,15 +1,24 @@
 """A config with ``build.class_choices`` exports the composition as an FMU and runs that."""
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import pandas as pd
 import pytest
 
 from mtools import sim_tools
-from mtools.errors import ConfigError
+from mtools.errors import ConfigError, SimulationError
+from mtools.internal.fmu import runner
+from mtools.internal.fmu.resolve import Column, ResolvedRun
+from mtools.internal.fmu.result import cast_column, to_frame
 from mtools.internal.omc import build
-from mtools.internal.omc.config import BuildConfig, FmuExportConfig, Target
+from mtools.internal.omc.config import BuildConfig, FmuExportConfig
+from mtools.internal.omc.config import RunSettings as OmcRunSettings
+from mtools.internal.omc.config import Target
+from mtools.internal.omc.process import ProcessResult
 from mtools.session_config import Build, FmuExport, RunSettings, SimulationRun
 
 MODEL = Path(__file__).parents[1] / "omc_backend" / "models" / "Composition.mo"
@@ -101,3 +110,113 @@ def test_an_exported_inherited_model_runs_over_the_models_experiment(
     )
     times = sim_tools.simulate(run)[model_name]["time"]
     assert sorted(set(times.round(9))) == [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+
+
+# The headers and log lines of the run of a composed export name its class choices.
+
+CHOICES = {"h.c": "Composition.Failing"}
+DESCRIBED = "'Composition.Top' with class choices h.c=Composition.Failing"
+
+
+def _composed_run(choices: dict[str, str], parameters: Any = None) -> SimulationRun:
+    values: Any = parameters or {}
+    return SimulationRun(
+        build=Build(model_path=MODEL, model_name="Composition.Top", class_choices=choices, fmu=FmuExport()),
+        settings=RunSettings(parameters=values),
+    )
+
+
+def test_a_failed_run_of_a_composed_export_names_the_choices() -> None:
+    with pytest.raises(SimulationError) as raised:
+        sim_tools.simulate(_composed_run(CHOICES))
+    assert str(raised.value).splitlines()[0] == f"Simulation of {DESCRIBED} failed:"
+    assert raised.value.model_name == "Composition.Top"
+
+
+def test_an_invalid_parameter_of_a_composed_export_names_the_choices() -> None:
+    with pytest.raises(ConfigError) as raised:
+        sim_tools.simulate(_composed_run({"h.c": "Composition.Two"}, {"nope": 1}))
+    assert str(raised.value).splitlines()[0] == (
+        "Invalid run settings for 'Composition.Top' with class choices h.c=Composition.Two:"
+    )
+    assert raised.value.model_name == "Composition.Top"
+
+
+def _resolved(described: str) -> ResolvedRun:
+    return ResolvedRun(
+        model_name="Composition.Top",
+        fmu_type="me",
+        start_time=0.0,
+        stop_time=1.0,
+        interval=0.1,
+        tolerance=1e-6,
+        solver="CVode",
+        start_values={},
+        columns={},
+        cvode_guard=False,
+        build_values={},
+        described=described,
+    )
+
+
+@pytest.mark.parametrize(
+    ("result", "header"),
+    [
+        (ProcessResult(1, "", False), "failed:"),
+        (ProcessResult(-11, "", False), "crashed with SIGSEGV:"),
+        (ProcessResult(-9, "", True), "timed out after 2 s:"),
+    ],
+    ids=["failed", "crashed", "timed-out"],
+)
+def test_the_run_errors_of_a_composed_export_name_the_choices(tmp_path: Path, result: ProcessResult, header: str) -> None:
+    run = _resolved(DESCRIBED)
+    error = runner._simulation_error(run, OmcRunSettings(timeout=2), result, tmp_path, "", None)
+    assert str(error).splitlines()[0] == f"Simulation of {DESCRIBED} {header}"
+    assert error.model_name == "Composition.Top"
+    plain = runner._simulation_error(_resolved("'Composition.Top'"), OmcRunSettings(timeout=2), result, tmp_path, "", None)
+    assert str(plain).splitlines()[0] == f"Simulation of 'Composition.Top' {header}"
+
+
+def test_a_column_out_of_range_of_a_composed_export_names_the_choices() -> None:
+    values = np.array([2**63], np.uint64)
+    with pytest.raises(SimulationError) as raised:
+        cast_column("big", values, "UInt64", "Composition.Top", DESCRIBED)
+    assert str(raised.value).splitlines()[0] == f"Simulation of {DESCRIBED} failed:"
+    with pytest.raises(SimulationError) as plain:
+        cast_column("big", values, "UInt64", "Composition.Top")
+    assert str(plain.value).splitlines()[0] == "Simulation of 'Composition.Top' failed:"
+
+
+def test_the_warnings_of_a_run_of_a_composed_export_name_the_choices(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(runner, "execute", lambda *args, **kwargs: ProcessResult(0, "LOG_STDOUT | warning | careful\n", False))
+    monkeypatch.setattr(runner, "to_frame", lambda array, run: pd.DataFrame())
+    monkeypatch.setattr(runner.np, "load", lambda *args, **kwargs: None)
+    with caplog.at_level(logging.WARNING, logger="mtools"):
+        runner._run(Path("model.fmu"), _resolved(DESCRIBED), OmcRunSettings())
+    assert [r.getMessage().splitlines()[0] for r in caplog.records] == [f"Simulation of {DESCRIBED} reported warnings:"]
+
+
+def test_the_frame_of_a_composed_export_names_the_choices() -> None:
+    run = replace(_resolved(DESCRIBED), columns={"big": Column("big", "UInt64")})
+    array = np.array([(0.0, 2**63)], dtype=[("time", "f8"), ("big", "u8")])
+    with pytest.raises(SimulationError) as raised:
+        to_frame(array, run)
+    assert str(raised.value).splitlines()[0] == f"Simulation of {DESCRIBED} failed:"
+
+
+def test_the_solver_warning_of_a_composed_cs_export_names_the_choices(caplog: pytest.LogCaptureFixture) -> None:
+    values: Any = {}
+    run = SimulationRun(
+        build=Build(
+            model_path=MODEL, model_name="Composition.Top", class_choices={"h.c": "Composition.Two"}, fmu=FmuExport("cs")
+        ),
+        settings=RunSettings(parameters=values, solver="euler"),
+    )
+    with caplog.at_level(logging.WARNING, logger="mtools"):
+        sim_tools.simulate(run)
+    assert [r.getMessage() for r in caplog.records] == [
+        "Co-Simulation FMU 'Composition.Top' with class choices h.c=Composition.Two"
+        " runs its built-in solver; settings.solver 'euler' is ignored"
+    ]

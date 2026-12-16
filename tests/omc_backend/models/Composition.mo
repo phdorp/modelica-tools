@@ -17,6 +17,20 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     y = onlyTwo * time;
   end Two;
 
+  model Singular "Instantiates, but has one equation too many"
+    extends Base;
+  equation
+    y = time;
+    y = 2 * time;
+  end Singular;
+
+  model Failing "Fails its run"
+    extends Base;
+  equation
+    y = time;
+    assert(time < 0.5, "too late");
+  end Failing;
+
   model Three
     extends Base;
     parameter Integer n = 2;
@@ -24,6 +38,42 @@ package Composition "Models for build.class_choices: every kind of replaceable s
   equation
     y = sum(v) * time;
   end Three;
+
+  model Warns "Translates with a warning"
+    extends Base;
+    parameter Real p(start = 1);
+    Real x(start = 1);
+  equation
+    der(x) = -p * x;
+    y = x;
+  end Warns;
+
+  model Capped "Runs with a warning: x leaves its max"
+    extends Base;
+    Real x(start = 0, fixed = true, max = 1);
+  equation
+    der(x) = 2;
+    y = x;
+  end Capped;
+
+  model Noted "Loads the Modelica Standard Library, which OMC notifies about"
+    extends Base;
+    Modelica.Blocks.Sources.Constant c(k = 1);
+  equation
+    y = c.y * time;
+  end Noted;
+
+  function missing "Has no C implementation, so the linker fails"
+    input Real u;
+    output Real y;
+    external "C" y = mtools_no_such_function(u);
+  end missing;
+
+  model Unlinked "Translates, but the generated code doesn't link"
+    extends Base;
+  equation
+    y = missing(time);
+  end Unlinked;
 
   model Filter
     parameter Real g = 1;

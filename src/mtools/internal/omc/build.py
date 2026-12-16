@@ -34,7 +34,7 @@ SCRIPT_NAME = "build.mos"
 INSPECTION_SCRIPT_NAME = "inspect.mos"
 
 CPP_FMU_WARNING = (
-    "Exporting '{model}' from the Cpp target: the FMU is Model Exchange only, time events"
+    "Exporting {model} from the Cpp target: the FMU is Model Exchange only, time events"
     " (when sample(...)) broke silently under FMPy, and resources and shared libraries"
     " aren't copied into it."
 )
@@ -85,6 +85,10 @@ class Build:
         return self.config.model_name
 
     @property
+    def described(self) -> str:
+        return self.config.described
+
+    @property
     def target(self) -> Target:
         return self.config.target
 
@@ -114,20 +118,22 @@ class Build:
         any build; the other parameters are set on the variant per run.
         """
         if not self.build_values:
-            split = variants.split_parameters(settings.parameters, self.variables, self.model_name)
+            split = variants.split_parameters(
+                settings.parameters, self.variables, self.model_name, described=self.described
+            )
             if split.build_values:
-                log_variant(self.model_name, split.build_values)
+                log_variant(self.described, split.build_values)
                 with build(self.config, split.build_values, self.experiment.from_declaring_class) as variant:
                     return variant.simulate(replace(settings, parameters=dict(split.run_parameters)))
         return run.simulate(self, settings)
 
 
-def log_variant(model_name: str, names: Iterable[str]) -> None:
-    """Log at INFO that a variant of ``model_name`` is built because of the parameters ``names``."""
+def log_variant(described: str, names: Iterable[str]) -> None:
+    """Log at INFO that a variant of the model ``described`` is built because of the parameters ``names``."""
     quoted = [f"'{name}'" for name in names]
     logger.info(
-        "Building a variant of '%s' because %s fixed at build time",
-        model_name,
+        "Building a variant of %s because %s fixed at build time",
+        described,
         ", ".join(quoted) + (" is" if len(quoted) == 1 else " are"),
     )
 
@@ -159,13 +165,13 @@ def build(
         CompileError: Compiling or linking the generated code failed.
     """
     if _is_cpp_export(config):
-        logger.warning(CPP_FMU_WARNING.format(model=config.model_name))
+        logger.warning(CPP_FMU_WARNING.format(model=config.described))
     if workdir.no_cache():
         # First: a failed inspection leaves no run directory.
         composed = _composition(config, named_through_inheritance, slot_groups)
         result = _make_or_wrap(config, lambda: workdir.new_run_directory("build-"), build_values, composed)
         directory = result.directory
-        logger.info("Built '%s' without cache in %s", config.model_name, directory)
+        logger.info("Built %s without cache in %s", config.described, directory)
         return replace(result, owned=True)
 
     key = cache.cache_key(config, build_values)
@@ -175,13 +181,13 @@ def build(
         result = _make_or_wrap(config, workdir.new_tmp_directory, build_values, composed)
         directory, published = cache.publish(result.directory, key)
         if published:
-            logger.info("Built '%s' (cache key %s)", config.model_name, key[:12])
+            logger.info("Built %s (cache key %s)", config.described, key[:12])
             return replace(result, directory=directory)
         hit = cache.lookup(key, config)
         if hit is None:  # removed again meanwhile; keep this build's data uncached
             return _make_or_wrap(config, lambda: workdir.new_run_directory("build-"), build_values, composed)
     directory, record = hit
-    logger.info("Reused cached build of '%s' (cache key %s)", config.model_name, key[:12])
+    logger.info("Reused cached build of %s (cache key %s)", config.described, key[:12])
     return Build(
         config=config,
         directory=directory,
@@ -294,7 +300,7 @@ def _wrapper_of_inherited(config: BuildConfig) -> _Composition | None:
     try:
         output = _inspection(config, [config.model_name])
     except (TranslationError, CompileError) as error:
-        logger.debug("Can't inspect '%s':\n%s", config.model_name, error)
+        logger.debug("Can't inspect %s:\n%s", config.described, error)
         return None
     if (declaring_class := _declaring_class(config, output.instances)) is None:
         return None
@@ -325,7 +331,7 @@ def _resolve_composed(
         try:
             trees.update(_inspection(config, needed, slots).instances)
         except TranslationError as error:  # the paths stay rejected
-            logger.debug("Can't inspect the composition of '%s':\n%s", config.model_name, error)
+            logger.debug("Can't inspect the composition of %s:\n%s", config.described, error)
             return {}
         if trees[wrapper] is None:
             return {}
@@ -348,7 +354,7 @@ def _fail_without_instance(config: BuildConfig) -> NoReturn:
     workdir.discard(directory)
     source = Path(config.model_path).absolute()
     raise TranslationError(
-        f"Modelica translation failed for '{config.model_name}' ({source}):",
+        f"Modelica translation failed for {config.described} ({source}):",
         model_name=config.model_name,
         diagnostics="build.class_choices can't be applied: OMC printed no instance tree of the model",
     )
@@ -362,8 +368,13 @@ def _inspection(
     directory = workdir.new_tmp_directory()
     try:
         (directory / INSPECTION_SCRIPT_NAME).write_text(inspection_script(config, class_names, slots))
-        logger.debug("Inspecting '%s' and the classes %s in %s", config.model_name, list(class_names), directory)
-        completed = _run_script(directory, INSPECTION_SCRIPT_NAME)
+        # The line says "class choices" only for a config that has some.
+        inspected = config.described if config.class_choices else None
+        if inspected:
+            logger.debug("Inspecting class choices of %s and the classes %s in %s", inspected, list(class_names), directory)
+        else:
+            logger.debug("Inspecting '%s' and the classes %s in %s", config.model_name, list(class_names), directory)
+        completed = _run_script(directory, INSPECTION_SCRIPT_NAME, inspected)
         output = parse_output(completed.stdout)
         printed = set(class_names) <= output.instances.keys()
         # An aborted script can exit 0; a class OMC can't instantiate no longer aborts it.
@@ -395,7 +406,7 @@ def _make_or_wrap(
             raise
         if (wrapped := _wrapper_of_inherited(config)) is None:
             raise
-        logger.debug("Building '%s' as a wrapper of the class %s", config.model_name, wrapped.declaring_class)
+        logger.debug("Building %s as a wrapper of the class %s", config.described, wrapped.declaring_class)
         return _make(config, new_directory(), build_values, wrapped)
 
 
@@ -430,7 +441,7 @@ def _run_omc(
             composed.declaring_class,
         )
     )
-    logger.debug("Building '%s' in %s", config.model_name, directory)
+    logger.debug("Building %s in %s", config.described, directory)
 
     completed = _run_script(directory, SCRIPT_NAME)
     output = parse_output(completed.stdout)
@@ -438,7 +449,7 @@ def _run_omc(
         raise _script_error(config, completed, completed.stdout, output, directory)
     experiment = replace(output.experiment, from_declaring_class=composed.declaring_class is not None)
     stage_text = _stage_text(output)
-    _log_build_diagnostics(config.model_name, stage_text)
+    _log_build_diagnostics(config.described, stage_text)
 
     if _is_cpp_export(config):
         _extract_init_xml(config, directory)
@@ -454,13 +465,15 @@ def _run_omc(
     )
 
 
-def _run_script(directory: Path, script_name: str) -> subprocess.CompletedProcess[str]:
-    """Run OMC on the script ``script_name`` in ``directory``."""
+def _run_script(directory: Path, script_name: str, inspected: str | None = None) -> subprocess.CompletedProcess[str]:
+    """Run OMC on the script ``script_name`` in ``directory``; ``inspected`` names the composed model
+    that the script inspects, if any, for the log."""
     completed = subprocess.run(
         [OMC, script_name], cwd=directory, capture_output=True, text=True, errors="replace", check=False
     )
+    what = f" while inspecting {inspected}" if inspected else ""
     logger.debug(
-        "omc exited with %d.\nstdout:\n%s\nstderr:\n%s", completed.returncode, completed.stdout, completed.stderr
+        "omc exited with %d%s.\nstdout:\n%s\nstderr:\n%s", completed.returncode, what, completed.stdout, completed.stderr
     )
     return completed
 
@@ -496,20 +509,20 @@ def _extract_init_xml(config: BuildConfig, directory: Path) -> None:
             (directory / name).write_bytes(archive.read(f"sources/{name}"))
     except (OSError, KeyError, zipfile.BadZipFile) as error:
         raise CompileError(
-            f"Modelica build failed for '{config.model_name}' ({Path(config.model_path).absolute()}):",
+            f"Modelica build failed for {config.described} ({Path(config.model_path).absolute()}):",
             model_name=config.model_name,
             diagnostics=f"can't read sources/{name} from the exported FMU {fmu_path}: {error}",
         ) from None
 
 
-def _log_build_diagnostics(model_name: str, stage_text: str) -> None:
+def _log_build_diagnostics(described: str, stage_text: str) -> None:
     """Log what OMC and the C compiler said about a build that succeeded."""
     if warnings := diagnostics.translation_warnings(stage_text):
-        logger.warning("Modelica translation of '%s' reported warnings:\n%s", model_name, warnings)
+        logger.warning("Modelica translation of %s reported warnings:\n%s", described, warnings)
     if notes := diagnostics.notifications(stage_text):
-        logger.debug("OMC notifications for '%s':\n%s", model_name, notes)
+        logger.debug("OMC notifications for %s:\n%s", described, notes)
     if compiler := diagnostics.compiler_warnings(stage_text):
-        logger.debug("C compiler warnings for '%s':\n%s", model_name, compiler)
+        logger.debug("C compiler warnings for %s:\n%s", described, compiler)
 
 
 def _build_error(
@@ -522,12 +535,12 @@ def _build_error(
     source = Path(config.model_path).absolute()
     if returncode == Stage.COMPILE:
         return CompileError(
-            f"Modelica build failed for '{config.model_name}' ({source}):",
+            f"Modelica build failed for {config.described} ({source}):",
             model_name=config.model_name,
             diagnostics=workdir.with_run_directory(diagnostics.filter_compile(stage_text or raw_output), directory),
         )
     return TranslationError(
-        f"Modelica translation failed for '{config.model_name}' ({source}):",
+        f"Modelica translation failed for {config.described} ({source}):",
         model_name=config.model_name,
         diagnostics=workdir.with_run_directory(
             diagnostics.filter_translation(stage_text) or diagnostics.filter_translation(raw_output) or raw_output,

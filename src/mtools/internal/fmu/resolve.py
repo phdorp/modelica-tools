@@ -14,7 +14,7 @@ from mtools.internal.fmu.description import (INTERFACE_NAMES, FmuDescription,
 from mtools.internal.fmu.name_map import problems as name_map_problems
 from mtools.internal.fmu.name_map import to_experiment, to_fmu
 from mtools.internal.fmu.parameters import build_time_parameters, start_values
-from mtools.internal.omc.config import RunSettings
+from mtools.internal.omc.config import RunSettings, describe_model
 from mtools.internal.omc.init_xml import Variable
 from mtools.internal.omc.parameters import flatten_parameters
 
@@ -61,6 +61,8 @@ class ResolvedRun:
         start_values: Start values by FMU name, set once before initialisation.
         columns: FMU name to its result column, in model-description order, without ``time``.
         cvode_guard: Whether the child guards CVODE's steps.
+        described: The model as messages name it: with its class choices, if any. The quoted
+            ``model_name`` if the run has no class choices.
         build_values: Modifier text by key of the requested parameters OMC fixed while
             exporting the FMU. When set, the run needs a variant FMU with them fixed, and
             ``start_values`` may be incomplete; empty for a given FMU.
@@ -77,7 +79,7 @@ class ResolvedRun:
     columns: Mapping[str, Column]
     cvode_guard: bool
     build_values: Mapping[str, str]
-
+    described: str
 
 def resolve(
     description: FmuDescription,
@@ -88,6 +90,7 @@ def resolve(
     name_map: Mapping[str, str],
     exported: bool,
     build_variables: Mapping[str, Variable],
+    described: str | None = None,
 ) -> ResolvedRun:
     """Check ``settings`` against ``description`` and resolve every run value.
 
@@ -98,12 +101,13 @@ def resolve(
     Raises:
         ConfigError: Listing every problem by its config path.
     """
+    described = described or describe_model(model_name, {})
     start_time = _first(settings.start_time, description.start_time, DEFAULT_START_TIME)
     stop_time = _first(settings.stop_time, description.stop_time, DEFAULT_STOP_TIME)
     default_interval = (stop_time - start_time) / DEFAULT_INTERVALS
     problems: list[str] = []
     resolved_type = _resolve_type(description, fmu_type, model_name, problems)
-    solver = _resolve_solver(settings.solver, resolved_type, model_name, problems)
+    solver = _resolve_solver(settings.solver, resolved_type, described, problems)
     interval = _first(settings.interval, description.interval, default_interval)
     if not interval > 0:  # also NaN
         problems.append(f"settings.interval: expected a positive number, got {interval}")
@@ -146,7 +150,9 @@ def resolve(
         values = {}
     if problems:
         raise ConfigError(
-            f"Invalid run settings for '{model_name}':", model_name=model_name, diagnostics="\n".join(problems)
+            f"Invalid run settings for {described}:",
+            model_name=model_name,
+            diagnostics="\n".join(problems),
         )
     if not exported and settings.emit_protected:
         logger.warning("settings.emit_protected has no effect on the given FMU '%s'", model_name)
@@ -167,6 +173,7 @@ def resolve(
         columns={variable.name: Column(experiment_name(variable.name), variable.type) for variable in kept},
         cvode_guard=resolved_type == "me" and solver == "CVode",
         build_values=build_values,
+        described=described,
     )
 
 
@@ -190,7 +197,7 @@ def _compile_filter(pattern: str, problems: list[str]) -> re.Pattern[str]:
         return re.compile("")
 
 
-def _resolve_solver(requested: str | None, fmu_type: str, model_name: str, problems: list[str]) -> str | None:
+def _resolve_solver(requested: str | None, fmu_type: str, described: str, problems: list[str]) -> str | None:
     """Return FMPy's solver name for a Model Exchange run (CVode unless ``requested``), ``None`` for
     Co-Simulation, which runs its built-in solver; ``requested`` there is warned about.
 
@@ -198,8 +205,8 @@ def _resolve_solver(requested: str | None, fmu_type: str, model_name: str, probl
     if fmu_type == "cs":
         if requested is not None:
             logger.warning(
-                "Co-Simulation FMU '%s' runs its built-in solver; settings.solver '%s' is ignored",
-                model_name,
+                "Co-Simulation FMU %s runs its built-in solver; settings.solver '%s' is ignored",
+                described,
                 requested,
             )
         return None

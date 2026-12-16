@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 
 from mtools.errors import ConfigError
+from mtools.internal.omc.config import describe_model
 
 
 def flatten_parameters(parameters: Any) -> dict[str, Any]:
@@ -70,13 +71,16 @@ def _expand_array(name: str, indices: tuple[int, ...], value: Any) -> dict[str, 
     return expanded
 
 
-def resolve_parameters(parameters: Any, known: Collection[str], model_name: str) -> dict[str, Any]:
+def resolve_parameters(
+    parameters: Any, known: Collection[str], model_name: str, *, described: str | None = None
+) -> dict[str, Any]:
     """Flatten and expand ``parameters`` and check every name against the build.
 
     Args:
         parameters: The run settings' parameters (dataclass instance or mapping).
         known: The names a run of the build may set.
         model_name: The model, for the error message.
+        described: The model as the header names it; defaults to ``'model_name'``.
 
     Returns:
         Values by OMC variable name.
@@ -96,7 +100,9 @@ def resolve_parameters(parameters: Any, known: Collection[str], model_name: str)
         values.update(expanded)
     if problems:
         raise ConfigError(
-            f"Invalid run settings for '{model_name}':", model_name=model_name, diagnostics="\n".join(problems)
+            f"Invalid run settings for {described or describe_model(model_name, {})}:",
+            model_name=model_name,
+            diagnostics="\n".join(problems),
         )
     return values
 

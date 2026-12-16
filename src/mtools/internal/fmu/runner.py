@@ -82,9 +82,10 @@ def simulate_export(build: Build, settings: RunSettings) -> pd.DataFrame:
         name_map={},
         exported=True,
         build_variables=build.variables,
+        described=build.described,
     )
     if run.build_values:
-        omc_build.log_variant(build.model_name, run.build_values)
+        omc_build.log_variant(build.described, run.build_values)
         run_parameters = {
             key: value
             for key, value in flatten_parameters(settings.parameters).items()
@@ -120,7 +121,7 @@ def _run(fmu_path: Path, run: ResolvedRun, settings: RunSettings) -> pd.DataFram
             partial = _read_partial(directory, run)
             raise _simulation_error(run, settings, result, directory, failure_diagnostics(result.output), partial)
         if warnings := warning_entries(result.output):
-            logger.warning("Simulation of '%s' reported warnings:\n%s", run.model_name, "\n".join(warnings))
+            logger.warning("Simulation of %s reported warnings:\n%s", run.described, "\n".join(warnings))
         array = np.load(directory / child.RESULT_FILE_NAME, allow_pickle=False)
         return to_frame(array, run)
     finally:
@@ -157,11 +158,15 @@ def _simulation_error(
     diagnostics = workdir.with_run_directory(diagnostics, directory)
     if result.timed_out:
         return SimulationTimeout(
-            f"Simulation of '{name}' timed out after {settings.timeout:g} s:",
+            f"Simulation of {run.described} timed out after {settings.timeout:g} s:",
             model_name=name,
             diagnostics=diagnostics,
             partial_result=partial,
         )
     signal = result.signal
-    header = f"Simulation of '{name}' crashed with {signal.name}:" if signal else f"Simulation of '{name}' failed:"
+    header = (
+        f"Simulation of {run.described} crashed with {signal.name}:"
+        if signal
+        else f"Simulation of {run.described} failed:"
+    )
     return SimulationError(header, model_name=name, diagnostics=diagnostics, partial_result=partial)
