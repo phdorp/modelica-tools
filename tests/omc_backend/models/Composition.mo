@@ -63,6 +63,18 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     y = c.y * time;
   end Noted;
 
+  function missing "Has no C implementation, so the linker fails"
+    input Real u;
+    output Real y;
+    external "C" y = mtools_no_such_function(u);
+  end missing;
+
+  model Unlinked "Translates, but the generated code doesn't link"
+    extends Base;
+  equation
+    y = missing(time);
+  end Unlinked;
+
   model Filter
     parameter Real g = 1;
   end Filter;

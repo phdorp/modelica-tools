@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -65,15 +66,6 @@ def test_a_translation_failure_of_a_composed_build_names_the_choices() -> None:
         "Modelica translation failed for 'Composition.Top' with class choices h.c=Composition.Singular ("
     )
     assert raised.value.model_name == TOP
-
-
-def test_a_compile_failure_of_a_composed_build_names_the_choices(tmp_path: Path) -> None:
-    # No chosen class can fail the C compiler, so the header function is tested directly.
-    config = _config({"h.c": "Composition.Two"})
-    error = build_module._build_error(config, Stage.COMPILE, "boom", "boom", tmp_path)
-    assert isinstance(error, CompileError)
-    assert _header(error).startswith("Modelica build failed for 'Composition.Top' with class choices h.c=Composition.Two (")
-    assert error.model_name == TOP
 
 
 def test_a_failed_run_of_a_composed_build_names_the_choices() -> None:
@@ -309,3 +301,45 @@ def test_the_lines_of_a_build_without_choices_are_unchanged(caplog: pytest.LogCa
     assert any(m.startswith("Building 'Composition.Top' in ") for m in messages)
     assert any(m.startswith("omc exited with 0.\nstdout:") for m in messages)
     assert not [m for m in messages if "class choices" in m]
+
+
+def test_a_compile_failure_of_a_composed_build_names_the_choices() -> None:
+    with pytest.raises(CompileError) as raised:
+        _composed({"h.c": "Composition.Unlinked"})
+    assert _header(raised.value).startswith(
+        "Modelica build failed for 'Composition.Top' with class choices h.c=Composition.Unlinked ("
+    )
+    assert raised.value.model_name == TOP
+
+
+def test_a_model_without_an_instance_tree_names_the_choices(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # No model is known to do this, so stand in an omc whose inspection prints nothing for it.
+    omc = tmp_path / "omc"
+    edit = 's/print(getModelInstance(Composition.Top));/print("");/'
+    omc.write_text(f'#!/bin/sh\n[ "$1" = inspect.mos ] && sed -i \'{edit}\' inspect.mos\nexec {shutil.which("omc")} "$@"\n')
+    omc.chmod(0o755)
+    monkeypatch.setenv("MTOOLS_WORK_DIR", str(tmp_path))
+    monkeypatch.setattr(build_module, "OMC", str(omc))
+    with pytest.raises(TranslationError) as raised:
+        _composed({"h.c": "Composition.Two"})
+    assert _header(raised.value).startswith(
+        "Modelica translation failed for 'Composition.Top' with class choices h.c=Composition.Two ("
+    )
+    assert raised.value.model_name == TOP
+
+
+def test_an_unreadable_fmu_of_a_composed_cpp_export_names_the_choices(tmp_path: Path) -> None:
+    config = dataclasses.replace(_config({"h.c": "Composition.Two"}), target="Cpp", fmu=FmuExportConfig())
+    with pytest.raises(CompileError) as raised:
+        build_module._extract_init_xml(config, tmp_path)  # no FMU in the directory
+    assert _header(raised.value).startswith("Modelica build failed for 'Composition.Top' with class choices h.c=Composition.Two (")
+    assert raised.value.model_name == TOP
+
+
+def test_the_compiler_warnings_of_a_composed_build_name_the_choices(caplog: pytest.LogCaptureFixture) -> None:
+    # No chosen class makes the C compiler warn, so the diagnostics are logged directly.
+    with caplog.at_level(logging.DEBUG, logger="mtools"):
+        build_module._log_build_diagnostics(_config({"h.c": "Composition.Two"}).described, "a.c:1:1: warning: unused\n")
+    assert _one(_messages(caplog), "C compiler warnings for ") == (
+        "C compiler warnings for 'Composition.Top' with class choices h.c=Composition.Two:\na.c:1:1: warning: unused"
+    )
