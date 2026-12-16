@@ -696,3 +696,48 @@ def test_every_kind_of_bad_choice_is_reported_in_one_error_in_path_order(
 
 def test_a_replaceable_component_and_class_are_still_chosen() -> None:
     _composed({"h.c": "Composition.Two", "h.M": "Composition.Two"})
+
+
+STALE = "build.class_choices.h.c.filter: 'h.c' is 'Composition.Two', which has no replaceable element 'filter'"
+STALE_CHOICES = {"h.c": "Composition.Two", "h.c.filter": "Composition.FilterFive"}
+
+
+def test_a_stale_nested_choice_names_the_chosen_class_and_the_fix_without_a_group() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed(STALE_CHOICES)
+    assert exc.value.diagnostics == f"{STALE}; remove 'h.c.filter' from build.class_choices"
+
+
+def test_a_stale_nested_choice_names_the_slot_group() -> None:
+    with pytest.raises(ConfigError) as exc:
+        build(
+            BuildConfig(model_path=MODEL, model_name="Composition.Top", class_choices=STALE_CHOICES),
+            slot_groups={"h.c.filter": "build/slot/filter"},
+        )
+    assert exc.value.diagnostics == f"{STALE}; remove it with ~build/slot/filter"
+    with pytest.raises(ConfigError) as exc:
+        build(
+            BuildConfig(model_path=MODEL, model_name="Composition.Top", class_choices=STALE_CHOICES),
+            slot_groups={"h.c": "build/slot/c"},
+        )
+    assert exc.value.diagnostics == f"{STALE}; remove 'h.c.filter' from build.class_choices"
+
+
+def test_a_missing_element_below_a_path_that_is_not_a_choice_keeps_its_line() -> None:
+    with pytest.raises(ConfigError) as exc:
+        build(
+            BuildConfig(model_path=MODEL, model_name="Composition.Top", class_choices={"h.nope": "Composition.Two"}),
+            slot_groups={"h.nope": "build/slot/nope"},
+        )
+    assert exc.value.diagnostics == "build.class_choices.h.nope: 'Composition.Holder' has no element 'nope'"
+
+
+def test_stale_and_other_bad_choices_come_in_one_error() -> None:
+    choices = {**STALE_CHOICES, "h.nope": "Composition.Two", "h.M": "Composition.Nope"}
+    with pytest.raises(ConfigError) as exc:
+        _composed(choices)
+    assert exc.value.diagnostics.splitlines() == [
+        "build.class_choices.h.M: class 'Composition.Nope' not found",
+        f"{STALE}; remove 'h.c.filter' from build.class_choices",
+        "build.class_choices.h.nope: 'Composition.Holder' has no element 'nope'",
+    ]

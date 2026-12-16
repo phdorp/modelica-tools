@@ -59,6 +59,7 @@ def resolve_slots(
     class_choices: Mapping[str, str],
     instances: Mapping[str, Mapping[str, Any] | None],
     composed: str | None = None,
+    slot_groups: Mapping[str, str] | None = None,
 ) -> Resolution:
     """Find the element each slot path names.
 
@@ -71,12 +72,13 @@ def resolve_slots(
         composed: The wrapper that redeclares the choices resolved already, if ``model_name``
             is it. Its tree shows the redeclared components, and its classes are asked for as
             ``<wrapper>.<path>``, so ``class_choices`` holds only the paths to resolve.
+        slot_groups: The Hydra group that sets each slot path, to name in the fix for a stale choice.
     """
     slots: dict[str, ResolvedSlot] = {}
     problems: dict[str, str] = {}
     needed: dict[str, None] = {}  # an ordered set
     missing: dict[str, str] = {}
-    walk = _Walk(class_choices, instances, composed)
+    walk = _Walk(class_choices, instances, composed, slot_groups or {})
     for path in sorted(class_choices, key=_segments):
         try:
             slot = _resolve_path(path, instances[model_name], walk, problems, missing)
@@ -117,7 +119,14 @@ def _resolve_path(
         child = walk.child(instance, segment)
         if child is None:
             owner = _class_name(instance.node)
-            problems[path] = f"build.class_choices.{path}: '{owner}' has no element '{segment}'"
+            parent = ".".join(segments[: depth - 1])
+            if parent and parent in walk.class_choices:  # the class chosen for the parent lacks the element
+                problems[path] = (
+                    f"build.class_choices.{path}: '{parent}' is '{walk.class_choices[parent]}', "
+                    f"which has no replaceable element '{segment}'; {walk.removal(path)}"
+                )
+            else:
+                problems[path] = f"build.class_choices.{path}: '{owner}' has no element '{segment}'"
             # Only the slot itself: a path through a class that isn't replaceable can't be followed.
             if depth == len(segments) and _has_elements(instance.node):
                 missing[path] = f"{owner}.{segment}"
@@ -176,6 +185,13 @@ class _Walk:
     class_choices: Mapping[str, str]
     instances: Mapping[str, Mapping[str, Any] | None]
     composed: str | None = None
+    slot_groups: Mapping[str, str] = field(default_factory=dict)
+
+    def removal(self, path: str) -> str:
+        """How to drop the choice at ``path``: by its group where it has one."""
+        if (group := self.slot_groups.get(path)) is not None:
+            return f"remove it with ~{group}"
+        return f"remove '{path}' from build.class_choices"
 
     def expanded(self, instance: _Instance) -> _Instance:
         """``instance`` with its tree: where OMC only names the class, its elements are in the

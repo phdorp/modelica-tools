@@ -427,3 +427,15 @@ def test_a_hit_from_another_path_is_rejected_when_the_package_there_changed(tmp_
     (tmp_path / "b" / "Pkg" / "Resources" / "data.txt").write_text("changed")
 
     assert cache.lookup(key, other) is None
+
+
+def test_the_slot_group_mapping_is_not_part_of_the_cache_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mtools.internal.omc.build import build
+
+    monkeypatch.setenv("MTOOLS_WORK_DIR", str(tmp_path))
+    monkeypatch.delenv("MTOOLS_NO_CACHE", raising=False)
+    model = Path(__file__).parent / "models" / "Composition.mo"
+    config = BuildConfig(model_path=model, model_name="Composition.Top", class_choices={"h.c": "Composition.Two"})
+    first = build(config)
+    second = build(config, slot_groups={"h.c": "build/slot/c"})
+    assert first.directory == second.directory
