@@ -91,7 +91,8 @@ def resolve_slots(
 
 
 def not_replaceable(path: str) -> str:
-    """The problem line of a choice for a class that isn't replaceable."""
+    """The problem line of a choice for an element that isn't replaceable: a class, or a component
+    declared without ``replaceable``."""
     return f"build.class_choices.{path}: '{_segments(path)[-1]}' is not replaceable"
 
 
@@ -105,9 +106,11 @@ def _resolve_path(
 ) -> ResolvedSlot | None:
     """Walk ``path`` down from the model's instance ``node``.
 
-    Returns the slot it names. Returns ``None`` after adding a line to ``problems``, and for
-    a path below a choice whose class doesn't exist. A last element that is missing is also
-    added to ``missing``.
+    Returns the slot it names. Returns ``None`` after adding a line to ``problems``: for a path
+    that names no element, a class that doesn't exist, a last element that isn't replaceable
+    (a class OMC leaves out, or a component or class declared without ``replaceable``) and one
+    that is ``final``; and silently for a path below a choice whose class doesn't exist. A last
+    element that is missing is also added to ``missing``.
 
     Raises:
         _Needed: The instance of a class on the way hasn't been asked for.

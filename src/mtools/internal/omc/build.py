@@ -161,7 +161,8 @@ def build(
     if _is_cpp_export(config):
         logger.warning(CPP_FMU_WARNING.format(model=config.model_name))
     if workdir.no_cache():
-        composed = _composition(config, named_through_inheritance, slot_groups)  # first: a failed inspection leaves no run directory
+        # First: a failed inspection leaves no run directory.
+        composed = _composition(config, named_through_inheritance, slot_groups)
         result = _make_or_wrap(config, lambda: workdir.new_run_directory("build-"), build_values, composed)
         directory = result.directory
         logger.info("Built '%s' without cache in %s", config.model_name, directory)

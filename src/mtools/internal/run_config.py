@@ -33,7 +33,7 @@ from mtools.internal.omc import run_cpp
 
 TARGETS = ("C", "Cpp")
 
-_INDEX_SEGMENT = re.compile(r"\[[^\]]*\]")
+_INDEX = re.compile(r"\[[^\]]*\]")
 _DOTTED_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 #: The keys Hydra reads itself in a config node without ``_target_``.
@@ -383,7 +383,7 @@ def _class_choice_problems(class_choices: Any) -> Iterator[str]:
         yield f"build.class_choices: expected a mapping of slot path to class name, got {class_choices!r}"
         return
     for path, class_name in class_choices.items():
-        if isinstance(path, str) and _INDEX_SEGMENT.search(path):
+        if isinstance(path, str) and _INDEX.search(path):
             yield f"build.class_choices.{path}: a class cannot be chosen per array element"
         elif not _is_dotted_name(path):
             yield f"build.class_choices.{path}: expected a slot path such as 'a.b', got {path!r}"
