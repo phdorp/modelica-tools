@@ -657,3 +657,42 @@ def test_a_plain_build_of_an_inherited_model_runs_on_cpp(target: Target) -> None
     assert (built.experiment.start_time, built.experiment.stop_time) == (0.5, 2.0)
     times = built.simulate(RunSettings(solver="cvode"))["time"]  # dassl on Cpp ignores the interval
     assert (times.iloc[0], times.iloc[-1]) == (0.5, 2.0)
+
+
+def test_a_component_that_is_not_replaceable_is_reported_as_such() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"h.m": "Composition.Two"})
+    assert exc.value.diagnostics == "build.class_choices.h.m: 'm' is not replaceable"
+
+
+def test_a_final_element_is_reported_as_such() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"h.fixedC": "Composition.Two"})
+    assert exc.value.diagnostics == "build.class_choices.h.fixedC: 'fixedC' is final"
+
+
+def test_every_kind_of_bad_choice_is_reported_in_one_error_in_path_order(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("MTOOLS_WORK_DIR", str(tmp_path))
+    monkeypatch.setenv("MTOOLS_NO_CACHE", "1")
+    choices = {
+        "h.nope": "Composition.Two",
+        "h.m": "Composition.Two",
+        "h.fixedC": "Composition.Two",
+        "h.c": "Composition.Nope",
+    }
+    with pytest.raises(ConfigError) as exc:
+        _composed(choices)
+    assert exc.value.diagnostics.splitlines() == [
+        "build.class_choices.h.c: class 'Composition.Nope' not found",
+        "build.class_choices.h.fixedC: 'fixedC' is final",
+        "build.class_choices.h.m: 'm' is not replaceable",
+        "build.class_choices.h.nope: 'Composition.Holder' has no element 'nope'",
+    ]
+    assert str(exc.value).startswith("Invalid config for 'Composition.Top':")
+    assert not list((tmp_path / "runs").glob("*"))
+
+
+def test_a_replaceable_component_and_class_are_still_chosen() -> None:
+    _composed({"h.c": "Composition.Two", "h.M": "Composition.Two"})

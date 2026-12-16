@@ -93,6 +93,11 @@ def not_replaceable(path: str) -> str:
     return f"build.class_choices.{path}: '{_segments(path)[-1]}' is not replaceable"
 
 
+def final_element(path: str) -> str:
+    """The problem line of a choice for an element that is final."""
+    return f"build.class_choices.{path}: '{_segments(path)[-1]}' is final"
+
+
 def _resolve_path(
     path: str, node: Any, walk: _Walk, problems: dict[str, str], missing: dict[str, str]
 ) -> ResolvedSlot | None:
@@ -124,6 +129,13 @@ def _resolve_path(
             return None
     if not instance.element:  # a short class that isn't replaceable
         problems[path] = not_replaceable(path)
+        return None
+    prefixes = instance.element.get("prefixes", {})
+    if "replaceable" not in prefixes:
+        problems[path] = not_replaceable(path)
+        return None
+    if prefixes.get("final"):
+        problems[path] = final_element(path)
         return None
     restriction = None if instance.element["$kind"] == "component" else instance.element["restriction"]
     return ResolvedSlot(path, walk.class_choices[path], restriction)
