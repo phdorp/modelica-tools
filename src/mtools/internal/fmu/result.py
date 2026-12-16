@@ -8,6 +8,7 @@ import pandas as pd
 from mtools.errors import SimulationError
 from mtools.internal.fmu.description import VALUE_KINDS
 from mtools.internal.fmu.resolve import ResolvedRun
+from mtools.internal.omc.parameters import repr_name
 
 _INT64_MAX = np.iinfo(np.int64).max
 
@@ -16,11 +17,11 @@ def to_frame(array: np.ndarray, run: ResolvedRun) -> pd.DataFrame:
     """Return ``time``, then ``run.columns`` in their order, under their result names."""
     columns = {"time": array["time"].astype(np.float64)}
     for fmu_name, column in run.columns.items():
-        columns[column.name] = cast_column(column.name, array[fmu_name], column.fmi_type, run.model_name)
+        columns[column.name] = cast_column(column.name, array[fmu_name], column.fmi_type, run.model_name, run.described)
     return pd.DataFrame(columns)
 
 
-def cast_column(name: str, values: np.ndarray, fmi_type: str, model_name: str) -> np.ndarray:
+def cast_column(name: str, values: np.ndarray, fmi_type: str, model_name: str, described: str | None = None) -> np.ndarray:
     """Return ``values`` as the native dtype of ``fmi_type``.
 
     Real types become ``float64``, Boolean ``bool``, and Integer, every sized
@@ -38,7 +39,7 @@ def cast_column(name: str, values: np.ndarray, fmi_type: str, model_name: str) -
         return values
     if fmi_type == "UInt64" and values.size and values.max() > _INT64_MAX:
         raise SimulationError(
-            f"Simulation of '{model_name}' failed:",
+            f"Simulation of {described or repr_name(model_name)} failed:",
             model_name=model_name,
             diagnostics=f"column '{name}' holds a UInt64 value above the int64 range",
         )

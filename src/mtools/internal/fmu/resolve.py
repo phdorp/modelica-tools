@@ -16,7 +16,7 @@ from mtools.internal.fmu.name_map import to_experiment, to_fmu
 from mtools.internal.fmu.parameters import build_time_parameters, start_values
 from mtools.internal.omc.config import RunSettings
 from mtools.internal.omc.init_xml import Variable
-from mtools.internal.omc.parameters import flatten_parameters
+from mtools.internal.omc.parameters import flatten_parameters, repr_name
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +61,8 @@ class ResolvedRun:
         start_values: Start values by FMU name, set once before initialisation.
         columns: FMU name to its result column, in model-description order, without ``time``.
         cvode_guard: Whether the child guards CVODE's steps.
+        described: The model as messages name it: with its class choices, if any. Defaults to
+            the quoted ``model_name``.
         build_values: Modifier text by key of the requested parameters OMC fixed while
             exporting the FMU. When set, the run needs a variant FMU with them fixed, and
             ``start_values`` may be incomplete; empty for a given FMU.
@@ -77,6 +79,11 @@ class ResolvedRun:
     columns: Mapping[str, Column]
     cvode_guard: bool
     build_values: Mapping[str, str]
+    described: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.described:
+            object.__setattr__(self, "described", repr_name(self.model_name))
 
 
 def resolve(
@@ -88,6 +95,7 @@ def resolve(
     name_map: Mapping[str, str],
     exported: bool,
     build_variables: Mapping[str, Variable],
+    described: str | None = None,
 ) -> ResolvedRun:
     """Check ``settings`` against ``description`` and resolve every run value.
 
@@ -146,7 +154,9 @@ def resolve(
         values = {}
     if problems:
         raise ConfigError(
-            f"Invalid run settings for '{model_name}':", model_name=model_name, diagnostics="\n".join(problems)
+            f"Invalid run settings for {described or repr_name(model_name)}:",
+            model_name=model_name,
+            diagnostics="\n".join(problems),
         )
     if not exported and settings.emit_protected:
         logger.warning("settings.emit_protected has no effect on the given FMU '%s'", model_name)
@@ -167,6 +177,7 @@ def resolve(
         columns={variable.name: Column(experiment_name(variable.name), variable.type) for variable in kept},
         cvode_guard=resolved_type == "me" and solver == "CVode",
         build_values=build_values,
+        described=described or "",
     )
 
 
