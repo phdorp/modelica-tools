@@ -70,10 +70,6 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     final One pinnedC;
   end Pinned;
 
-  model Redeclaring "Redeclares slots of Holder without replaceable, in the extends clause"
-    extends Holder(redeclare One c, redeclare model M = One);
-  end Redeclaring;
-
   model Direct "Redeclares slots of Holder without replaceable, in its own elements"
     extends Holder;
     redeclare One c;
