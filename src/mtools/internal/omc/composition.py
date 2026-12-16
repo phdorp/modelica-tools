@@ -149,6 +149,9 @@ def _resolve_path(
     if prefixes.get("final") or instance.final:
         problems[path] = final_element(path)
         return None
+    if instance.fixed:  # a redeclaration without ``replaceable`` that isn't final
+        problems[path] = not_replaceable(path)
+        return None
     restriction = None if instance.element["$kind"] == "component" else instance.element["restriction"]
     return ResolvedSlot(path, walk.class_choices[path], restriction)
 
@@ -166,6 +169,8 @@ class _Instance:
         outer: The instance it is an element of; ``None`` for the model.
         final: Whether a redeclaration made the element ``final``, as ``redeclare final M = C``
             does for the element ``M`` declared without ``final``.
+        fixed: Whether the outermost redeclaration of the element lacks ``replaceable``, as
+            ``redeclare model M = C`` does: the element is no longer replaceable.
     """
 
     node: Any
@@ -174,6 +179,7 @@ class _Instance:
     element: Mapping[str, Any] = field(default_factory=dict)
     outer: _Instance | None = None
     final: bool = False
+    fixed: bool = False
 
 
 class _Needed(Exception):
@@ -228,7 +234,8 @@ class _Walk:
         if found is None:  # OMC's tree leaves out a short class that isn't replaceable
             return None if in_wrapper is None else _Instance(in_wrapper, path=path, outer=instance)
         element, inherited, declared = found
-        final = _final_redeclaration([*_of_element(instance.modifications, name), *inherited])
+        outer = [*_of_element(instance.modifications, name), *inherited]
+        final, fixed = _final_redeclaration(outer), _fixed_redeclaration(outer)
         brought: Sequence[Modification] = ()
         node: Any
         if in_wrapper is not None:
@@ -239,7 +246,7 @@ class _Walk:
         else:
             modifications = [*_of_element(instance.modifications, name), *inherited, *declared]
             node, brought = self._element_class(element, modifications, instance, followed)
-        return _Instance(node, [*_with_redeclaring(modifications), *brought], path, element, instance, final)
+        return _Instance(node, [*_with_redeclaring(modifications), *brought], path, element, instance, final, fixed)
 
     def _class_in_wrapper(self, prefix: str) -> str | None:
         """The name to ask for the class at ``prefix`` of the wrapper by; ``None`` if there is
@@ -370,6 +377,15 @@ def _final_redeclaration(modifications: Sequence[Modification]) -> bool:
         value = tree.get("$value")
         if isinstance(value, Mapping) and value.get("prefixes", {}).get("final"):
             return True
+    return False
+
+
+def _fixed_redeclaration(modifications: Sequence[Modification]) -> bool:
+    """Whether the outermost redeclaration in ``modifications`` is without ``replaceable``."""
+    for tree, _ in modifications:
+        value = tree.get("$value")
+        if isinstance(value, Mapping) and "redeclare" in value.get("prefixes", {}):
+            return "replaceable" not in value["prefixes"]
     return False
 
 

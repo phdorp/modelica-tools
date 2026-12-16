@@ -755,9 +755,9 @@ def test_a_component_that_the_model_redeclares_without_replaceable_is_not_replac
     assert exc.value.diagnostics == "build.class_choices.c: 'c' is not replaceable"
 
 
-def test_a_class_that_the_model_redeclares_without_replaceable_is_still_chosen() -> None:
+def test_a_class_that_the_model_redeclares_in_its_own_body_is_still_chosen() -> None:
     # Known limitation (docs/omc-backend.md): by the Modelica specification, the class is no
-    # longer replaceable, but OMC's instance tree still shows the prefixes of the declaration.
+    # longer replaceable, but OMC's instance tree leaves that redeclaration out.
     _composed({"M": "Composition.Two"}, model_name="Composition.Direct")
 
 
@@ -781,9 +781,25 @@ def test_an_element_that_a_redeclaration_makes_final_is_reported_as_such(model_n
     ]
 
 
-def test_a_class_that_a_redeclaration_makes_replaceable_still_reads_not_replaceable() -> None:
-    # Known limitation (docs/omc-backend.md): OMC accepts the model, but its instance tree leaves
-    # out the class, so the choice reads as one for a class that isn't replaceable.
+def test_a_non_replaceable_class_that_a_redeclaration_declares_replaceable_reads_not_replaceable() -> None:
+    # An invalid model by the Modelica specification (docs/omc-backend.md), which OMC accepts.
     with pytest.raises(ConfigError) as exc:
         _composed({"Inner": "Composition.One"}, model_name="Composition.Rewired")
     assert exc.value.diagnostics == "build.class_choices.Inner: 'Inner' is not replaceable"
+
+
+@pytest.mark.parametrize(
+    ("model_name", "path"),
+    [("Composition.Reselected", "M"), ("Composition.RedeclaredInComponent", "h.M")],
+    ids=["extends", "component"],
+)
+def test_a_class_that_a_modification_redeclares_without_replaceable_is_not_replaceable(
+    model_name: str, path: str
+) -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({path: "Composition.Two"}, model_name=model_name)
+    assert exc.value.diagnostics == f"build.class_choices.{path}: 'M' is not replaceable"
+
+
+def test_a_class_that_a_modification_redeclares_as_replaceable_is_chosen() -> None:
+    _composed({"M": "Composition.Two"}, model_name="Composition.RedeclaredReplaceable")
