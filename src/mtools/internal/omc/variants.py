@@ -12,10 +12,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from mtools.errors import ConfigError
+from mtools.internal.omc.config import describe_model
 from mtools.internal.omc.init_xml import Variable
 from mtools.internal.omc.parameters import (expand_parameters,
-                                            flatten_parameters, is_array_like,
-                                            repr_name)
+                                            flatten_parameters, is_array_like)
 from mtools.internal.omc.script import string_literal
 
 
@@ -63,7 +63,7 @@ def split_parameters(
                 problems.append(f"settings.parameters.{key}: {error}")
     if problems:
         raise ConfigError(
-            f"Invalid run settings for {described or repr_name(model_name)}:",
+            f"Invalid run settings for {described or describe_model(model_name, {})}:",
             model_name=model_name,
             diagnostics="\n".join(problems),
         )

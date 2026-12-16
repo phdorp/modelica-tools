@@ -18,8 +18,8 @@ import numpy as np
 import pandas as pd
 
 from mtools.errors import ConfigError
-from mtools.internal.omc.config import BuildConfig, RunSettings
-from mtools.internal.omc.parameters import format_value, repr_name
+from mtools.internal.omc.config import BuildConfig, RunSettings, describe_model
+from mtools.internal.omc.parameters import format_value
 
 if TYPE_CHECKING:
     from mtools.internal.omc.build import Build
@@ -69,7 +69,7 @@ def validate_build(build: Build, settings: RunSettings) -> None:
 def _check_solver(solver: str, model_name: str, origin: str, described: str | None = None) -> None:
     if solver not in CPP_SOLVERS:
         raise ConfigError(
-            f"Invalid run settings for {described or repr_name(model_name)}:",
+            f"Invalid run settings for {described or describe_model(model_name, {})}:",
             model_name=model_name,
             diagnostics=f"{origin}: the Cpp target runs only {', '.join(CPP_SOLVERS)}, not '{solver}'",
         )

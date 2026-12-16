@@ -11,11 +11,7 @@ from typing import Any
 import numpy as np
 
 from mtools.errors import ConfigError
-
-
-def repr_name(model_name: str) -> str:
-    """The model's name in quotes, as a message names a model without class choices."""
-    return f"'{model_name}'"
+from mtools.internal.omc.config import describe_model
 
 
 def flatten_parameters(parameters: Any) -> dict[str, Any]:
@@ -104,7 +100,7 @@ def resolve_parameters(
         values.update(expanded)
     if problems:
         raise ConfigError(
-            f"Invalid run settings for {described or repr_name(model_name)}:",
+            f"Invalid run settings for {described or describe_model(model_name, {})}:",
             model_name=model_name,
             diagnostics="\n".join(problems),
         )

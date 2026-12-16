@@ -290,7 +290,7 @@ def test_the_cpp_grid_warning_of_a_composed_build_names_the_choices(caplog: pyte
 def test_the_cpp_fmu_warning_of_a_composed_build_names_the_choices(caplog: pytest.LogCaptureFixture) -> None:
     config = dataclasses.replace(_config({"h.c": "Composition.Two"}), target="Cpp", fmu=FmuExportConfig())
     with caplog.at_level(logging.WARNING, logger="mtools"):
-        with pytest.raises(Exception):  # no Cpp build runs: only the warning matters
+        with pytest.raises(TranslationError):  # the model is missing: only the warning matters
             build_module.build(dataclasses.replace(config, model_name="Composition.Missing"))
     warning = _one(_messages(caplog, logging.WARNING), "")
     assert warning.startswith("Exporting 'Composition.Missing' with class choices h.c=Composition.Two from the Cpp target:")

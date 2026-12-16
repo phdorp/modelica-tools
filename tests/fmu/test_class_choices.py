@@ -142,8 +142,7 @@ def test_an_invalid_parameter_of_a_composed_export_names_the_choices() -> None:
     assert raised.value.model_name == "Composition.Top"
 
 
-def _resolved(described: str | None) -> ResolvedRun:
-    extra: dict[str, Any] = {} if described is None else {"described": described}
+def _resolved(described: str) -> ResolvedRun:
     return ResolvedRun(
         model_name="Composition.Top",
         fmu_type="me",
@@ -156,7 +155,7 @@ def _resolved(described: str | None) -> ResolvedRun:
         columns={},
         cvode_guard=False,
         build_values={},
-        **extra,
+        described=described,
     )
 
 
@@ -174,7 +173,7 @@ def test_the_run_errors_of_a_composed_export_name_the_choices(tmp_path: Path, re
     error = runner._simulation_error(run, OmcRunSettings(timeout=2), result, tmp_path, "", None)
     assert str(error).splitlines()[0] == f"Simulation of {DESCRIBED} {header}"
     assert error.model_name == "Composition.Top"
-    plain = runner._simulation_error(_resolved(None), OmcRunSettings(timeout=2), result, tmp_path, "", None)
+    plain = runner._simulation_error(_resolved("'Composition.Top'"), OmcRunSettings(timeout=2), result, tmp_path, "", None)
     assert str(plain).splitlines()[0] == f"Simulation of 'Composition.Top' {header}"
 
 

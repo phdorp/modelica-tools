@@ -130,6 +130,7 @@ RUN = ResolvedRun(
     columns={"x": Column("x", "Real")},
     cvode_guard=True,
     build_values={},
+    described="'M'",
 )
 
 

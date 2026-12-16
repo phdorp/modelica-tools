@@ -8,7 +8,7 @@ import pandas as pd
 from mtools.errors import SimulationError
 from mtools.internal.fmu.description import VALUE_KINDS
 from mtools.internal.fmu.resolve import ResolvedRun
-from mtools.internal.omc.parameters import repr_name
+from mtools.internal.omc.config import describe_model
 
 _INT64_MAX = np.iinfo(np.int64).max
 
@@ -39,7 +39,7 @@ def cast_column(name: str, values: np.ndarray, fmi_type: str, model_name: str, d
         return values
     if fmi_type == "UInt64" and values.size and values.max() > _INT64_MAX:
         raise SimulationError(
-            f"Simulation of {described or repr_name(model_name)} failed:",
+            f"Simulation of {described or describe_model(model_name, {})} failed:",
             model_name=model_name,
             diagnostics=f"column '{name}' holds a UInt64 value above the int64 range",
         )

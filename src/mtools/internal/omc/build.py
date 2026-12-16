@@ -368,13 +368,13 @@ def _inspection(
     directory = workdir.new_tmp_directory()
     try:
         (directory / INSPECTION_SCRIPT_NAME).write_text(inspection_script(config, class_names, slots))
-        if config.class_choices:
-            logger.debug(
-                "Inspecting class choices of %s and the classes %s in %s", config.described, list(class_names), directory
-            )
+        # The line says "class choices" only for a config that has some.
+        inspected = config.described if config.class_choices else None
+        if inspected:
+            logger.debug("Inspecting class choices of %s and the classes %s in %s", inspected, list(class_names), directory)
         else:
             logger.debug("Inspecting '%s' and the classes %s in %s", config.model_name, list(class_names), directory)
-        completed = _run_script(directory, INSPECTION_SCRIPT_NAME, inspected=config)
+        completed = _run_script(directory, INSPECTION_SCRIPT_NAME, inspected)
         output = parse_output(completed.stdout)
         printed = set(class_names) <= output.instances.keys()
         # An aborted script can exit 0; a class OMC can't instantiate no longer aborts it.
@@ -465,15 +465,13 @@ def _run_omc(
     )
 
 
-def _run_script(
-    directory: Path, script_name: str, inspected: BuildConfig | None = None
-) -> subprocess.CompletedProcess[str]:
-    """Run OMC on the script ``script_name`` in ``directory``; ``inspected`` is the config whose
-    class choices the script inspects, if any."""
+def _run_script(directory: Path, script_name: str, inspected: str | None = None) -> subprocess.CompletedProcess[str]:
+    """Run OMC on the script ``script_name`` in ``directory``; ``inspected`` names the composed model
+    that the script inspects, if any, for the log."""
     completed = subprocess.run(
         [OMC, script_name], cwd=directory, capture_output=True, text=True, errors="replace", check=False
     )
-    what = f" while inspecting {inspected.described}" if inspected is not None and inspected.class_choices else ""
+    what = f" while inspecting {inspected}" if inspected else ""
     logger.debug(
         "omc exited with %d%s.\nstdout:\n%s\nstderr:\n%s", completed.returncode, what, completed.stdout, completed.stderr
     )
