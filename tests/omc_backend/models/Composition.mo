@@ -66,6 +66,40 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     output Real wy = wheels[1].y + wheels[2].y;
   end Holder;
 
+  model Pinned "Has a component that is final and not replaceable"
+    final One pinnedC;
+  end Pinned;
+
+  model Reselected "Redeclares slots of Holder without replaceable, in the extends clause"
+    extends Holder(redeclare model M = One, redeclare One c);
+  end Reselected;
+
+  model ReselectedAgain "Redeclares the slot M as replaceable further out than Reselected"
+    extends Reselected(redeclare replaceable model M = Two);
+  end ReselectedAgain;
+
+  model RedeclaredReplaceable "Redeclares a class slot of Holder as replaceable, in the extends clause"
+    extends Holder(redeclare replaceable model M = One);
+  end RedeclaredReplaceable;
+
+  model RedeclaredInComponent "Redeclares slots of a Holder without replaceable, in a modifier"
+    Holder h(redeclare model M = One, redeclare One c);
+  end RedeclaredInComponent;
+
+  model Direct "Redeclares slots of Holder without replaceable, in its own elements"
+    extends Holder;
+    redeclare One c;
+    redeclare model M = One;
+  end Direct;
+
+  model Finalized "Fixes the classes of a Holder by final redeclarations"
+    Holder h(redeclare final model M = Two, redeclare final One c);
+  end Finalized;
+
+  model FinalizedByExtends "Fixes the classes of a Holder by final redeclarations of an extends clause"
+    extends Holder(redeclare final model M = Two, redeclare final One c);
+  end FinalizedByExtends;
+
   model Shadow "Has a local package with the name of the top-level one below"
     package Alt
       model Impl
@@ -354,6 +388,10 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     end Long;
     replaceable model Slot = One constrainedby Base;
   end Fixed;
+
+  model Rewired "Redeclares a class that Fixed leaves not replaceable, as replaceable"
+    extends Fixed(redeclare replaceable model Inner = Two);
+  end Rewired;
 
   model HoldsFixed
     Fixed m;

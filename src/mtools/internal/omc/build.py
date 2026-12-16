@@ -133,7 +133,10 @@ def log_variant(model_name: str, names: Iterable[str]) -> None:
 
 
 def build(
-    config: BuildConfig, build_values: Mapping[str, str] | None = None, named_through_inheritance: bool = False
+    config: BuildConfig,
+    build_values: Mapping[str, str] | None = None,
+    named_through_inheritance: bool = False,
+    slot_groups: Mapping[str, str] | None = None,
 ) -> Build:
     """Build ``config``, or take it from the cache when nothing changed.
 
@@ -147,6 +150,8 @@ def build(
         named_through_inheritance: Whether an earlier build of ``config`` found the model to
             be named through inheritance (``Experiment.from_declaring_class``). A variant is then
             built as a wrapper of the model with its annotations, as that build was.
+        slot_groups: The Hydra group that sets each slot path of ``config.class_choices``, to name
+            in the error for a stale choice. Not part of the cache key.
 
     Raises:
         ConfigError: A ``config.class_choices`` path names no element, or its class doesn't exist.
@@ -156,7 +161,8 @@ def build(
     if _is_cpp_export(config):
         logger.warning(CPP_FMU_WARNING.format(model=config.model_name))
     if workdir.no_cache():
-        composed = _composition(config, named_through_inheritance)  # first: a failed inspection leaves no run directory
+        # First: a failed inspection leaves no run directory.
+        composed = _composition(config, named_through_inheritance, slot_groups)
         result = _make_or_wrap(config, lambda: workdir.new_run_directory("build-"), build_values, composed)
         directory = result.directory
         logger.info("Built '%s' without cache in %s", config.model_name, directory)
@@ -165,7 +171,7 @@ def build(
     key = cache.cache_key(config, build_values)
     hit = cache.lookup(key, config)
     if hit is None:
-        composed = _composition(config, named_through_inheritance)
+        composed = _composition(config, named_through_inheritance, slot_groups)
         result = _make_or_wrap(config, workdir.new_tmp_directory, build_values, composed)
         directory, published = cache.publish(result.directory, key)
         if published:
@@ -205,15 +211,17 @@ class _Composition:
     declaring_class: str | None = None
 
 
-def _composition(config: BuildConfig, named_through_inheritance: bool = False) -> _Composition:
+def _composition(
+    config: BuildConfig, named_through_inheritance: bool = False, slot_groups: Mapping[str, str] | None = None
+) -> _Composition:
     """Inspect the model, only when ``config`` has class choices or the model is known to be
     named through inheritance."""
     if config.class_choices:
-        return _inspect(config)
+        return _inspect(config, slot_groups)
     return (_wrapper_of_inherited(config) if named_through_inheritance else None) or _Composition()
 
 
-def _inspect(config: BuildConfig) -> _Composition:
+def _inspect(config: BuildConfig, slot_groups: Mapping[str, str] | None = None) -> _Composition:
     """Resolve ``config.class_choices`` against the instance trees OMC prints for them.
 
     One OMC process prints the trees of the model and the chosen classes. A further one
@@ -228,7 +236,9 @@ def _inspect(config: BuildConfig) -> _Composition:
         instances.update(output.instances)
         if instances[config.model_name] is None:
             _fail_without_instance(config)
-        resolution = composition.resolve_slots(config.model_name, config.class_choices, instances)
+        resolution = composition.resolve_slots(
+            config.model_name, config.class_choices, instances, slot_groups=slot_groups
+        )
         needed = list(resolution.needed)
     slots, problems = dict(resolution.slots), dict(resolution.problems)
     while problems and (found := _resolve_composed(config, slots, problems, instances)):

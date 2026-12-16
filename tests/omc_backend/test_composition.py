@@ -657,3 +657,155 @@ def test_a_plain_build_of_an_inherited_model_runs_on_cpp(target: Target) -> None
     assert (built.experiment.start_time, built.experiment.stop_time) == (0.5, 2.0)
     times = built.simulate(RunSettings(solver="cvode"))["time"]  # dassl on Cpp ignores the interval
     assert (times.iloc[0], times.iloc[-1]) == (0.5, 2.0)
+
+
+def test_a_component_that_is_not_replaceable_is_reported_as_such() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"h.m": "Composition.Two"})
+    assert exc.value.diagnostics == "build.class_choices.h.m: 'm' is not replaceable"
+
+
+def test_a_final_element_is_reported_as_such() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"h.fixedC": "Composition.Two"})
+    assert exc.value.diagnostics == "build.class_choices.h.fixedC: 'fixedC' is final"
+
+
+def test_every_kind_of_bad_choice_is_reported_in_one_error_in_path_order(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("MTOOLS_WORK_DIR", str(tmp_path))
+    monkeypatch.setenv("MTOOLS_NO_CACHE", "1")
+    choices = {
+        "h.nope": "Composition.Two",
+        "h.m": "Composition.Two",
+        "h.fixedC": "Composition.Two",
+        "h.c": "Composition.Nope",
+    }
+    with pytest.raises(ConfigError) as exc:
+        _composed(choices)
+    assert exc.value.diagnostics.splitlines() == [
+        "build.class_choices.h.c: class 'Composition.Nope' not found",
+        "build.class_choices.h.fixedC: 'fixedC' is final",
+        "build.class_choices.h.m: 'm' is not replaceable",
+        "build.class_choices.h.nope: 'Composition.Holder' has no element 'nope'",
+    ]
+    assert str(exc.value).startswith("Invalid config for 'Composition.Top':")
+    assert not list((tmp_path / "runs").glob("*"))
+
+
+def test_a_replaceable_component_and_class_are_still_chosen() -> None:
+    _composed({"h.c": "Composition.Two", "h.M": "Composition.Two"})
+
+
+STALE = "build.class_choices.h.c.filter: 'h.c' is 'Composition.Two', which has no replaceable element 'filter'"
+STALE_CHOICES = {"h.c": "Composition.Two", "h.c.filter": "Composition.FilterFive"}
+
+
+def test_a_stale_nested_choice_names_the_chosen_class_and_the_fix_without_a_group() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed(STALE_CHOICES)
+    assert exc.value.diagnostics == f"{STALE}; remove 'h.c.filter' from build.class_choices"
+
+
+def test_a_stale_nested_choice_names_the_slot_group() -> None:
+    with pytest.raises(ConfigError) as exc:
+        build(
+            BuildConfig(model_path=MODEL, model_name="Composition.Top", class_choices=STALE_CHOICES),
+            slot_groups={"h.c.filter": "build/slot/filter"},
+        )
+    assert exc.value.diagnostics == f"{STALE}; remove it with ~build/slot/filter"
+    with pytest.raises(ConfigError) as exc:
+        build(
+            BuildConfig(model_path=MODEL, model_name="Composition.Top", class_choices=STALE_CHOICES),
+            slot_groups={"h.c": "build/slot/c"},
+        )
+    assert exc.value.diagnostics == f"{STALE}; remove 'h.c.filter' from build.class_choices"
+
+
+def test_a_missing_element_below_a_path_that_is_not_a_choice_keeps_its_line() -> None:
+    with pytest.raises(ConfigError) as exc:
+        build(
+            BuildConfig(model_path=MODEL, model_name="Composition.Top", class_choices={"h.nope": "Composition.Two"}),
+            slot_groups={"h.nope": "build/slot/nope"},
+        )
+    assert exc.value.diagnostics == "build.class_choices.h.nope: 'Composition.Holder' has no element 'nope'"
+
+
+def test_stale_and_other_bad_choices_come_in_one_error() -> None:
+    choices = {**STALE_CHOICES, "h.nope": "Composition.Two", "h.M": "Composition.Nope"}
+    with pytest.raises(ConfigError) as exc:
+        _composed(choices)
+    assert exc.value.diagnostics.splitlines() == [
+        "build.class_choices.h.M: class 'Composition.Nope' not found",
+        f"{STALE}; remove 'h.c.filter' from build.class_choices",
+        "build.class_choices.h.nope: 'Composition.Holder' has no element 'nope'",
+    ]
+
+
+def test_a_final_element_that_is_not_replaceable_reads_not_replaceable() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"pinnedC": "Composition.Two"}, model_name="Composition.Pinned")
+    assert exc.value.diagnostics == "build.class_choices.pinnedC: 'pinnedC' is not replaceable"
+
+
+def test_a_component_that_the_model_redeclares_without_replaceable_is_not_replaceable() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"c": "Composition.Two"}, model_name="Composition.Direct")
+    assert exc.value.diagnostics == "build.class_choices.c: 'c' is not replaceable"
+
+
+def test_a_class_that_the_model_redeclares_in_its_own_body_is_still_chosen() -> None:
+    # Known limitation (docs/omc-backend.md): by the Modelica specification, the class is no
+    # longer replaceable, but OMC's instance tree leaves that redeclaration out.
+    _composed({"M": "Composition.Two"}, model_name="Composition.Direct")
+
+
+def test_a_stale_choice_ending_in_a_class_that_is_not_replaceable_reads_not_replaceable() -> None:
+    choices = {"h.M": "Composition.Fixed", "h.M.Inner": "Composition.Two"}
+    with pytest.raises(ConfigError) as exc:
+        _composed(choices)
+    assert exc.value.diagnostics == "build.class_choices.h.M.Inner: 'Inner' is not replaceable"
+
+
+@pytest.mark.parametrize(
+    ("model_name", "prefix"), [("Composition.Finalized", "h."), ("Composition.FinalizedByExtends", "")]
+)
+def test_an_element_that_a_redeclaration_makes_final_is_reported_as_such(model_name: str, prefix: str) -> None:
+    choices = {f"{prefix}c": "Composition.Two", f"{prefix}M": "Composition.Two"}
+    with pytest.raises(ConfigError) as exc:
+        _composed(choices, model_name=model_name)
+    assert exc.value.diagnostics.splitlines() == [
+        f"build.class_choices.{prefix}M: 'M' is final",
+        f"build.class_choices.{prefix}c: 'c' is final",
+    ]
+
+
+def test_a_non_replaceable_class_that_a_redeclaration_declares_replaceable_reads_not_replaceable() -> None:
+    # An invalid model by the Modelica specification (docs/omc-backend.md), which OMC accepts.
+    with pytest.raises(ConfigError) as exc:
+        _composed({"Inner": "Composition.One"}, model_name="Composition.Rewired")
+    assert exc.value.diagnostics == "build.class_choices.Inner: 'Inner' is not replaceable"
+
+
+@pytest.mark.parametrize("name", ["M", "c"])
+@pytest.mark.parametrize(
+    ("model_name", "prefix"),
+    [("Composition.Reselected", ""), ("Composition.RedeclaredInComponent", "h.")],
+    ids=["extends", "component"],
+)
+def test_an_element_that_a_modification_redeclares_without_replaceable_is_not_replaceable(
+    model_name: str, prefix: str, name: str
+) -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({f"{prefix}{name}": "Composition.Two"}, model_name=model_name)
+    assert exc.value.diagnostics == f"build.class_choices.{prefix}{name}: '{name}' is not replaceable"
+
+
+def test_the_outermost_redeclaration_decides_whether_a_class_is_replaceable() -> None:
+    # An invalid model by the Modelica specification, which OMC builds (docs/omc-backend.md).
+    _composed({"M": "Composition.Two"}, model_name="Composition.ReselectedAgain")
+
+
+def test_a_class_that_a_modification_redeclares_as_replaceable_is_chosen() -> None:
+    _composed({"M": "Composition.Two"}, model_name="Composition.RedeclaredReplaceable")

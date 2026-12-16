@@ -73,6 +73,57 @@ def test_invalid_config_fails_before_building_and_names_the_path(build_changes, 
     assert _built(caplog) == []
 
 
+_INDEXED = "a class cannot be chosen per array element"
+
+
+@pytest.mark.parametrize("path", ["wheels[2]", "h.wheels[1].k"])
+def test_a_class_choice_per_array_element_is_one_problem(path):
+    with pytest.raises(ConfigError) as exc:
+        simulate(_run({"class_choices": {path: "Lib.X"}}))
+
+    assert exc.value.diagnostics.splitlines()[-1:] == [f"build.class_choices.{path}: {_INDEXED}"]
+    assert exc.value.diagnostics.count("build.class_choices") == 1
+
+
+@pytest.mark.parametrize("path", ["a[]", "a[1][2]", "[1]"])
+def test_an_index_of_any_shape_is_an_indexed_path(path):
+    with pytest.raises(ConfigError) as exc:
+        simulate(_run({"class_choices": {path: "Lib.X"}}))
+
+    assert exc.value.diagnostics.splitlines()[-1:] == [f"build.class_choices.{path}: {_INDEXED}"]
+
+
+def test_an_unclosed_bracket_is_not_an_index():
+    with pytest.raises(ConfigError) as exc:
+        simulate(_run({"class_choices": {"a[": "Lib.X"}}))
+
+    assert "build.class_choices.a[: expected a slot path such as 'a.b', got 'a['" in exc.value.diagnostics
+    assert _INDEXED not in exc.value.diagnostics
+
+
+def test_a_key_that_is_not_a_string_gives_the_generic_line():
+    problems = list(run_config._class_choice_problems({1: "Lib.X"}))
+
+    assert problems == ["build.class_choices.1: expected a slot path such as 'a.b', got 1"]
+
+
+def test_an_indexed_path_and_another_bad_value_give_both_lines():
+    with pytest.raises(ConfigError) as exc:
+        simulate(_run({"class_choices": {"wheels[2]": ""}}))
+
+    assert f"build.class_choices.wheels[2]: {_INDEXED}" in exc.value.diagnostics
+    assert "build.class_choices.wheels[2]: expected a fully qualified class name, got ''" in exc.value.diagnostics
+    assert "expected a slot path" not in exc.value.diagnostics
+
+
+def test_a_non_indexed_path_with_a_bad_name_keeps_its_message():
+    with pytest.raises(ConfigError) as exc:
+        simulate(_run({"class_choices": {"h c": "Lib.X"}}))
+
+    assert "build.class_choices.h c: expected a slot path such as 'a.b', got 'h c'" in exc.value.diagnostics
+    assert _INDEXED not in exc.value.diagnostics
+
+
 def test_class_choices_reach_the_build_config():
     build_config, _ = run_config.validate(_run({"class_choices": {"h.c": "Lib.X"}}))
 

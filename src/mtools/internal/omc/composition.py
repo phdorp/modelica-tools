@@ -59,6 +59,7 @@ def resolve_slots(
     class_choices: Mapping[str, str],
     instances: Mapping[str, Mapping[str, Any] | None],
     composed: str | None = None,
+    slot_groups: Mapping[str, str] | None = None,
 ) -> Resolution:
     """Find the element each slot path names.
 
@@ -71,12 +72,13 @@ def resolve_slots(
         composed: The wrapper that redeclares the choices resolved already, if ``model_name``
             is it. Its tree shows the redeclared components, and its classes are asked for as
             ``<wrapper>.<path>``, so ``class_choices`` holds only the paths to resolve.
+        slot_groups: The Hydra group that sets each slot path, to name in the fix for a stale choice.
     """
     slots: dict[str, ResolvedSlot] = {}
     problems: dict[str, str] = {}
     needed: dict[str, None] = {}  # an ordered set
     missing: dict[str, str] = {}
-    walk = _Walk(class_choices, instances, composed)
+    walk = _Walk(class_choices, instances, composed, slot_groups or {})
     for path in sorted(class_choices, key=_segments):
         try:
             slot = _resolve_path(path, instances[model_name], walk, problems, missing)
@@ -89,8 +91,14 @@ def resolve_slots(
 
 
 def not_replaceable(path: str) -> str:
-    """The problem line of a choice for a class that isn't replaceable."""
+    """The problem line of a choice for an element that isn't replaceable: a class, or a component
+    declared without ``replaceable``."""
     return f"build.class_choices.{path}: '{_segments(path)[-1]}' is not replaceable"
+
+
+def final_element(path: str) -> str:
+    """The problem line of a choice for an element that is final."""
+    return f"build.class_choices.{path}: '{_segments(path)[-1]}' is final"
 
 
 def _resolve_path(
@@ -98,9 +106,12 @@ def _resolve_path(
 ) -> ResolvedSlot | None:
     """Walk ``path`` down from the model's instance ``node``.
 
-    Returns the slot it names. Returns ``None`` after adding a line to ``problems``, and for
-    a path below a choice whose class doesn't exist. A last element that is missing is also
-    added to ``missing``.
+    Returns the slot it names. Returns ``None`` after adding a line to ``problems``: for a path
+    that names no element, a class that doesn't exist, a last element that isn't replaceable
+    (a class OMC leaves out, a component or class declared without ``replaceable``, or one that
+    a redeclaration in an ``extends`` clause or a modifier makes non-replaceable) and one that
+    is ``final``; and silently for a path below a choice whose class doesn't exist. A last
+    element that is missing is also added to ``missing``.
 
     Raises:
         _Needed: The instance of a class on the way hasn't been asked for.
@@ -112,7 +123,14 @@ def _resolve_path(
         child = walk.child(instance, segment)
         if child is None:
             owner = _class_name(instance.node)
-            problems[path] = f"build.class_choices.{path}: '{owner}' has no element '{segment}'"
+            parent = ".".join(segments[: depth - 1])
+            if parent and parent in walk.class_choices:  # the class chosen for the parent lacks the element
+                problems[path] = (
+                    f"build.class_choices.{path}: '{parent}' is '{walk.class_choices[parent]}', "
+                    f"which has no replaceable element '{segment}'; {walk.removal(path)}"
+                )
+            else:
+                problems[path] = f"build.class_choices.{path}: '{owner}' has no element '{segment}'"
             # Only the slot itself: a path through a class that isn't replaceable can't be followed.
             if depth == len(segments) and _has_elements(instance.node):
                 missing[path] = f"{owner}.{segment}"
@@ -123,6 +141,16 @@ def _resolve_path(
                 problems[path] = f"build.class_choices.{path}: class '{walk.class_choices[path]}' not found"
             return None
     if not instance.element:  # a short class that isn't replaceable
+        problems[path] = not_replaceable(path)
+        return None
+    prefixes = instance.element.get("prefixes", {})
+    if "replaceable" not in prefixes:
+        problems[path] = not_replaceable(path)
+        return None
+    if prefixes.get("final") or instance.final:
+        problems[path] = final_element(path)
+        return None
+    if instance.fixed:  # a redeclaration without ``replaceable`` that isn't final
         problems[path] = not_replaceable(path)
         return None
     restriction = None if instance.element["$kind"] == "component" else instance.element["restriction"]
@@ -140,6 +168,10 @@ class _Instance:
         path: Element names from the model to it.
         element: The element it is an instance of; empty for the model.
         outer: The instance it is an element of; ``None`` for the model.
+        final: Whether a redeclaration made the element ``final``, as ``redeclare final M = C``
+            does for the element ``M`` declared without ``final``.
+        fixed: Whether the outermost redeclaration of the element lacks ``replaceable``, as
+            ``redeclare model M = C`` does: the element is no longer replaceable.
     """
 
     node: Any
@@ -147,6 +179,8 @@ class _Instance:
     path: tuple[str, ...] = ()
     element: Mapping[str, Any] = field(default_factory=dict)
     outer: _Instance | None = None
+    final: bool = False
+    fixed: bool = False
 
 
 class _Needed(Exception):
@@ -164,6 +198,13 @@ class _Walk:
     class_choices: Mapping[str, str]
     instances: Mapping[str, Mapping[str, Any] | None]
     composed: str | None = None
+    slot_groups: Mapping[str, str] = field(default_factory=dict)
+
+    def removal(self, path: str) -> str:
+        """How to drop the choice at ``path``: by its group where it has one."""
+        if (group := self.slot_groups.get(path)) is not None:
+            return f"remove it with ~{group}"
+        return f"remove '{path}' from build.class_choices"
 
     def expanded(self, instance: _Instance) -> _Instance:
         """``instance`` with its tree: where OMC only names the class, its elements are in the
@@ -194,6 +235,8 @@ class _Walk:
         if found is None:  # OMC's tree leaves out a short class that isn't replaceable
             return None if in_wrapper is None else _Instance(in_wrapper, path=path, outer=instance)
         element, inherited, declared = found
+        outer = [*_of_element(instance.modifications, name), *inherited]
+        final, fixed = _final_redeclaration(outer), _fixed_redeclaration(outer)
         brought: Sequence[Modification] = ()
         node: Any
         if in_wrapper is not None:
@@ -204,7 +247,7 @@ class _Walk:
         else:
             modifications = [*_of_element(instance.modifications, name), *inherited, *declared]
             node, brought = self._element_class(element, modifications, instance, followed)
-        return _Instance(node, [*_with_redeclaring(modifications), *brought], path, element, instance)
+        return _Instance(node, [*_with_redeclaring(modifications), *brought], path, element, instance, final, fixed)
 
     def _class_in_wrapper(self, prefix: str) -> str | None:
         """The name to ask for the class at ``prefix`` of the wrapper by; ``None`` if there is
@@ -327,6 +370,24 @@ def _with_redeclaring(modifications: list[Modification]) -> list[Modification]:
         if isinstance(value := tree.get("$value"), Mapping):
             parts += _modification(value.get("modifiers"), scope)
     return parts
+
+
+def _final_redeclaration(modifications: Sequence[Modification]) -> bool:
+    """Whether one of ``modifications`` redeclares its element with ``final``."""
+    for tree, _ in modifications:
+        value = tree.get("$value")
+        if isinstance(value, Mapping) and value.get("prefixes", {}).get("final"):
+            return True
+    return False
+
+
+def _fixed_redeclaration(modifications: Sequence[Modification]) -> bool:
+    """Whether the outermost redeclaration in ``modifications`` is without ``replaceable``."""
+    for tree, _ in modifications:
+        value = tree.get("$value")
+        if isinstance(value, Mapping) and "redeclare" in value.get("prefixes", {}):
+            return "replaceable" not in value["prefixes"]
+    return False
 
 
 def _redeclared(modifications: list[Modification]) -> tuple[str, str] | None:
