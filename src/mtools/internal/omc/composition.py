@@ -108,8 +108,9 @@ def _resolve_path(
 
     Returns the slot it names. Returns ``None`` after adding a line to ``problems``: for a path
     that names no element, a class that doesn't exist, a last element that isn't replaceable
-    (a class OMC leaves out, or a component or class declared without ``replaceable``) and one
-    that is ``final``; and silently for a path below a choice whose class doesn't exist. A last
+    (a class OMC leaves out, a component or class declared without ``replaceable``, or one that
+    a redeclaration in an ``extends`` clause or a modifier makes non-replaceable) and one that
+    is ``final``; and silently for a path below a choice whose class doesn't exist. A last
     element that is missing is also added to ``missing``.
 
     Raises:
