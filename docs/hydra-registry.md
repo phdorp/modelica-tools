@@ -117,7 +117,7 @@ registry.register_slot("guidance", {"pn": "Lib.PN", "pp": "Lib.PP"}, default="pn
 ```
 
 - `path` is the slot's dotted path in the model. Selecting an option sets `build.class_choices[path]` to its class name, so a slot is an ordinary group whose options fill that one entry.
-- `name` defaults to the lower-cased last segment of `path`. It must be a Hydra group name (letters, digits and underscores, not starting with a digit); otherwise pass one as `name=`. `register_slot` raises a `ValueError`, and registers nothing, for an empty `path`, empty `options`, a name that is not a group name, a name that is already registered (also as a package group), or a `default` that is not one of the options.
+- `name` defaults to the lower-cased last segment of `path`; an explicit `name` is used verbatim, so `name="Law"` and a slot `law` are distinct groups. It must be a Hydra group name (letters, digits and underscores, not starting with a digit); otherwise pass one as `name=`. `register_slot` raises a `ValueError`, and registers nothing, for an empty `path`, empty `options`, a name that is not a group name, a name that is already registered (also as a package group), or a `default` that is not one of the options.
 - Every slot is in the defaults list of a run config, `null` when it has no `default`. The defaults lists are built in `build_run_config`, so register slots before creating run configs: a run config created earlier has no `build/slot/<name>` default, and `build/slot/<name>=opt` fails with "No match in the defaults list".
 
 ```bash

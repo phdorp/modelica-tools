@@ -213,8 +213,9 @@ class HydraZenRegistry:
 
         Raises:
             ValueError: If the chosen `group_name` is already registered to a
-                different package, or if the `package` is already registered
-                to a different group identifier.
+                different package or is the group of a registered slot, or if
+                the `package` is already registered to a different group
+                identifier.
         """
         normalized_path = self._normalize_path(package)
         group_id = group_name or self._group_name(normalized_path)
@@ -255,6 +256,10 @@ class HydraZenRegistry:
             config: Config object or factory to register in the group's
                 ``ZenStore``.
             default: Adds option to the hydra default list.
+
+        Raises:
+            ValueError: If ``group_id`` is the group of a registered slot
+                (``build/slot/<name>``), which only ``register_slot`` fills.
         """
 
         # Prefer interpreting `group_id` as an explicit registered group
@@ -332,7 +337,9 @@ class HydraZenRegistry:
             options: Mapping of option name to the fully qualified class name.
             default: Name of the option selected by default; ``None`` selects none.
             name: Group name of the slot. Defaults to the lower-cased last
-                segment of ``path``.
+                segment of ``path``. An explicit name is used verbatim; only a
+                derived name is lower-cased, so ``name="Law"`` and a slot ``law``
+                are distinct groups.
 
         Returns:
             The slot's Hydra group, ``build/slot/<name>``.

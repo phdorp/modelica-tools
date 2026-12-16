@@ -225,7 +225,7 @@ Replacing Pydelica with the in-repo OMC backend changed the following:
 
 - Override paths are `build.*` and `settings.*`, not `session.*`. Parameters are `settings.parameters.*`, and the config groups are `settings` and `settings/parameters`.
 - `Session`, `Model`, `Simulation`, `TimeRange`, `Tolerance`, `VariableFilter`, `SessionBuilder`, `SessionDirector` and the Pydelica exception types are removed. Use the dataclasses `Build`, `Library`, `RunSettings` and `SimulationRun` in `mtools.session_config` and the exceptions in `mtools.errors`.
-- `create_run` takes `model_name`, `model_path`, `target`, `extra_sources`, `libraries`, `omc_flags` and `settings`.
+- `create_run` takes `model_name`, `model_path`, `target`, `extra_sources`, `libraries`, `omc_flags`, `class_choices` and `settings`.
 - Models without an `experiment` annotation run from 0 to 1 s (OMC's defaults) instead of 0 to 10 s with tolerance 1e-9.
 - `save_solutions` writes `.mat` by default; pass `output_format="csv"` (or set `output_format=csv` on the command line) for CSV.
 - Boolean columns are `bool` instead of 0/1 integers, so a CSV has `True`/`False` instead of `0`/`1`. The plotting tool still shows them as 0/1.
