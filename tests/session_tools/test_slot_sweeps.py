@@ -5,8 +5,11 @@ import itertools
 from pathlib import Path
 
 import hydra_zen
+import pytest
 
+from mtools.errors import ConfigError
 from mtools.hydra_registry import HydraZenRegistry
+from mtools.internal.sim_tools import simulate_run
 from mtools.sim_tools import simulate
 
 MODEL = Path(__file__).parents[1] / "omc_backend" / "models" / "Composition.mo"
@@ -44,3 +47,46 @@ def test_multirun_over_two_slots_runs_every_combination(tmp_path: Path) -> None:
         (CLASSES[c], CLASSES[m]): (LAST_OUTPUT[c], LAST_OUTPUT[m]) for c, m in itertools.product(CLASSES, repeat=2)
     }
     assert outputs == expected
+
+
+FILTER = {"five": "Composition.FilterFive"}
+
+
+def _nested_registry() -> HydraZenRegistry:
+    registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+    registry.register_group_options("settings/parameters", {"default": NoParameters()}, default="default")
+    registry.register_slot("c", {"two": "Composition.Two", "filtered": "Composition.WithFilter"})
+    registry.register_slot("c.filter", FILTER, name="filter")
+    registry.create_run(model_name="Composition.Holder", model_path=MODEL, name="holder")
+    return registry
+
+
+def test_a_stale_nested_choice_through_a_registry_names_the_slot_group() -> None:
+    registry = _nested_registry()
+    with registry.activated():
+        cfg = registry.compose("holder", ["build/slot/c=two", "build/slot/filter=five"])
+        with pytest.raises(ConfigError) as exc:
+            simulate_run(cfg)
+    assert exc.value.diagnostics == (
+        "build.class_choices.c.filter: 'c' is 'Composition.Two', which has no replaceable element 'filter'; "
+        "remove it with ~build/slot/filter"
+    )
+
+
+def test_the_hint_falls_back_without_an_active_store() -> None:
+    registry = _nested_registry()
+    cfg = registry.compose("holder", ["build/slot/c=two", "build/slot/filter=five"])
+    with pytest.raises(ConfigError) as exc:
+        simulate_run(cfg)
+    assert exc.value.diagnostics == (
+        "build.class_choices.c.filter: 'c' is 'Composition.Two', which has no replaceable element 'filter'; "
+        "remove 'c.filter' from build.class_choices"
+    )
+
+
+def test_a_valid_composition_through_a_registry_still_runs() -> None:
+    registry = _nested_registry()
+    with registry.activated():
+        cfg = registry.compose("holder", ["build/slot/c=filtered", "build/slot/filter=five"])
+        result = simulate_run(cfg)
+    assert result["Composition.Holder"].iloc[-1]["cy"] == 105.0

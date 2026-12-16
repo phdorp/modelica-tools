@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import hydra_zen
 import pandas
+from hydra.core.config_store import ConfigStore
 from hydra.core.utils import JobReturn
 from omegaconf import DictConfig
 
@@ -55,10 +56,30 @@ def simulate_run(config: session_config.SimulationRun | DictConfig) -> dict[str,
         model_name, result = fmu_runner.simulate_file(fmu_config, fmu_settings)
         return {model_name: result}
     build_config, settings = run_config.validate(run)
-    with omc_build.build(build_config) as built:
+    with omc_build.build(build_config, slot_groups=_slot_groups()) as built:
         if build_config.fmu is not None:
             return {build_config.model_name: fmu_runner.simulate_export(built, settings)}
         return {build_config.model_name: built.simulate(settings)}
+
+
+def _slot_groups() -> dict[str, str]:
+    """Map each slot path to its Hydra group, from the ``build/slot`` groups of Hydra's config store.
+
+    Each option of a slot group is a node ``{<path>: <class>}``, so a group's path is the key of
+    any of its options. Empty without an active store or without slots.
+    """
+    slots = ConfigStore.instance().repo.get("build", {}).get("slot", {})
+    groups: dict[str, str] = {}
+    for options in slots.values():
+        if not isinstance(options, dict):
+            continue
+        for option in options.values():
+            node = getattr(option, "node", None)
+            if node:
+                for path in node:
+                    groups[str(path)] = option.group
+                break
+    return groups
 
 
 def build_multirun_overrides(overrides: list[str], sweep_dir: str | Path | None) -> list[str]:
