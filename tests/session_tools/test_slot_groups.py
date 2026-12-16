@@ -12,7 +12,7 @@ import pytest
 from hydra.core.config_store import ConfigStore
 
 from mtools.errors import ConfigError
-from mtools.hydra_registry import HydraZenRegistry
+from mtools.hydra_registry import HydraZenRegistry, SlotOption
 from mtools.internal import hydra_state, sim_tools
 
 MODEL = Path(__file__).parents[1] / "omc_backend" / "models" / "Composition.mo"
@@ -21,6 +21,15 @@ MODEL = Path(__file__).parents[1] / "omc_backend" / "models" / "Composition.mo"
 @dataclasses.dataclass
 class NoParameters:
     """Parameter dataclass without any parameter."""
+
+    c: Any = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
+class TwoParams:
+    """Parameters of the option ``two``."""
+
+    k: float = 1.0
 
 
 def _store_slot(group: str, path: str, option: str = "one") -> None:
@@ -89,3 +98,13 @@ def test_a_path_with_two_slot_groups_gets_the_plain_hint() -> None:
         with pytest.raises(ConfigError) as exc:
             sim_tools.simulate_run(cfg)
     assert exc.value.diagnostics.endswith("remove 'c.filter' from build.class_choices")
+
+
+def test_the_hint_map_finds_the_path_of_a_parameter_option() -> None:
+    registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+    registry.register_group_options("settings/parameters", {"default": NoParameters()})
+    registry.register_slot(
+        "c", {"two": SlotOption("Composition.Two", TwoParams()), "one": "Composition.One"}
+    )
+    with registry.activated():
+        assert sim_tools._slot_groups() == {"c": "build/slot/c"}
