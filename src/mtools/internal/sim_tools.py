@@ -7,6 +7,7 @@ Public entry points live in :mod:`mtools.sim_tools` and delegate here.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -56,7 +57,9 @@ def simulate_run(config: session_config.SimulationRun | DictConfig) -> dict[str,
         model_name, result = fmu_runner.simulate_file(fmu_config, fmu_settings)
         return {model_name: result}
     build_config, settings = run_config.validate(run)
-    with omc_build.build(build_config, slot_groups=_slot_groups()) as built:
+    with omc_build.build(
+        build_config, slot_groups=_slot_groups() if build_config.class_choices else {}
+    ) as built:
         if build_config.fmu is not None:
             return {build_config.model_name: fmu_runner.simulate_export(built, settings)}
         return {build_config.model_name: built.simulate(settings)}
@@ -66,20 +69,27 @@ def _slot_groups() -> dict[str, str]:
     """Map each slot path to its Hydra group, from the ``build/slot`` groups of Hydra's config store.
 
     Each option of a slot group is a node ``{<path>: <class>}``, so a group's path is the key of
-    any of its options. Empty without an active store or without slots.
+    any of its options. A path that two groups set is left out: the hint can't know which is
+    meant. Empty without an active store or without slots; entries that aren't groups or options
+    are skipped.
     """
-    slots = ConfigStore.instance().repo.get("build", {}).get("slot", {})
+    build = ConfigStore.instance().repo.get("build")
+    slots = build.get("slot") if isinstance(build, dict) else None
+    if not isinstance(slots, dict):
+        return {}
     groups: dict[str, str] = {}
+    ambiguous: set[str] = set()
     for options in slots.values():
         if not isinstance(options, dict):
             continue
         for option in options.values():
             node = getattr(option, "node", None)
-            if node:
+            if isinstance(node, Mapping) and node:
                 for path in node:
-                    groups[str(path)] = option.group
+                    if groups.setdefault(str(path), option.group) != option.group:
+                        ambiguous.add(str(path))
                 break
-    return groups
+    return {path: group for path, group in groups.items() if path not in ambiguous}
 
 
 def build_multirun_overrides(overrides: list[str], sweep_dir: str | Path | None) -> list[str]:
