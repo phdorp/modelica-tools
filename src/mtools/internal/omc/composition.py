@@ -146,7 +146,7 @@ def _resolve_path(
     if "replaceable" not in prefixes:
         problems[path] = not_replaceable(path)
         return None
-    if prefixes.get("final"):
+    if prefixes.get("final") or instance.final:
         problems[path] = final_element(path)
         return None
     restriction = None if instance.element["$kind"] == "component" else instance.element["restriction"]
@@ -164,6 +164,8 @@ class _Instance:
         path: Element names from the model to it.
         element: The element it is an instance of; empty for the model.
         outer: The instance it is an element of; ``None`` for the model.
+        final: Whether a redeclaration made the element ``final``, as ``redeclare final M = C``
+            does for the element ``M`` declared without ``final``.
     """
 
     node: Any
@@ -171,6 +173,7 @@ class _Instance:
     path: tuple[str, ...] = ()
     element: Mapping[str, Any] = field(default_factory=dict)
     outer: _Instance | None = None
+    final: bool = False
 
 
 class _Needed(Exception):
@@ -225,6 +228,7 @@ class _Walk:
         if found is None:  # OMC's tree leaves out a short class that isn't replaceable
             return None if in_wrapper is None else _Instance(in_wrapper, path=path, outer=instance)
         element, inherited, declared = found
+        final = _final_redeclaration([*_of_element(instance.modifications, name), *inherited])
         brought: Sequence[Modification] = ()
         node: Any
         if in_wrapper is not None:
@@ -235,7 +239,7 @@ class _Walk:
         else:
             modifications = [*_of_element(instance.modifications, name), *inherited, *declared]
             node, brought = self._element_class(element, modifications, instance, followed)
-        return _Instance(node, [*_with_redeclaring(modifications), *brought], path, element, instance)
+        return _Instance(node, [*_with_redeclaring(modifications), *brought], path, element, instance, final)
 
     def _class_in_wrapper(self, prefix: str) -> str | None:
         """The name to ask for the class at ``prefix`` of the wrapper by; ``None`` if there is
@@ -358,6 +362,15 @@ def _with_redeclaring(modifications: list[Modification]) -> list[Modification]:
         if isinstance(value := tree.get("$value"), Mapping):
             parts += _modification(value.get("modifiers"), scope)
     return parts
+
+
+def _final_redeclaration(modifications: Sequence[Modification]) -> bool:
+    """Whether one of ``modifications`` redeclares its element with ``final``."""
+    for tree, _ in modifications:
+        value = tree.get("$value")
+        if isinstance(value, Mapping) and value.get("prefixes", {}).get("final"):
+            return True
+    return False
 
 
 def _redeclared(modifications: list[Modification]) -> tuple[str, str] | None:

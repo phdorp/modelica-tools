@@ -741,3 +741,41 @@ def test_stale_and_other_bad_choices_come_in_one_error() -> None:
         f"{STALE}; remove 'h.c.filter' from build.class_choices",
         "build.class_choices.h.nope: 'Composition.Holder' has no element 'nope'",
     ]
+
+
+def test_a_final_element_that_is_not_replaceable_reads_not_replaceable() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"pinnedC": "Composition.Two"}, model_name="Composition.Pinned")
+    assert exc.value.diagnostics == "build.class_choices.pinnedC: 'pinnedC' is not replaceable"
+
+
+def test_a_component_that_the_model_redeclares_without_replaceable_is_not_replaceable() -> None:
+    with pytest.raises(ConfigError) as exc:
+        _composed({"c": "Composition.Two"}, model_name="Composition.Direct")
+    assert exc.value.diagnostics == "build.class_choices.c: 'c' is not replaceable"
+
+
+def test_a_class_that_the_model_redeclares_without_replaceable_is_still_chosen() -> None:
+    # Known limitation (docs/omc-backend.md): by the Modelica specification, the class is no
+    # longer replaceable, but OMC's instance tree still shows the prefixes of the declaration.
+    _composed({"M": "Composition.Two"}, model_name="Composition.Direct")
+
+
+def test_a_stale_choice_ending_in_a_class_that_is_not_replaceable_reads_not_replaceable() -> None:
+    choices = {"h.M": "Composition.Fixed", "h.M.Inner": "Composition.Two"}
+    with pytest.raises(ConfigError) as exc:
+        _composed(choices)
+    assert exc.value.diagnostics == "build.class_choices.h.M.Inner: 'Inner' is not replaceable"
+
+
+@pytest.mark.parametrize(
+    ("model_name", "prefix"), [("Composition.Finalized", "h."), ("Composition.FinalizedByExtends", "")]
+)
+def test_an_element_that_a_redeclaration_makes_final_is_reported_as_such(model_name: str, prefix: str) -> None:
+    choices = {f"{prefix}c": "Composition.Two", f"{prefix}M": "Composition.Two"}
+    with pytest.raises(ConfigError) as exc:
+        _composed(choices, model_name=model_name)
+    assert exc.value.diagnostics.splitlines() == [
+        f"build.class_choices.{prefix}M: 'M' is final",
+        f"build.class_choices.{prefix}c: 'c' is final",
+    ]

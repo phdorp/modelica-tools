@@ -66,6 +66,28 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     output Real wy = wheels[1].y + wheels[2].y;
   end Holder;
 
+  model Pinned "Has a component that is final and not replaceable"
+    final One pinnedC;
+  end Pinned;
+
+  model Redeclaring "Redeclares slots of Holder without replaceable, in the extends clause"
+    extends Holder(redeclare One c, redeclare model M = One);
+  end Redeclaring;
+
+  model Direct "Redeclares slots of Holder without replaceable, in its own elements"
+    extends Holder;
+    redeclare One c;
+    redeclare model M = One;
+  end Direct;
+
+  model Finalized "Fixes the classes of a Holder by final redeclarations"
+    Holder h(redeclare final model M = Two, redeclare final One c);
+  end Finalized;
+
+  model FinalizedByExtends "Fixes the classes of a Holder by final redeclarations of an extends clause"
+    extends Holder(redeclare final model M = Two, redeclare final One c);
+  end FinalizedByExtends;
+
   model Shadow "Has a local package with the name of the top-level one below"
     package Alt
       model Impl
