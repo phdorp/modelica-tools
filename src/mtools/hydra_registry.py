@@ -338,7 +338,7 @@ class HydraZenRegistry:
             The slot's Hydra group, ``build/slot/<name>``.
 
         Raises:
-            ValueError: If ``path`` is empty, the name is not a group name
+            ValueError: If ``path`` or ``options`` is empty, the name is not a group name
                 (letters, digits and underscores, not starting with a digit),
                 the group is already registered, or ``default`` is not one of
                 the ``options``. Nothing is registered then.
@@ -346,6 +346,8 @@ class HydraZenRegistry:
         path = path.strip()
         if not path:
             raise ValueError("slot path must not be empty")
+        if not options:
+            raise ValueError("a slot needs at least one option, but `options` is empty")
         slot_name = name if name is not None else path.split(".")[-1].lower()
         if not (slot_name.isascii() and slot_name.isidentifier()):
             raise ValueError(

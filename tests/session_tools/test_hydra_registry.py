@@ -893,6 +893,14 @@ class TestRegisterSlot:
         self._run(registry)
         assert self._choices(registry) == {"guidance": "Lib.PN"}
 
+    def test_register_slot_rejects_empty_options_and_registers_nothing(self):
+        registry = self._registry()
+
+        with pytest.raises(ValueError, match="at least one option"):
+            registry.register_slot("guidance", {})
+
+        assert registry.register_slot("guidance", {"pn": "Lib.PN"}) == "build/slot/guidance"
+
     def test_register_slot_rejects_a_name_that_is_not_a_group_name(self):
         registry = self._registry()
 
