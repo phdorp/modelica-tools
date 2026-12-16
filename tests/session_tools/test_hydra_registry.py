@@ -7,11 +7,13 @@ import hydra_zen
 import pytest
 from hydra import compose, initialize
 from hydra.core.global_hydra import GlobalHydra
+from hydra.errors import ConfigCompositionException
 from hydra_zen import MISSING
 from omegaconf import OmegaConf
 
 import mtools.session_config as session_config
-from mtools.hydra_registry import ExperimentSpec, HydraZenRegistry, RunConfig
+from mtools.hydra_registry import (ExperimentSpec, HydraZenRegistry, RunConfig,
+                                   _run_config_defaults)
 
 
 @dataclasses.dataclass
@@ -776,3 +778,280 @@ class TestAutomaticExperimentSharing:
 
         with pytest.raises(KeyError, match="unknown run config"):
             registry.compose_experiment("standstill", run_config="missing")
+
+
+class TestRegisterSlot:
+    @pytest.fixture(autouse=True)
+    def _reset_global_hydra(self):
+        GlobalHydra.instance().clear()
+        yield
+        GlobalHydra.instance().clear()
+
+    @staticmethod
+    def _registry() -> HydraZenRegistry:
+        return HydraZenRegistry(store=hydra_zen.ZenStore())
+
+    @staticmethod
+    def _run(registry: HydraZenRegistry, **kwargs):
+        return registry.create_run(
+            model_name="M", model_path=Path("M.mo"), include_experiment_group=True, name="m", **kwargs
+        )
+
+    def _choices(self, registry: HydraZenRegistry, overrides: list[str] | None = None) -> dict:
+        return dict(registry.compose("m", overrides).build.class_choices)
+
+    def test_register_slot_returns_the_group_and_fills_class_choices(self):
+        registry = self._registry()
+        group = registry.register_slot("guidance", {"pn": "Lib.PN", "pp": "Lib.PP"}, default="pn")
+        self._run(registry)
+
+        assert group == "build/slot/guidance"
+        assert self._choices(registry) == {"guidance": "Lib.PN"}
+        assert self._choices(registry, ["build/slot/guidance=pp"]) == {"guidance": "Lib.PP"}
+        assert self._choices(registry, ["~build/slot/guidance"]) == {}
+
+    def test_slot_without_default_is_null_until_selected(self):
+        registry = self._registry()
+        registry.register_slot("guidance", {"pn": "Lib.PN", "pp": "Lib.PP"})
+        self._run(registry)
+
+        assert self._choices(registry) == {}
+        assert self._choices(registry, ["build/slot/guidance=pp"]) == {"guidance": "Lib.PP"}
+        assert self._choices(registry, ["~build/slot/guidance"]) == {}
+
+    def test_two_slots_fill_separate_entries(self):
+        registry = self._registry()
+        registry.register_slot("a", {"x": "Lib.X", "y": "Lib.Y"}, default="x")
+        registry.register_slot("b", {"u": "Lib.U"}, default="u")
+        self._run(registry)
+
+        assert self._choices(registry) == {"a": "Lib.X", "b": "Lib.U"}
+        assert self._choices(registry, ["build/slot/a=y"]) == {"a": "Lib.Y", "b": "Lib.U"}
+
+    def test_nested_slot_composes_next_to_its_parent(self):
+        registry = self._registry()
+        registry.register_slot("unit.guidance", {"pn": "Lib.PN"})
+        registry.register_slot("unit", {"simple": "Lib.Simple"}, default="simple")
+        self._run(registry)
+
+        assert self._choices(registry) == {"unit": "Lib.Simple"}
+        assert list(self._choices(registry, ["build/slot/guidance=pn"]).items()) == [
+            ("unit", "Lib.Simple"),
+            ("unit.guidance", "Lib.PN"),
+        ]
+
+    def test_slot_name_defaults_to_the_lower_cased_last_segment(self):
+        registry = self._registry()
+
+        assert registry.register_slot("unit.Guidance", {"pn": "Lib.PN"}) == "build/slot/guidance"
+        assert registry.register_slot("unit.other", {"pn": "Lib.PN"}, name="law") == "build/slot/law"
+
+    def test_slot_name_clash_raises_and_registers_nothing(self):
+        registry = self._registry()
+        registry.register_slot("b.law", {"x": "Lib.X"}, default="x")
+        registry.register_group_name("build/slot/law2")
+        clashing = [
+            ("c.law", {"other1": "Lib.O"}),
+            ("a.Law", {"other2": "Lib.O"}),
+        ]
+        for path, options in clashing:
+            with pytest.raises(ValueError, match="build/slot/law"):
+                registry.register_slot(path, options)
+        with pytest.raises(ValueError, match="build/slot/law2"):
+            registry.register_slot("a.law2", {"other3": "Lib.O"})
+        self._run(registry)
+
+        assert self._choices(registry) == {"b.law": "Lib.X"}
+        for group, option in (("law", "other1"), ("law", "other2"), ("law2", "other3")):
+            with pytest.raises(ConfigCompositionException):
+                self._choices(registry, [f"build/slot/{group}={option}"])
+
+    def test_slot_path_is_stripped_before_it_is_stored(self):
+        registry = self._registry()
+        registry.register_slot(" g", {"a": "L.A"}, default="a")
+        self._run(registry, class_choices={"g": "L.Mine"})
+
+        assert self._choices(registry) == {"g": "L.Mine"}
+
+    def test_group_registered_after_a_slot_cannot_reuse_its_group(self):
+        registry = self._registry()
+        registry.register_slot("b.law", {"x": "Lib.X"}, default="x")
+
+        with pytest.raises(ValueError, match="build/slot/law"):
+            registry.register_group_name("build/slot/law")
+        with pytest.raises(ValueError, match="build/slot/law"):
+            registry.register_group_option("build/slot/law", "other", {"k": 1})
+        self._run(registry)
+        assert self._choices(registry) == {"b.law": "Lib.X"}
+
+    def test_register_slot_rejects_a_default_outside_the_options(self):
+        registry = self._registry()
+
+        with pytest.raises(ValueError, match="default option.*pp"):
+            registry.register_slot("guidance", {"pn": "Lib.PN"}, default="pp")
+
+        registry.register_slot("guidance", {"pn": "Lib.PN"}, default="pn")
+        self._run(registry)
+        assert self._choices(registry) == {"guidance": "Lib.PN"}
+
+    def test_register_slot_rejects_empty_options_and_registers_nothing(self):
+        registry = self._registry()
+
+        with pytest.raises(ValueError, match="at least one option"):
+            registry.register_slot("guidance", {})
+
+        assert registry.register_slot("guidance", {"pn": "Lib.PN"}) == "build/slot/guidance"
+
+    def test_register_slot_rejects_a_name_that_is_not_a_group_name(self):
+        registry = self._registry()
+
+        with pytest.raises(ValueError, match="name="):
+            registry.register_slot("'My Slot'", {"pn": "Lib.PN"})
+        assert registry.register_slot("'My Slot'", {"pn": "Lib.PN"}, name="my_slot") == "build/slot/my_slot"
+
+    def test_slot_defaults_follow_every_other_group_with_parents_first(self):
+        registry = self._registry()
+        registry.register_group_options(
+            "settings/parameters", {"p": KinematicVehicle(state_0=State())}, default="p"
+        )
+        registry.register_slot("unit.guidance", {"pn": "Lib.PN"}, default="pn")
+        registry.register_slot("unit", {"simple": "Lib.Simple"}, default="simple")
+        registry.register_slot("engine", {"v8": "Lib.V8"}, default="v8")
+        run = self._run(registry)
+
+        defaults = _run_config_defaults(run)
+        assert defaults is not None
+        groups = [next(iter(entry)) for entry in defaults if isinstance(entry, dict)]
+        slots = [g for g in groups if g.startswith("build/slot/")]
+        assert slots.index("build/slot/unit") < slots.index("build/slot/guidance")
+        assert groups.index("settings/parameters") < groups.index(slots[0])
+
+    def test_experiment_selections_take_slot_groups(self):
+        registry = self._registry()
+        registry.register_slot("guidance", {"pn": "Lib.PN", "pp": "Lib.PP"}, default="pn")
+        run = self._run(registry)
+        registry.register_experiment(name="pp", base_run_config=run, selections={"build/slot/guidance": "pp"})
+        registry.register_experiment(name="none", base_run_config=run, selections={"build/slot/guidance": None})
+
+        assert dict(registry.compose_experiment("pp").build.class_choices) == {"guidance": "Lib.PP"}
+        assert dict(registry.compose_experiment("none").build.class_choices) == {}
+        assert self._choices(registry) == {"guidance": "Lib.PN"}
+
+    def test_slots_survive_add_to_hydra_store(self):
+        registry = self._registry()
+        registry.register_slot("guidance", {"pn": "Lib.PN", "pp": "Lib.PP"}, default="pn")
+        self._run(registry)
+        registry.add_to_hydra_store()
+
+        with initialize(version_base=None, config_path=None):
+            cfg = compose("m", overrides=["build/slot/guidance=pp"])
+
+        assert dict(cfg.build.class_choices) == {"guidance": "Lib.PP"}
+
+
+class TestCreateRunClassChoices:
+    @pytest.fixture(autouse=True)
+    def _reset_global_hydra(self):
+        GlobalHydra.instance().clear()
+        yield
+        GlobalHydra.instance().clear()
+
+    @staticmethod
+    def _registry() -> HydraZenRegistry:
+        registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+        registry.register_slot("guidance", {"pn": "Lib.PN", "pp": "Lib.PP"}, default="pn")
+        registry.register_slot("unit", {"simple": "Lib.Simple"})
+        return registry
+
+    @staticmethod
+    def _run(registry: HydraZenRegistry, name: str = "m", **kwargs):
+        return registry.create_run(
+            model_name="M", model_path=Path("M.mo"), include_experiment_group=True, name=name, **kwargs
+        )
+
+    @staticmethod
+    def _choices(registry: HydraZenRegistry, name: str = "m", overrides: list[str] | None = None) -> dict:
+        return dict(registry.compose(name, overrides).build.class_choices)
+
+    def test_class_choices_fill_the_run_config(self):
+        registry = self._registry()
+        self._run(registry, class_choices={"x": "Lib.X"})
+
+        assert self._choices(registry) == {"x": "Lib.X", "guidance": "Lib.PN"}
+
+    def test_class_choices_beat_a_slot_default(self):
+        registry = self._registry()
+        self._run(registry, class_choices={"guidance": "Lib.Mine"})
+
+        assert self._choices(registry) == {"guidance": "Lib.Mine"}
+
+    def test_command_line_override_beats_class_choices(self):
+        registry = self._registry()
+        self._run(registry, class_choices={"guidance": "Lib.Mine"})
+
+        assert self._choices(registry, overrides=["build/slot/guidance=pp"]) == {"guidance": "Lib.PP"}
+
+    def test_fixing_a_path_drops_the_default_for_that_run_config_only(self):
+        registry = self._registry()
+        self._run(registry, class_choices={"guidance": "Lib.Mine"})
+        self._run(registry, name="other")
+
+        assert self._choices(registry, "other") == {"guidance": "Lib.PN"}
+        assert registry._hydra_defaults["build/slot/guidance"] == "pn"
+
+    def test_selection_none_drops_a_slot_default_for_one_run_config(self):
+        registry = self._registry()
+        self._run(registry, selections={"build/slot/guidance": None})
+        self._run(registry, name="other")
+
+        assert self._choices(registry) == {}
+        assert self._choices(registry, "other") == {"guidance": "Lib.PN"}
+
+    def test_explicit_selection_wins_over_the_class_choices_drop(self):
+        registry = self._registry()
+        self._run(
+            registry, class_choices={"guidance": "Lib.Mine"}, selections={"build/slot/guidance": "pp"}
+        )
+
+        assert self._choices(registry) == {"guidance": "Lib.PP"}
+
+    def test_class_choices_without_a_slot_or_default_are_harmless(self):
+        registry = self._registry()
+        choices = {"other": "Lib.Other", "unit": "Lib.Mine"}
+        selections: dict[str, str | None] = {}
+        self._run(registry, class_choices=choices, selections=selections)
+
+        assert self._choices(registry) == {"other": "Lib.Other", "unit": "Lib.Mine", "guidance": "Lib.PN"}
+        assert choices == {"other": "Lib.Other", "unit": "Lib.Mine"}
+        assert selections == {}
+
+    def test_plus_plus_override_sets_a_class_choice_without_a_slot(self):
+        registry = self._registry()
+        self._run(registry)
+
+        choices = self._choices(registry, overrides=["++build.class_choices={other:Lib.Other}"])
+
+        assert choices == {"other": "Lib.Other", "guidance": "Lib.PN"}
+
+    def test_fixed_path_drops_only_its_slot_default_and_parents_stay_first(self):
+        registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+        registry.register_slot("a.b", {"y": "Lib.Y"}, default="y")
+        registry.register_slot("a", {"x": "Lib.X"}, default="x")
+        run = self._run(registry, class_choices={"a.b": "Lib.Mine"})
+
+        def slot_defaults(config) -> list[tuple[str, str | None]]:
+            defaults = _run_config_defaults(config)
+            assert defaults is not None
+            return [
+                next(iter(entry.items()))
+                for entry in defaults
+                if isinstance(entry, dict) and next(iter(entry)).startswith("build/slot/")
+            ]
+
+        assert slot_defaults(run) == [("build/slot/a", "x"), ("build/slot/b", None)]
+        assert self._choices(registry) == {"a": "Lib.X", "a.b": "Lib.Mine"}
+
+        registry.create_run(
+            model_name="M", model_path=Path("M.mo"), include_experiment_group=True, name="free"
+        )
+        assert slot_defaults(registry.get_run_config("free")) == [("build/slot/a", "x"), ("build/slot/b", "y")]

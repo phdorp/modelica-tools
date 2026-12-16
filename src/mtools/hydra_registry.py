@@ -135,7 +135,10 @@ class HydraZenRegistry:
         # options can later be attached to the package using the registered
         # group identifier as an alias.
         self._package_to_group: dict[str, str] = {}
-        self._hydra_defaults: dict[str, str] = {}
+        self._hydra_defaults: dict[str, str | None] = {}
+        # Map from slot group (``build/slot/<name>``) to the slot's class path,
+        # in registration order. Slots fill ``build.class_choices``.
+        self._slots: dict[str, str] = {}
         # Map from registered run config name to the run config type, so
         # callers (e.g. multirun sweeps) can retrieve it without keeping
         # their own reference.
@@ -210,14 +213,15 @@ class HydraZenRegistry:
 
         Raises:
             ValueError: If the chosen `group_name` is already registered to a
-                different package, or if the `package` is already registered
-                to a different group identifier.
+                different package or is the group of a registered slot, or if
+                the `package` is already registered to a different group
+                identifier.
         """
         normalized_path = self._normalize_path(package)
         group_id = group_name or self._group_name(normalized_path)
 
         # Check for conflicts: group_id -> package and package -> group_id
-        if group_id in self._group_names:
+        if group_id in self._group_names or group_id in self._slots:
             raise ValueError(f"Hydra group name '{group_id}' is already registered")
 
         if normalized_path in self._package_to_group:
@@ -252,6 +256,10 @@ class HydraZenRegistry:
             config: Config object or factory to register in the group's
                 ``ZenStore``.
             default: Adds option to the hydra default list.
+
+        Raises:
+            ValueError: If ``group_id`` is the group of a registered slot
+                (``build/slot/<name>``), which only ``register_slot`` fills.
         """
 
         # Prefer interpreting `group_id` as an explicit registered group
@@ -309,6 +317,65 @@ class HydraZenRegistry:
         for name, config in options.items():
             self.register_group_option(group_id, name=name, config=config, default=(name == default))
 
+    def register_slot(
+        self,
+        path: str,
+        options: Mapping[str, str],
+        *,
+        default: str | None = None,
+        name: str | None = None,
+    ) -> str:
+        """Register a slot: a choice among class names that fills ``build.class_choices``.
+
+        Each option is stored in the group ``build/slot/<name>``; selecting an
+        option sets ``build.class_choices[path]`` to its class name. Every slot
+        is in the defaults list (``None`` without a ``default``), after every
+        other group and after the slots it contains.
+
+        Args:
+            path: Dotted path of the slot in the model, the key in ``class_choices``.
+            options: Mapping of option name to the fully qualified class name.
+            default: Name of the option selected by default; ``None`` selects none.
+            name: Group name of the slot. Defaults to the lower-cased last
+                segment of ``path``. An explicit name is used verbatim; only a
+                derived name is lower-cased, so ``name="Law"`` and a slot ``law``
+                are distinct groups.
+
+        Returns:
+            The slot's Hydra group, ``build/slot/<name>``.
+
+        Raises:
+            ValueError: If ``path`` or ``options`` is empty, the name is not a group name
+                (letters, digits and underscores, not starting with a digit),
+                the group is already registered, or ``default`` is not one of
+                the ``options``. Nothing is registered then.
+        """
+        path = path.strip()
+        if not path:
+            raise ValueError("slot path must not be empty")
+        if not options:
+            raise ValueError("a slot needs at least one option, but `options` is empty")
+        slot_name = name if name is not None else path.split(".")[-1].lower()
+        if not (slot_name.isascii() and slot_name.isidentifier()):
+            raise ValueError(
+                f"slot name {slot_name!r} is not a Hydra group name (letters, digits and "
+                "underscores, not starting with a digit); pass a valid one as `name=`"
+            )
+        group = f"build/slot/{slot_name}"
+        if group in self._slots or group in self._group_names:
+            raise ValueError(f"Hydra group name '{group}' is already registered")
+        if default is not None and default not in options:
+            raise ValueError(
+                f"default option {default!r} is not among the registered options {sorted(options)}"
+            )
+
+        group_store = self._store(group=group, package="build.class_choices")
+        for option_name, class_name in options.items():
+            group_store({path: class_name}, name=option_name)
+        self._slots[group] = path
+        self._hydra_defaults[group] = default
+        return group
+
     def _build_hydra_defaults(
         self, selections: Mapping[str, str | None] | None = None, include_self: bool = True, override: bool = False
     ) -> DefaultsList:
@@ -337,6 +404,12 @@ class HydraZenRegistry:
             key = f"override /{group}" if override else group
             if hierarchy_path in selections:
                 defaults.append({key: selections[hierarchy_path]})
+
+        # Slots follow every other group; a parent slot sorts before its nested slots so
+        # the nested choice is composed last.
+        for group in sorted(self._slots, key=lambda group: tuple(self._slots[group].split("."))):
+            if group in selections:
+                defaults.append({f"override /{group}" if override else group: selections[group]})
         return defaults
 
     def build_run_config(
@@ -403,6 +476,7 @@ class HydraZenRegistry:
         extra_sources: Sequence[Path] = (),
         libraries: Sequence[session_config.Library] = (),
         omc_flags: Mapping[str, str | None] | None = None,
+        class_choices: Mapping[str, str] | None = None,
         settings: session_config.RunSettings | None = None,
         selections: Mapping[str, str | None] | None = None,
         include_experiment_group: bool = False,
@@ -421,6 +495,9 @@ class HydraZenRegistry:
             extra_sources: Source files or packages loaded before ``model_path``.
             libraries: Libraries loaded before the sources.
             omc_flags: Extra OMC flags; the target is set with ``target`` only.
+            class_choices: Fixes the class of each slot path; a path it fixes drops that slot's
+                registry-wide default for this run config, and a group override on the command
+                line still wins.
             settings: Run settings. Defaults to settings whose parameters come from the
                 ``settings/parameters`` group and whose other values come from the
                 model's experiment annotation; a ``settings`` group default replaces it.
@@ -437,6 +514,7 @@ class HydraZenRegistry:
         Returns:
             A config type created by ``hydra_zen.make_config``.
         """
+        choices = dict(class_choices or {})
         build = session_config.Build(
             model_path=model_path,
             model_name=model_name,
@@ -444,13 +522,18 @@ class HydraZenRegistry:
             extra_sources=list(extra_sources),
             libraries=list(libraries),
             omc_flags=dict(omc_flags or {}),
+            class_choices=choices,
             fmu=fmu,
         )
+        run_selections: dict[str, str | None] = dict(selections or {})
+        for group, slot_path in self._slots.items():
+            if slot_path in choices:
+                run_selections.setdefault(group, None)
         return self.build_run_config(
             base=session_config.SimulationRun,
             build=build,
             settings=settings if settings is not None else session_config.RunSettings(parameters=MISSING),
-            selections=selections,
+            selections=run_selections,
             include_experiment_group=include_experiment_group,
             name=name,
         )
