@@ -35,12 +35,12 @@ def test_multirun_over_two_slots_runs_every_combination(tmp_path: Path) -> None:
     )
 
     assert len(results) == 4
-    combinations = {}
+    outputs: dict[tuple[str, str], tuple[float, float]] = {}
     for result in results:
         choices = dict(result.config.build.class_choices)
         last = result.solutions["Composition.Holder"].iloc[-1]
-        combinations[(choices["c"], choices["M"])] = (last["cy"], last["my"])
+        outputs[(choices["c"], choices["M"])] = (last["cy"], last["my"])
     expected = {
         (CLASSES[c], CLASSES[m]): (LAST_OUTPUT[c], LAST_OUTPUT[m]) for c, m in itertools.product(CLASSES, repeat=2)
     }
-    assert combinations == expected
+    assert outputs == expected
