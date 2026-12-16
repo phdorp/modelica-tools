@@ -70,16 +70,20 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     final One pinnedC;
   end Pinned;
 
-  model Reselected "Redeclares a class slot of Holder without replaceable, in the extends clause"
-    extends Holder(redeclare model M = One);
+  model Reselected "Redeclares slots of Holder without replaceable, in the extends clause"
+    extends Holder(redeclare model M = One, redeclare One c);
   end Reselected;
+
+  model ReselectedAgain "Redeclares the slot M as replaceable further out than Reselected"
+    extends Reselected(redeclare replaceable model M = Two);
+  end ReselectedAgain;
 
   model RedeclaredReplaceable "Redeclares a class slot of Holder as replaceable, in the extends clause"
     extends Holder(redeclare replaceable model M = One);
   end RedeclaredReplaceable;
 
-  model RedeclaredInComponent "Redeclares a class slot of a Holder without replaceable, in a modifier"
-    Holder h(redeclare model M = One);
+  model RedeclaredInComponent "Redeclares slots of a Holder without replaceable, in a modifier"
+    Holder h(redeclare model M = One, redeclare One c);
   end RedeclaredInComponent;
 
   model Direct "Redeclares slots of Holder without replaceable, in its own elements"

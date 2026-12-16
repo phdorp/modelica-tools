@@ -788,17 +788,23 @@ def test_a_non_replaceable_class_that_a_redeclaration_declares_replaceable_reads
     assert exc.value.diagnostics == "build.class_choices.Inner: 'Inner' is not replaceable"
 
 
+@pytest.mark.parametrize("name", ["M", "c"])
 @pytest.mark.parametrize(
-    ("model_name", "path"),
-    [("Composition.Reselected", "M"), ("Composition.RedeclaredInComponent", "h.M")],
+    ("model_name", "prefix"),
+    [("Composition.Reselected", ""), ("Composition.RedeclaredInComponent", "h.")],
     ids=["extends", "component"],
 )
-def test_a_class_that_a_modification_redeclares_without_replaceable_is_not_replaceable(
-    model_name: str, path: str
+def test_an_element_that_a_modification_redeclares_without_replaceable_is_not_replaceable(
+    model_name: str, prefix: str, name: str
 ) -> None:
     with pytest.raises(ConfigError) as exc:
-        _composed({path: "Composition.Two"}, model_name=model_name)
-    assert exc.value.diagnostics == f"build.class_choices.{path}: 'M' is not replaceable"
+        _composed({f"{prefix}{name}": "Composition.Two"}, model_name=model_name)
+    assert exc.value.diagnostics == f"build.class_choices.{prefix}{name}: '{name}' is not replaceable"
+
+
+def test_the_outermost_redeclaration_decides_whether_a_class_is_replaceable() -> None:
+    # An invalid model by the Modelica specification, which OMC builds (docs/omc-backend.md).
+    _composed({"M": "Composition.Two"}, model_name="Composition.ReselectedAgain")
 
 
 def test_a_class_that_a_modification_redeclares_as_replaceable_is_chosen() -> None:
