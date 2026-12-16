@@ -835,10 +835,10 @@ class TestRegisterSlot:
         self._run(registry)
 
         assert self._choices(registry) == {"unit": "Lib.Simple"}
-        assert self._choices(registry, ["build/slot/guidance=pn"]) == {
-            "unit": "Lib.Simple",
-            "unit.guidance": "Lib.PN",
-        }
+        assert list(self._choices(registry, ["build/slot/guidance=pn"]).items()) == [
+            ("unit", "Lib.Simple"),
+            ("unit.guidance", "Lib.PN"),
+        ]
 
     def test_slot_name_defaults_to_the_lower_cased_last_segment(self):
         registry = self._registry()
@@ -1024,3 +1024,34 @@ class TestCreateRunClassChoices:
         assert self._choices(registry) == {"other": "Lib.Other", "unit": "Lib.Mine", "guidance": "Lib.PN"}
         assert choices == {"other": "Lib.Other", "unit": "Lib.Mine"}
         assert selections == {}
+
+    def test_plus_plus_override_sets_a_class_choice_without_a_slot(self):
+        registry = self._registry()
+        self._run(registry)
+
+        choices = self._choices(registry, overrides=["++build.class_choices={other:Lib.Other}"])
+
+        assert choices == {"other": "Lib.Other", "guidance": "Lib.PN"}
+
+    def test_fixed_path_drops_only_its_slot_default_and_parents_stay_first(self):
+        registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+        registry.register_slot("a.b", {"y": "Lib.Y"}, default="y")
+        registry.register_slot("a", {"x": "Lib.X"}, default="x")
+        run = self._run(registry, class_choices={"a.b": "Lib.Mine"})
+
+        def slot_defaults(config) -> list[tuple[str, str | None]]:
+            defaults = _run_config_defaults(config)
+            assert defaults is not None
+            return [
+                next(iter(entry.items()))
+                for entry in defaults
+                if isinstance(entry, dict) and next(iter(entry)).startswith("build/slot/")
+            ]
+
+        assert slot_defaults(run) == [("build/slot/a", "x"), ("build/slot/b", None)]
+        assert self._choices(registry) == {"a": "Lib.X", "a.b": "Lib.Mine"}
+
+        registry.create_run(
+            model_name="M", model_path=Path("M.mo"), include_experiment_group=True, name="free"
+        )
+        assert slot_defaults(registry.get_run_config("free")) == [("build/slot/a", "x"), ("build/slot/b", "y")]
