@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -10,9 +11,11 @@ from mtools.errors import (CompileError, ConfigError, SimulationError,
                            TranslationError)
 from mtools.internal.omc import build as build_module
 from mtools.internal.omc import config as config_module
-from mtools.internal.omc import variants
+from mtools.internal.omc import run, run_cpp, variants
 from mtools.internal.omc.build import Build, build
 from mtools.internal.omc.config import BuildConfig, RunSettings
+from mtools.internal.omc.init_xml import Variable
+from mtools.internal.omc.process import ProcessResult
 from mtools.internal.omc.script import Stage
 
 MODEL = Path(__file__).parent / "models" / "Composition.mo"
@@ -91,8 +94,6 @@ def test_an_unknown_parameter_of_a_composed_build_names_the_choices() -> None:
 
 def test_a_protected_parameter_of_a_composed_build_names_the_choices() -> None:
     # No composed model has a protected parameter, so split_parameters is called directly.
-    from mtools.internal.omc.init_xml import Variable
-
     variables = {"hidden": Variable("hidden", "Real", "parameter", "parameter", False, True)}
     with pytest.raises(ConfigError) as raised:
         variants.split_parameters({"hidden": 1}, variables, TOP, described="'Composition.Top' with class choices a=B")
@@ -138,3 +139,43 @@ def test_the_choice_problem_header_is_unchanged() -> None:
     with pytest.raises(ConfigError) as raised:
         _composed({"h.nope": "Composition.Two"})
     assert _header(raised.value) == "Invalid config for 'Composition.Top':"
+
+
+CPP_HEADER = "Invalid run settings for 'Composition.Top' with class choices h.c=Composition.Two:"
+
+
+def _cpp(solver: str = "euler") -> Build:
+    """A composed build as a Cpp build, made by hand: no Cpp build runs."""
+    composed = _composed({"h.c": "Composition.Two"})
+    config = dataclasses.replace(composed.config, target="Cpp")
+    return dataclasses.replace(composed, config=config, experiment=dataclasses.replace(composed.experiment, solver=solver))
+
+
+def test_a_cpp_solver_of_a_composed_build_names_the_choices_before_building() -> None:
+    config = dataclasses.replace(_config({"h.c": "Composition.Two"}), target="Cpp")
+    with pytest.raises(ConfigError) as raised:
+        run_cpp.validate_settings(config, RunSettings(solver="rk4"))
+    assert _header(raised.value) == CPP_HEADER
+    assert raised.value.model_name == TOP
+
+
+@pytest.mark.parametrize("settings", [RunSettings(), RunSettings(solver="rk4")], ids=["annotation", "settings"])
+def test_a_cpp_solver_of_a_composed_build_names_the_choices_after_building(settings: RunSettings) -> None:
+    with pytest.raises(ConfigError) as raised:
+        run_cpp.validate_build(_cpp(), settings)
+    assert _header(raised.value) == CPP_HEADER
+    assert raised.value.model_name == TOP
+
+
+def test_a_timed_out_run_of_a_composed_build_names_the_choices(tmp_path: Path) -> None:
+    error = run._simulation_error(
+        _composed({"h.c": "Composition.Two"}), RunSettings(timeout=2), ProcessResult(-9, "", True), None, tmp_path
+    )
+    assert _header(error) == "Simulation of 'Composition.Top' with class choices h.c=Composition.Two timed out after 2 s:"
+    assert error.model_name == TOP
+
+
+def test_a_crashed_run_of_a_composed_cpp_build_names_the_choices(tmp_path: Path) -> None:
+    error = run._simulation_error(_cpp("dassl"), RunSettings(), ProcessResult(-11, "", False), None, tmp_path)
+    assert _header(error) == "Simulation of 'Composition.Top' with class choices h.c=Composition.Two crashed with SIGSEGV:"
+    assert error.model_name == TOP
