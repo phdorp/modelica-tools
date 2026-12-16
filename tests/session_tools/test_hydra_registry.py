@@ -12,7 +12,8 @@ from hydra_zen import MISSING
 from omegaconf import OmegaConf
 
 import mtools.session_config as session_config
-from mtools.hydra_registry import ExperimentSpec, HydraZenRegistry, RunConfig
+from mtools.hydra_registry import (ExperimentSpec, HydraZenRegistry, RunConfig,
+                                   _run_config_defaults)
 
 
 @dataclasses.dataclass
@@ -909,8 +910,6 @@ class TestRegisterSlot:
         assert registry.register_slot("'My Slot'", {"pn": "Lib.PN"}, name="my_slot") == "build/slot/my_slot"
 
     def test_slot_defaults_follow_every_other_group_with_parents_first(self):
-        from mtools.hydra_registry import _run_config_defaults
-
         registry = self._registry()
         registry.register_group_options(
             "settings/parameters", {"p": KinematicVehicle(state_0=State())}, default="p"
