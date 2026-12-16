@@ -377,6 +377,10 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     replaceable model Slot = One constrainedby Base;
   end Fixed;
 
+  model Rewired "Redeclares a class that Fixed leaves not replaceable, as replaceable"
+    extends Fixed(redeclare replaceable model Inner = Two);
+  end Rewired;
+
   model HoldsFixed
     Fixed m;
     ShortFixed s;

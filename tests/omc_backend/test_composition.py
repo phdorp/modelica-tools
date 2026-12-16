@@ -779,3 +779,11 @@ def test_an_element_that_a_redeclaration_makes_final_is_reported_as_such(model_n
         f"build.class_choices.{prefix}M: 'M' is final",
         f"build.class_choices.{prefix}c: 'c' is final",
     ]
+
+
+def test_a_class_that_a_redeclaration_makes_replaceable_still_reads_not_replaceable() -> None:
+    # Known limitation (docs/omc-backend.md): OMC accepts the model, but its instance tree leaves
+    # out the class, so the choice reads as one for a class that isn't replaceable.
+    with pytest.raises(ConfigError) as exc:
+        _composed({"Inner": "Composition.One"}, model_name="Composition.Rewired")
+    assert exc.value.diagnostics == "build.class_choices.Inner: 'Inner' is not replaceable"
