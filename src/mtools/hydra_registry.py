@@ -4,7 +4,8 @@ import dataclasses
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, TypeAlias, cast
+from typing import (TYPE_CHECKING, Any, Optional, TypeAlias, cast,
+                    get_type_hints)
 
 import hydra
 import hydra_zen
@@ -124,6 +125,46 @@ class SlotOption:
     parameters: Any = None
 
 
+def _dataclass_type(value: Any) -> type | None:
+    """Return ``value`` if it is a dataclass type, its type if an instance, else ``None``."""
+    if isinstance(value, type):
+        return value if dataclasses.is_dataclass(value) else None
+    return type(value) if dataclasses.is_dataclass(value) else None
+
+
+def _parameters_of(config: Any) -> Any:
+    """Return the ``parameters`` of a settings dataclass instance or type, else ``None``."""
+    if isinstance(config, type):
+        if not dataclasses.is_dataclass(config):
+            return None
+        field = {f.name: f for f in dataclasses.fields(config)}.get("parameters")
+        if field is None:
+            return None
+        if field.default is not dataclasses.MISSING:
+            return field.default
+        if field.default_factory is not dataclasses.MISSING:
+            return field.default_factory()
+        return None
+    return getattr(config, "parameters", None) if dataclasses.is_dataclass(config) else None
+
+
+def _declares_any(type_: type, segments: Sequence[str]) -> bool:
+    """Whether ``segments`` lead through dataclass fields of ``type_`` to an ``Any`` field."""
+    try:
+        hints = get_type_hints(type_)
+    except NameError:
+        hints = {}
+    fields = {f.name: hints.get(f.name, f.type) for f in dataclasses.fields(type_)}
+    if segments[0] not in fields:
+        return False
+    hint = fields[segments[0]]
+    if len(segments) == 1:
+        return hint is Any or hint == "Any"
+    return (
+        isinstance(hint, type) and dataclasses.is_dataclass(hint) and _declares_any(hint, segments[1:])
+    )
+
+
 class HydraZenRegistry:
     """Registry for hierarchical Hydra configuration and experiment definitions.
 
@@ -160,6 +201,9 @@ class HydraZenRegistry:
         self._slots: dict[str, str] = {}
         # Map from slot group to its options by name, every option a ``SlotOption``.
         self._slot_options: dict[str, dict[str, SlotOption]] = {}
+        # Map from normalized package path -> option name -> registered config, so
+        # the slot parameter check can inspect the options of ``settings`` groups.
+        self._group_configs: dict[str, dict[str, Any]] = {}
         # Map from registered run config name to the run config type, so
         # callers (e.g. multirun sweeps) can retrieve it without keeping
         # their own reference.
@@ -301,6 +345,7 @@ class HydraZenRegistry:
             self._group_stores[normalized_path] = group_store
 
         group_store(config, name=name)
+        self._group_configs.setdefault(normalized_path, {})[name] = config
 
         if default:
             if canonical_group in self._hydra_defaults:
@@ -425,6 +470,71 @@ class HydraZenRegistry:
         self._slot_options[group] = slot_options
         self._hydra_defaults[group] = default
         return group
+
+    def _parameter_types(self) -> list[type]:
+        """Return the dataclass types of every parameters value the registry holds.
+
+        Sources are the options of the ``settings/parameters`` group, the ``parameters`` of
+        the options of the ``settings`` group and the ``parameters`` of the registered run
+        configs' settings. Values that are not dataclass types or instances are skipped.
+        """
+        values: list[Any] = list(self._group_configs.get("settings.parameters", {}).values())
+        values += [
+            _parameters_of(config) for config in self._group_configs.get("settings", {}).values()
+        ]
+        for run_config in self._run_configs.values():
+            settings_field = getattr(run_config, "__dataclass_fields__", {}).get("settings")
+            factory = getattr(settings_field, "default_factory", None)
+            if callable(factory):
+                try:
+                    values.append(_parameters_of(factory()))
+                except Exception:
+                    continue
+        return [type_ for type_ in map(_dataclass_type, values) if type_ is not None]
+
+    def _check_slot_parameters(self) -> None:
+        """Check that the parameters of every slot option have a field to sit in.
+
+        An option with ``parameters`` fills ``settings.parameters.<slot path>``; Hydra can
+        only merge that into a parameters dataclass declaring the field as ``Any``. The
+        path is declared when some candidate dataclass has the path's remaining segments
+        as fields, all typed as dataclasses but the last, typed ``Any``. The candidates
+        are the registry's parameter types for the whole path, and the types of the
+        options of a registered slot for the path below that slot.
+
+        Raises:
+            ValueError: One line per offending option, in slot then option order.
+        """
+        slot_by_path = {path: group for group, path in self._slots.items()}
+        registry_types = self._parameter_types()
+        lines: list[str] = []
+        for group, path in self._slots.items():
+            segments = path.split(".")
+            candidates: list[tuple[list[str], list[type]]] = [(segments, registry_types)]
+            for index in range(1, len(segments)):
+                parent = slot_by_path.get(".".join(segments[:index]))
+                if parent is None:
+                    continue
+                types = [
+                    type_
+                    for option in self._slot_options[parent].values()
+                    if (type_ := _dataclass_type(option.parameters)) is not None
+                ]
+                candidates.append((segments[index:], types))
+            if any(_declares_any(type_, rest) for rest, types in candidates for type_ in types):
+                continue
+            lines += [
+                f"{group}: option {name!r} has parameters but no dataclass declares "
+                f"settings.parameters.{path} as Any"
+                for name, option in self._slot_options[group].items()
+                if option.parameters is not None
+            ]
+        if lines:
+            raise ValueError(
+                "\n".join(lines)
+                + "\nDeclare the field as `Any` with the default `{}` or with the model's own "
+                "class's parameters in the parameters dataclass."
+            )
 
     def _build_hydra_defaults(
         self, selections: Mapping[str, str | None] | None = None, include_self: bool = True, override: bool = False
@@ -959,6 +1069,7 @@ class HydraZenRegistry:
             overwrite_ok: If True, existing entries in Hydra's config store
                 may be overwritten. Defaults to the store's setting.
         """
+        self._check_slot_parameters()
         if overwrite_ok:
             self._store.enqueue_all()
         self._store.add_to_hydra_store(overwrite_ok=overwrite_ok)
@@ -970,7 +1081,12 @@ class HydraZenRegistry:
         Hydra composes and launches from a store that holds only its own
         entries and this registry's. When the block ends, Hydra's global
         config store is as it was before, and this registry is unchanged.
+
+        Raises:
+            ValueError: If a slot option's parameters have no ``Any`` field to sit in;
+                see :meth:`_check_slot_parameters`.
         """
+        self._check_slot_parameters()
         with hydra_state.store_scope(self._store):
             yield
 
