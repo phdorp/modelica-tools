@@ -400,7 +400,7 @@ class HydraZenRegistry:
 
         # Slots follow every other group; a parent slot sorts before its nested slots so
         # the nested choice is composed last.
-        for group, slot_path in sorted(self._slots.items(), key=lambda x: tuple(x[1].split("."))):
+        for group in sorted(self._slots, key=lambda group: tuple(self._slots[group].split("."))):
             if group in selections:
                 defaults.append({f"override /{group}" if override else group: selections[group]})
         return defaults
