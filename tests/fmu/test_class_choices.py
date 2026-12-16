@@ -207,11 +207,12 @@ def test_the_frame_of_a_composed_export_names_the_choices() -> None:
 
 
 def test_the_solver_warning_of_a_composed_cs_export_names_the_choices(caplog: pytest.LogCaptureFixture) -> None:
+    values: Any = {}
     run = SimulationRun(
         build=Build(
             model_path=MODEL, model_name="Composition.Top", class_choices={"h.c": "Composition.Two"}, fmu=FmuExport("cs")
         ),
-        settings=RunSettings(parameters={}, solver="euler"),
+        settings=RunSettings(parameters=values, solver="euler"),
     )
     with caplog.at_level(logging.WARNING, logger="mtools"):
         sim_tools.simulate(run)
