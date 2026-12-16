@@ -204,3 +204,18 @@ def test_the_frame_of_a_composed_export_names_the_choices() -> None:
     with pytest.raises(SimulationError) as raised:
         to_frame(array, run)
     assert str(raised.value).splitlines()[0] == f"Simulation of {DESCRIBED} failed:"
+
+
+def test_the_solver_warning_of_a_composed_cs_export_names_the_choices(caplog: pytest.LogCaptureFixture) -> None:
+    run = SimulationRun(
+        build=Build(
+            model_path=MODEL, model_name="Composition.Top", class_choices={"h.c": "Composition.Two"}, fmu=FmuExport("cs")
+        ),
+        settings=RunSettings(parameters={}, solver="euler"),
+    )
+    with caplog.at_level(logging.WARNING, logger="mtools"):
+        sim_tools.simulate(run)
+    assert [r.getMessage() for r in caplog.records] == [
+        "Co-Simulation FMU 'Composition.Top' with class choices h.c=Composition.Two"
+        " runs its built-in solver; settings.solver 'euler' is ignored"
+    ]
