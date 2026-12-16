@@ -13,6 +13,11 @@ import numpy as np
 from mtools.errors import ConfigError
 
 
+def repr_name(model_name: str) -> str:
+    """The model's name in quotes, as a message names a model without class choices."""
+    return f"'{model_name}'"
+
+
 def flatten_parameters(parameters: Any) -> dict[str, Any]:
     """Flatten a (nested) parameter dataclass instance or mapping to dotted names.
 
@@ -70,13 +75,16 @@ def _expand_array(name: str, indices: tuple[int, ...], value: Any) -> dict[str, 
     return expanded
 
 
-def resolve_parameters(parameters: Any, known: Collection[str], model_name: str) -> dict[str, Any]:
+def resolve_parameters(
+    parameters: Any, known: Collection[str], model_name: str, *, described: str | None = None
+) -> dict[str, Any]:
     """Flatten and expand ``parameters`` and check every name against the build.
 
     Args:
         parameters: The run settings' parameters (dataclass instance or mapping).
         known: The names a run of the build may set.
         model_name: The model, for the error message.
+        described: The model as the header names it; defaults to ``'model_name'``.
 
     Returns:
         Values by OMC variable name.
@@ -96,7 +104,9 @@ def resolve_parameters(parameters: Any, known: Collection[str], model_name: str)
         values.update(expanded)
     if problems:
         raise ConfigError(
-            f"Invalid run settings for '{model_name}':", model_name=model_name, diagnostics="\n".join(problems)
+            f"Invalid run settings for {described or repr_name(model_name)}:",
+            model_name=model_name,
+            diagnostics="\n".join(problems),
         )
     return values
 

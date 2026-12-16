@@ -12,6 +12,14 @@ Target = Literal["C", "Cpp"]
 INVALID_CONFIG_HEADER = "Invalid config for '{}':"
 
 
+def describe_model(model_name: str, class_choices: Mapping[str, str]) -> str:
+    """Name a model for a message: ``'M'``, plus ``with class choices a=X, b=Y`` (by path) if any."""
+    if not class_choices:
+        return f"'{model_name}'"
+    choices = ", ".join(f"{path}={name}" for path, name in sorted(class_choices.items()))
+    return f"'{model_name}' with class choices {choices}"
+
+
 @dataclass(frozen=True)
 class Library:
     """A Modelica library to load before the model.
@@ -66,6 +74,11 @@ class BuildConfig:
     omc_flags: Mapping[str, str | None] = field(default_factory=dict)
     class_choices: Mapping[str, str] = field(default_factory=dict)
     fmu: FmuExportConfig | None = None
+
+    @property
+    def described(self) -> str:
+        """The model as messages name it: with its class choices, if any."""
+        return describe_model(self.model_name, self.class_choices)
 
 
 @dataclass(frozen=True)

@@ -17,6 +17,20 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     y = onlyTwo * time;
   end Two;
 
+  model Singular "Instantiates, but has one equation too many"
+    extends Base;
+  equation
+    y = time;
+    y = 2 * time;
+  end Singular;
+
+  model Failing "Fails its run"
+    extends Base;
+  equation
+    y = time;
+    assert(time < 0.5, "too late");
+  end Failing;
+
   model Three
     extends Base;
     parameter Integer n = 2;

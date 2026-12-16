@@ -85,6 +85,10 @@ class Build:
         return self.config.model_name
 
     @property
+    def described(self) -> str:
+        return self.config.described
+
+    @property
     def target(self) -> Target:
         return self.config.target
 
@@ -114,7 +118,9 @@ class Build:
         any build; the other parameters are set on the variant per run.
         """
         if not self.build_values:
-            split = variants.split_parameters(settings.parameters, self.variables, self.model_name)
+            split = variants.split_parameters(
+                settings.parameters, self.variables, self.model_name, described=self.described
+            )
             if split.build_values:
                 log_variant(self.model_name, split.build_values)
                 with build(self.config, split.build_values, self.experiment.from_declaring_class) as variant:
@@ -348,7 +354,7 @@ def _fail_without_instance(config: BuildConfig) -> NoReturn:
     workdir.discard(directory)
     source = Path(config.model_path).absolute()
     raise TranslationError(
-        f"Modelica translation failed for '{config.model_name}' ({source}):",
+        f"Modelica translation failed for {config.described} ({source}):",
         model_name=config.model_name,
         diagnostics="build.class_choices can't be applied: OMC printed no instance tree of the model",
     )
@@ -496,7 +502,7 @@ def _extract_init_xml(config: BuildConfig, directory: Path) -> None:
             (directory / name).write_bytes(archive.read(f"sources/{name}"))
     except (OSError, KeyError, zipfile.BadZipFile) as error:
         raise CompileError(
-            f"Modelica build failed for '{config.model_name}' ({Path(config.model_path).absolute()}):",
+            f"Modelica build failed for {config.described} ({Path(config.model_path).absolute()}):",
             model_name=config.model_name,
             diagnostics=f"can't read sources/{name} from the exported FMU {fmu_path}: {error}",
         ) from None
@@ -522,12 +528,12 @@ def _build_error(
     source = Path(config.model_path).absolute()
     if returncode == Stage.COMPILE:
         return CompileError(
-            f"Modelica build failed for '{config.model_name}' ({source}):",
+            f"Modelica build failed for {config.described} ({source}):",
             model_name=config.model_name,
             diagnostics=workdir.with_run_directory(diagnostics.filter_compile(stage_text or raw_output), directory),
         )
     return TranslationError(
-        f"Modelica translation failed for '{config.model_name}' ({source}):",
+        f"Modelica translation failed for {config.described} ({source}):",
         model_name=config.model_name,
         diagnostics=workdir.with_run_directory(
             diagnostics.filter_translation(stage_text) or diagnostics.filter_translation(raw_output) or raw_output,
