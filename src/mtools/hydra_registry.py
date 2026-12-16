@@ -484,6 +484,9 @@ class HydraZenRegistry:
         ]
         for run_config in self._run_configs.values():
             settings_field = getattr(run_config, "__dataclass_fields__", {}).get("settings")
+            default = getattr(settings_field, "default", None)
+            if dataclasses.is_dataclass(default):
+                values.append(_parameters_of(default))
             factory = getattr(settings_field, "default_factory", None)
             if callable(factory):
                 try:

@@ -1309,6 +1309,28 @@ class TestSlotParameterCheck:
         self._run(registry, session_config.RunSettings(parameters=Params()))
         _enter(registry, entry)
 
+    @pytest.mark.parametrize("parameters, raises", [(Params, False), (TypedParams, True)])
+    def test_a_run_config_with_a_settings_type_counts(self, entry: str, parameters: Any, raises: bool):
+        factory = parameters
+
+        @dataclasses.dataclass
+        class TypeSettings(session_config.RunSettings):
+            parameters: Any = dataclasses.field(default_factory=factory)
+
+        registry = self._registry()
+        self._slot(registry)
+        registry.build_run_config(
+            base=session_config.SimulationRun,
+            build=session_config.Build(model_path=Path("M.mo"), model_name="M"),
+            settings=TypeSettings,
+            name="m",
+        )
+        if raises:
+            with pytest.raises(ValueError, match="vehicle"):
+                _enter(registry, entry)
+        else:
+            _enter(registry, entry)
+
     @pytest.mark.parametrize("parameters, raises", [(Params(), False), (TypedParams(), True)])
     def test_the_check_does_not_depend_on_the_registration_order(
         self, entry: str, parameters: Any, raises: bool
