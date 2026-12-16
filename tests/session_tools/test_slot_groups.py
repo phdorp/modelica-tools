@@ -102,6 +102,7 @@ def test_a_path_with_two_slot_groups_gets_the_plain_hint() -> None:
 
 def test_the_hint_map_finds_the_path_of_a_parameter_option() -> None:
     registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+    registry.register_group_options("settings/parameters", {"default": NoParameters()})
     registry.register_slot(
         "c", {"two": SlotOption("Composition.Two", TwoParams()), "one": "Composition.One"}
     )
