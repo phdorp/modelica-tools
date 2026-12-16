@@ -4,7 +4,7 @@ import dataclasses
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional, TypeAlias, cast
+from typing import TYPE_CHECKING, Any, Optional, TypeAlias, cast
 
 import hydra
 import hydra_zen
@@ -105,6 +105,25 @@ class ExperimentSpec:
     selections: Mapping[str, str | None] | None = None
 
 
+@dataclasses.dataclass(frozen=True)
+class SlotOption:
+    """One option of a slot: a class, optionally with the parameters it brings.
+
+    Passed as a value of ``options`` in :meth:`HydraZenRegistry.register_slot`.
+    It validates nothing itself; ``register_slot`` checks ``parameters``.
+
+    Attributes:
+        class_name: Fully qualified name of the class the option selects.
+        parameters: Dataclass instance filling ``settings.parameters.<slot path>`` while
+            the option is selected; ``None`` for an option without parameters.
+    """
+
+    #: Fully qualified name of the class the option selects.
+    class_name: str
+    #: Dataclass instance placed at the slot path in ``settings.parameters``, or ``None``.
+    parameters: Any = None
+
+
 class HydraZenRegistry:
     """Registry for hierarchical Hydra configuration and experiment definitions.
 
@@ -139,6 +158,8 @@ class HydraZenRegistry:
         # Map from slot group (``build/slot/<name>``) to the slot's class path,
         # in registration order. Slots fill ``build.class_choices``.
         self._slots: dict[str, str] = {}
+        # Map from slot group to its options by name, every option a ``SlotOption``.
+        self._slot_options: dict[str, dict[str, SlotOption]] = {}
         # Map from registered run config name to the run config type, so
         # callers (e.g. multirun sweeps) can retrieve it without keeping
         # their own reference.
@@ -320,7 +341,7 @@ class HydraZenRegistry:
     def register_slot(
         self,
         path: str,
-        options: Mapping[str, str],
+        options: Mapping[str, str | SlotOption],
         *,
         default: str | None = None,
         name: str | None = None,
@@ -328,13 +349,16 @@ class HydraZenRegistry:
         """Register a slot: a choice among class names that fills ``build.class_choices``.
 
         Each option is stored in the group ``build/slot/<name>``; selecting an
-        option sets ``build.class_choices[path]`` to its class name. Every slot
+        option sets ``build.class_choices[path]`` to its class name and, for a
+        :class:`SlotOption` with ``parameters``, places those parameters at ``path`` in
+        ``settings.parameters``. Every slot
         is in the defaults list (``None`` without a ``default``), after every
         other group and after the slots it contains.
 
         Args:
             path: Dotted path of the slot in the model, the key in ``class_choices``.
-            options: Mapping of option name to the fully qualified class name.
+            options: Mapping of option name to the fully qualified class name or to a
+                :class:`SlotOption` (class name and parameters).
             default: Name of the option selected by default; ``None`` selects none.
             name: Group name of the slot. Defaults to the lower-cased last
                 segment of ``path``. An explicit name is used verbatim; only a
@@ -347,8 +371,9 @@ class HydraZenRegistry:
         Raises:
             ValueError: If ``path`` or ``options`` is empty, the name is not a group name
                 (letters, digits and underscores, not starting with a digit),
-                the group is already registered, or ``default`` is not one of
-                the ``options``. Nothing is registered then.
+                the group is already registered, ``default`` is not one of
+                the ``options``, or the ``parameters`` of an option are not a dataclass
+                instance (nor ``None``). Nothing is registered then.
         """
         path = path.strip()
         if not path:
@@ -369,10 +394,35 @@ class HydraZenRegistry:
                 f"default option {default!r} is not among the registered options {sorted(options)}"
             )
 
+        slot_options = {
+            option_name: option if isinstance(option, SlotOption) else SlotOption(option)
+            for option_name, option in options.items()
+        }
+        for option_name, option in slot_options.items():
+            parameters = option.parameters
+            if parameters is not None and not (
+                dataclasses.is_dataclass(parameters) and not isinstance(parameters, type)
+            ):
+                raise ValueError(
+                    f"parameters of slot option {option_name!r} must be a dataclass instance "
+                    f"or None, got {parameters!r}"
+                )
+
         group_store = self._store(group=group, package="build.class_choices")
-        for option_name, class_name in options.items():
-            group_store({path: class_name}, name=option_name)
+        parameter_store = self._store(group=group, package="_global_", to_config=lambda node: node)
+        for option_name, option in slot_options.items():
+            if option.parameters is None:
+                group_store({path: option.class_name}, name=option_name)
+                continue
+            nested: Any = option.parameters
+            for segment in reversed(path.split(".")):
+                nested = {segment: nested}
+            parameter_store(
+                {"build": {"class_choices": {path: option.class_name}}, "settings": {"parameters": nested}},
+                name=option_name,
+            )
         self._slots[group] = path
+        self._slot_options[group] = slot_options
         self._hydra_defaults[group] = default
         return group
 

@@ -1,7 +1,7 @@
 import dataclasses
 from functools import partial
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 import hydra_zen
 import pytest
@@ -13,7 +13,7 @@ from omegaconf import OmegaConf
 
 import mtools.session_config as session_config
 from mtools.hydra_registry import (ExperimentSpec, HydraZenRegistry, RunConfig,
-                                   _run_config_defaults)
+                                   SlotOption, _run_config_defaults)
 
 
 @dataclasses.dataclass
@@ -1055,3 +1055,170 @@ class TestCreateRunClassChoices:
             model_name="M", model_path=Path("M.mo"), include_experiment_group=True, name="free"
         )
         assert slot_defaults(registry.get_run_config("free")) == [("build/slot/a", "x"), ("build/slot/b", "y")]
+
+
+@dataclasses.dataclass
+class Params:
+    k: float = 1.0
+    vehicle: Any = dataclasses.field(default_factory=dict)
+    unit: Any = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
+class LagParams:
+    tau: float = 0.5
+
+
+@dataclasses.dataclass
+class UnitParams:
+    guidance: Any = dataclasses.field(default_factory=dict)
+    gain: float = 1.0
+
+
+class TestSlotOptionParameters:
+    @pytest.fixture(autouse=True)
+    def _reset_global_hydra(self):
+        GlobalHydra.instance().clear()
+        yield
+        GlobalHydra.instance().clear()
+
+    @staticmethod
+    def _registry() -> HydraZenRegistry:
+        registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+        registry.register_group_options("settings/parameters", {"default": Params()}, default="default")
+        return registry
+
+    @staticmethod
+    def _run(registry: HydraZenRegistry, **kwargs):
+        return registry.create_run(
+            model_name="M", model_path=Path("M.mo"), include_experiment_group=True, name="m", **kwargs
+        )
+
+    @staticmethod
+    def _vehicle(registry: HydraZenRegistry, default: str | None = None) -> None:
+        registry.register_slot(
+            "vehicle", {"kin": "Lib.Kin", "lag": SlotOption("Lib.Lag", LagParams())}, default=default
+        )
+
+    def test_a_plain_option_leaves_the_parameters_alone(self):
+        for option in ("Lib.Kin", SlotOption("Lib.Kin")):
+            registry = self._registry()
+            registry.register_slot("vehicle", {"kin": option}, default="kin")
+            self._run(registry)
+            cfg = registry.compose("m", [])
+
+            assert dict(cfg.build.class_choices) == {"vehicle": "Lib.Kin"}
+            assert dict(cfg.settings.parameters.vehicle) == {}
+
+    def test_an_option_with_parameters_fills_both_places(self):
+        registry = self._registry()
+        self._vehicle(registry, default="kin")
+        self._run(registry)
+        cfg = registry.compose("m", ["build/slot/vehicle=lag"])
+
+        assert dict(cfg.build.class_choices) == {"vehicle": "Lib.Lag"}
+        assert dict(cfg.settings.parameters.vehicle) == {"tau": 0.5}
+        assert cfg.settings.parameters.k == 1.0
+
+    def test_a_parameter_of_the_option_overrides_without_plus(self):
+        registry = self._registry()
+        self._vehicle(registry, default="lag")
+        self._run(registry)
+        cfg = registry.compose("m", ["settings.parameters.vehicle.tau=2.0"])
+
+        assert cfg.settings.parameters.vehicle.tau == 2.0
+
+    @pytest.mark.parametrize("override", ["settings.parameters.vehicle.tau=abc", "settings.parameters.vehicle.bad=1"])
+    def test_a_wrong_type_or_an_unknown_key_fails_at_composition(self, override: str):
+        registry = self._registry()
+        self._vehicle(registry, default="lag")
+        self._run(registry)
+
+        with pytest.raises(ConfigCompositionException):
+            registry.compose("m", [override])
+
+    def test_dropping_the_slot_drops_its_parameters(self):
+        registry = self._registry()
+        self._vehicle(registry, default="lag")
+        self._run(registry)
+        cfg = registry.compose("m", ["~build/slot/vehicle"])
+        assert dict(cfg.build.class_choices) == {}
+        assert dict(cfg.settings.parameters.vehicle) == {}
+
+        registry.create_run(
+            model_name="M",
+            model_path=Path("M.mo"),
+            include_experiment_group=True,
+            name="m2",
+            class_choices={"vehicle": "Lib.Mine"},
+        )
+        cfg = registry.compose("m2", [])
+        assert dict(cfg.build.class_choices) == {"vehicle": "Lib.Mine"}
+        assert dict(cfg.settings.parameters.vehicle) == {}
+
+    @pytest.mark.parametrize("nested_first", [True, False])
+    def test_a_nested_option_composes_inside_the_parent_option(self, nested_first: bool):
+        registry = self._registry()
+
+        def parent() -> None:
+            registry.register_slot("unit", {"u": SlotOption("Lib.U", UnitParams())})
+
+        def nested() -> None:
+            registry.register_slot("unit.guidance", {"l": SlotOption("Lib.L", LagParams())}, name="guidance")
+
+        for register in (nested, parent) if nested_first else (parent, nested):
+            register()
+        self._run(registry)
+        cfg = registry.compose("m", ["build/slot/unit=u", "build/slot/guidance=l"])
+
+        assert dict(cfg.build.class_choices) == {"unit": "Lib.U", "unit.guidance": "Lib.L"}
+        assert OmegaConf.to_container(cfg.settings.parameters.unit) == {"guidance": {"tau": 0.5}, "gain": 1.0}
+
+        cfg = registry.compose(
+            "m",
+            [
+                "build/slot/unit=u",
+                "build/slot/guidance=l",
+                "settings.parameters.unit.guidance.tau=3.0",
+                "settings.parameters.unit.gain=2.0",
+            ],
+        )
+        assert cfg.settings.parameters.unit.guidance.tau == 3.0
+        assert cfg.settings.parameters.unit.gain == 2.0
+
+    def test_an_experiment_that_overrides_the_parameters_keeps_the_slot_parameters(self):
+        registry = self._registry()
+        self._vehicle(registry)
+        run = self._run(registry)
+        registry.register_experiment(
+            name="e",
+            base_run_config=run,
+            overrides={"settings/parameters": Params(k=5.0)},
+            selections={"build/slot/vehicle": "lag"},
+        )
+        cfg = registry.compose_experiment("e")
+
+        assert cfg.settings.parameters.k == 5.0
+        assert cfg.settings.parameters.vehicle.tau == 0.5
+        assert dict(cfg.build.class_choices) == {"vehicle": "Lib.Lag"}
+
+    def test_an_option_with_parameters_survives_add_to_hydra_store(self):
+        registry = self._registry()
+        self._vehicle(registry)
+        self._run(registry)
+        registry.add_to_hydra_store()
+
+        with initialize(version_base=None, config_path=None):
+            cfg = compose("m", overrides=["build/slot/vehicle=lag"])
+
+        assert dict(cfg.build.class_choices) == {"vehicle": "Lib.Lag"}
+        assert dict(cfg.settings.parameters.vehicle) == {"tau": 0.5}
+
+    @pytest.mark.parametrize("parameters", [LagParams, {"tau": 1}])
+    def test_parameters_must_be_a_dataclass_instance(self, parameters: Any):
+        registry = self._registry()
+
+        with pytest.raises(ValueError, match="lag"):
+            registry.register_slot("vehicle", {"lag": SlotOption("Lib.Lag", parameters)})
+
+        registry.register_slot("vehicle", {"lag": SlotOption("Lib.Lag", LagParams())})
