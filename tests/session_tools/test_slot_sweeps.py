@@ -90,3 +90,20 @@ def test_a_valid_composition_through_a_registry_still_runs() -> None:
         cfg = registry.compose("holder", ["build/slot/c=filtered", "build/slot/filter=five"])
         result = simulate_run(cfg)
     assert result["Composition.Holder"].iloc[-1]["cy"] == 105.0
+
+
+def test_a_stale_choice_in_a_multirun_job_names_the_slot_group(tmp_path: Path) -> None:
+    registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+    registry.register_group_options("settings/parameters", {"default": NoParameters()}, default="default")
+    registry.register_slot("c", {"two": "Composition.Two", "filtered": "Composition.WithFilter"})
+    registry.register_slot("c.filter", FILTER, name="filter")
+    run = registry.create_run(model_name="Composition.Holder", model_path=MODEL, name="holder")
+    with pytest.raises(ConfigError) as exc:
+        simulate(
+            run,
+            overrides=["build/slot/c=two,filtered", "build/slot/filter=five"],
+            multirun=True,
+            registry=registry,
+            sweep_dir=str(tmp_path),
+        )
+    assert "remove it with ~build/slot/filter" in exc.value.diagnostics
