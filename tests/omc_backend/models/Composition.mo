@@ -39,6 +39,30 @@ package Composition "Models for build.class_choices: every kind of replaceable s
     y = sum(v) * time;
   end Three;
 
+  model Warns "Translates with a warning"
+    extends Base;
+    parameter Real p(start = 1);
+    Real x(start = 1);
+  equation
+    der(x) = -p * x;
+    y = x;
+  end Warns;
+
+  model Capped "Runs with a warning: x leaves its max"
+    extends Base;
+    Real x(start = 0, fixed = true, max = 1);
+  equation
+    der(x) = 2;
+    y = x;
+  end Capped;
+
+  model Noted "Loads the Modelica Standard Library, which OMC notifies about"
+    extends Base;
+    Modelica.Blocks.Sources.Constant c(k = 1);
+  equation
+    y = c.y * time;
+  end Noted;
+
   model Filter
     parameter Real g = 1;
   end Filter;

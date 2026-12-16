@@ -59,7 +59,7 @@ def simulate(build: Build, settings: RunSettings) -> pd.DataFrame:
         if not result_file.exists():
             raise _simulation_error(build, settings, result, None, directory, missing=result_file.name)
         if build.target == "C" and (warnings := notable_entries(result.output)):
-            logger.warning("Simulation of '%s' reported warnings:\n%s", build.model_name, "\n".join(warnings))
+            logger.warning("Simulation of %s reported warnings:\n%s", build.described, "\n".join(warnings))
         data = read_result(result_file, types)
         return run_cpp.match_c_result(data, settings, build) if build.target == "Cpp" else data
 

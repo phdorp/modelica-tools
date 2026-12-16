@@ -84,7 +84,7 @@ def simulate_export(build: Build, settings: RunSettings) -> pd.DataFrame:
         build_variables=build.variables,
     )
     if run.build_values:
-        omc_build.log_variant(build.model_name, run.build_values)
+        omc_build.log_variant(build.described, run.build_values)
         run_parameters = {
             key: value
             for key, value in flatten_parameters(settings.parameters).items()

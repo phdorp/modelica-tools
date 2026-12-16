@@ -80,8 +80,8 @@ def warn_if_grid_is_ignored(build: Build, settings: RunSettings) -> None:
     solver = settings.solver or build.experiment.solver
     if solver == "dassl" and settings.interval is not None:
         logger.warning(
-            "Simulation of '%s': the Cpp solver dassl ignores the output interval and writes every internal step",
-            build.model_name,
+            "Simulation of %s: the Cpp solver dassl ignores the output interval and writes every internal step",
+            build.described,
         )
 
 

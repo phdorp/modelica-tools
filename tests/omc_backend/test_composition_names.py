@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import logging
+import re
 from pathlib import Path
 
 import pytest
@@ -13,7 +15,8 @@ from mtools.internal.omc import build as build_module
 from mtools.internal.omc import config as config_module
 from mtools.internal.omc import run, run_cpp, variants
 from mtools.internal.omc.build import Build, build
-from mtools.internal.omc.config import BuildConfig, RunSettings
+from mtools.internal.omc.config import (BuildConfig, FmuExportConfig,
+                                        RunSettings)
 from mtools.internal.omc.init_xml import Variable
 from mtools.internal.omc.process import ProcessResult
 from mtools.internal.omc.script import Stage
@@ -179,3 +182,130 @@ def test_a_crashed_run_of_a_composed_cpp_build_names_the_choices(tmp_path: Path)
     error = run._simulation_error(_cpp("dassl"), RunSettings(), ProcessResult(-11, "", False), None, tmp_path)
     assert _header(error) == "Simulation of 'Composition.Top' with class choices h.c=Composition.Two crashed with SIGSEGV:"
     assert error.model_name == TOP
+
+
+# The log lines of a composed build.
+
+HEX = "[0-9a-f]{12}"
+
+
+def _messages(caplog: pytest.LogCaptureFixture, level: int = logging.DEBUG) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == level]
+
+
+def _one(messages: list[str], prefix: str) -> str:
+    found = [m for m in messages if m.startswith(prefix)]
+    assert len(found) == 1, (prefix, messages)
+    return found[0]
+
+
+def test_a_cache_miss_logs_one_built_line_naming_the_choices(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO, logger="mtools"):
+        _composed({"h.M": "Composition.Three"})
+    messages = [r.getMessage() for r in caplog.records]
+    built = _one(messages, "Built ")
+    assert re.fullmatch(rf"Built 'Composition\.Top' with class choices h\.M=Composition\.Three \(cache key {HEX}\)", built)
+    assert not [m for m in messages if m.startswith("Inspecting ")]
+
+
+def test_a_cache_hit_logs_the_choices(caplog: pytest.LogCaptureFixture) -> None:
+    _composed({"h.c": "Composition.Two"})
+    with caplog.at_level(logging.INFO, logger="mtools"):
+        _composed({"h.c": "Composition.Two"})
+    reused = _one(_messages(caplog, logging.INFO), "Reused cached build of ")
+    assert re.fullmatch(
+        rf"Reused cached build of 'Composition\.Top' with class choices h\.c=Composition\.Two \(cache key {HEX}\)", reused
+    )
+
+
+def test_a_build_without_the_cache_logs_the_choices(caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MTOOLS_NO_CACHE", "1")
+    with caplog.at_level(logging.INFO, logger="mtools"):
+        with _composed({"h.c": "Composition.Two"}):
+            pass
+    built = _one(_messages(caplog, logging.INFO), "Built ")
+    assert re.fullmatch(r"Built 'Composition\.Top' with class choices h\.c=Composition\.Two without cache in .+", built)
+
+
+def test_a_variant_of_a_composition_names_the_choices(caplog: pytest.LogCaptureFixture) -> None:
+    composed = _composed({"h.c": "Composition.Three"})
+    with caplog.at_level(logging.INFO, logger="mtools"):
+        composed.simulate(RunSettings(parameters={"h.c.n": 3}))
+    messages = _messages(caplog, logging.INFO)
+    assert (
+        "Building a variant of 'Composition.Top' with class choices h.c=Composition.Three "
+        "because 'h.c.n' is fixed at build time"
+    ) in messages
+    assert re.fullmatch(
+        rf"Built 'Composition\.Top' with class choices h\.c=Composition\.Three \(cache key {HEX}\)", _one(messages, "Built ")
+    )
+
+
+def test_the_debug_lines_of_a_composed_build_name_the_choices(caplog: pytest.LogCaptureFixture) -> None:
+    described = "'Composition.Top' with class choices h.M=Composition.Two"
+    with caplog.at_level(logging.DEBUG, logger="mtools"):
+        _composed({"h.M": "Composition.Two"})
+    messages = _messages(caplog)
+    _one(messages, f"Building {described} in ")
+    _one(messages, f"Inspecting class choices of {described} and the classes ")
+    assert any(m.startswith(f"omc exited with 0 while inspecting {described}.\nstdout:") for m in messages)
+    assert any(m.startswith("omc exited with 0.\nstdout:") for m in messages)  # the build itself
+
+
+def test_the_warnings_of_a_composed_build_name_the_choices(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.DEBUG, logger="mtools"):
+        _composed({"h.c": "Composition.Warns"})
+    warning = _one(_messages(caplog, logging.WARNING), "Modelica translation of ")
+    assert warning.startswith(
+        "Modelica translation of 'Composition.Top' with class choices h.c=Composition.Warns reported warnings:\n"
+    )
+
+
+def test_the_notifications_of_a_composed_build_name_the_choices(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.DEBUG, logger="mtools"):
+        _composed({"h.c": "Composition.Noted"})
+    note = _one(_messages(caplog), "OMC notifications for ")
+    assert note.startswith("OMC notifications for 'Composition.Top' with class choices h.c=Composition.Noted:\n")
+
+
+def test_the_simulation_warnings_of_a_composed_build_name_the_choices(caplog: pytest.LogCaptureFixture) -> None:
+    composed = _composed({"h.c": "Composition.Capped"})
+    with caplog.at_level(logging.INFO, logger="mtools"):
+        composed.simulate(RunSettings())
+    warning = _one(_messages(caplog, logging.WARNING), "Simulation of ")
+    assert warning.startswith(
+        "Simulation of 'Composition.Top' with class choices h.c=Composition.Capped reported warnings:\n"
+    )
+
+
+def test_the_cpp_grid_warning_of_a_composed_build_names_the_choices(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="mtools"):
+        run_cpp.warn_if_grid_is_ignored(_cpp("dassl"), RunSettings(interval=0.1))
+    assert _messages(caplog, logging.WARNING) == [
+        "Simulation of 'Composition.Top' with class choices h.c=Composition.Two: "
+        "the Cpp solver dassl ignores the output interval and writes every internal step"
+    ]
+
+
+def test_the_cpp_fmu_warning_of_a_composed_build_names_the_choices(caplog: pytest.LogCaptureFixture) -> None:
+    config = dataclasses.replace(_config({"h.c": "Composition.Two"}), target="Cpp", fmu=FmuExportConfig())
+    with caplog.at_level(logging.WARNING, logger="mtools"):
+        with pytest.raises(Exception):  # no Cpp build runs: only the warning matters
+            build_module.build(dataclasses.replace(config, model_name="Composition.Missing"))
+    warning = _one(_messages(caplog, logging.WARNING), "")
+    assert warning.startswith("Exporting 'Composition.Missing' with class choices h.c=Composition.Two from the Cpp target:")
+
+
+def test_the_lines_of_a_build_without_choices_are_unchanged(caplog: pytest.LogCaptureFixture, tmp_path: Path) -> None:
+    model = tmp_path / "Composition.mo"  # a copy of its own: this build is a cache miss
+    model.write_text(MODEL.read_text() + "\n// plain\n")
+    config = BuildConfig(model_path=model, model_name=TOP)
+    with caplog.at_level(logging.DEBUG, logger="mtools"):
+        build(config)
+        build(config)
+    messages = _messages(caplog, logging.INFO) + _messages(caplog)
+    assert any(re.fullmatch(rf"Built 'Composition\.Top' \(cache key {HEX}\)", m) for m in messages)
+    assert any(re.fullmatch(rf"Reused cached build of 'Composition\.Top' \(cache key {HEX}\)", m) for m in messages)
+    assert any(m.startswith("Building 'Composition.Top' in ") for m in messages)
+    assert any(m.startswith("omc exited with 0.\nstdout:") for m in messages)
+    assert not [m for m in messages if "class choices" in m]
