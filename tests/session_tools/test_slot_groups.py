@@ -108,3 +108,18 @@ def test_the_hint_map_finds_the_path_of_a_parameter_option() -> None:
     )
     with registry.activated():
         assert sim_tools._slot_groups() == {"c": "build/slot/c"}
+
+
+def test_a_plain_slot_whose_path_is_build_is_read() -> None:
+    with hydra_state.config_store_scope():
+        _store_slot("build", "build")
+        assert sim_tools._slot_groups() == {"build": "build/slot/build"}
+
+
+def test_an_option_node_with_build_but_no_class_choices_is_skipped_and_the_next_option_read() -> None:
+    with hydra_state.config_store_scope():
+        ConfigStore.instance().store(
+            name="a", node={"build": {"other": 1}, "settings": {}}, group="build/slot/c"
+        )
+        _store_slot("c", "c", option="b")
+        assert sim_tools._slot_groups() == {"c": "build/slot/c"}
