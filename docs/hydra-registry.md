@@ -138,13 +138,17 @@ uv run python -m my_simulation '++build.class_choices={guidance:Lib.PN}'
 
 Two dict sweeps of `build.class_choices` in one multirun collapse into one dimension, because Hydra cannot tell them apart. Register the slots to sweep several of them.
 
-When several models share a registry, register a slot without a `default`. A slot default reaches every run config, including one from `create_fmu_run`, and so a run config whose model has no such slot. Drop it there with `selections={"build/slot/<name>": None}`.
+When several models share a registry, register a slot without a `default`. A slot default reaches every run config, including one from `create_fmu_run`, and so a run config whose model has no such slot. Drop it there with `selections={"build/slot/<name>": None}`. When the default option has parameters, they reach those run configs too; dropping the slot drops them.
 
 ### Slot options with parameters
 
 A class may have parameters the parameter dataclass does not declare. `SlotOption(class_name, parameters)` carries a dataclass instance with them:
 
 ```python
+from dataclasses import dataclass
+
+from mtools.hydra_registry import SlotOption
+
 @dataclass
 class LagParams:
     tau: float = 1.0
@@ -153,23 +157,32 @@ registry.register_slot("vehicle", {"kin": "Lib.Kin", "lag": SlotOption("Lib.Lag"
 ```
 
 - Selecting `lag` fills `build.class_choices["vehicle"]` and `settings.parameters.vehicle`. The parameters are typed and override without `++`: `settings.parameters.vehicle.tau=2.0`. A wrong type or an unknown key fails at composition.
-- `~build/slot/vehicle` drops the class choice and the parameters. A raw `++build.class_choices` choice carries no parameters; its parameters still need `++`.
+- `~build/slot/vehicle` drops the class choice and the parameters. With a default such as `KinParams` below, the default values stay in place. A raw `++build.class_choices` choice carries no parameters; its parameters still need `++`.
 - Slot options merge after `settings/parameters`, parents before nested slots, so the parameters of a nested slot's option land inside its parent option's. An experiment that overrides `settings/parameters` keeps them.
 - `parameters` must be a dataclass instance or `None`; otherwise `register_slot` raises a `ValueError` and registers nothing.
 
 The parameter dataclass must declare the slot's field typed `Any`, defaulting to `{}` or to the parameters of the model's own class, which each option's dataclass then subclasses:
 
 ```python
+from dataclasses import dataclass, field
+from typing import Any
+
+@dataclass
+class KinParams:  # the parameters of the model's own class
+    speed: float = 1.0
+
 @dataclass
 class Params:
     vehicle: Any = field(default_factory=dict)  # or field(default_factory=KinParams)
 
 @dataclass
-class LagParams(KinParams):  # only when the default is KinParams
+class LagParams(KinParams):  # subclass of KinParams only when that is the default
     tau: float = 1.0
 ```
 
-Without the field, `activated()` and `add_to_hydra_store()` raise a `ValueError` naming the slot group, the option and `settings.parameters.<path>`. These dataclasses can declare it: an option of `settings/parameters`, the `parameters` of an option of `settings`, the `parameters` of a registered run config's `settings`, and, for a nested slot, a parent slot option's parameters.
+With the default `KinParams`, an option whose dataclass does not subclass it fails when the config is composed: `Merge error: LagParams is not a subclass of KinParams`.
+
+Without the field, `activated()` and `add_to_hydra_store()` raise a `ValueError` naming the slot group, the option and `settings.parameters.<path>`; register a `settings/parameters` group with the field when the registry has none. These dataclasses can declare it: an option of `settings/parameters`, the `parameters` of an option of `settings`, the `parameters` of a registered run config's `settings`, an override of `settings/parameters` in an experiment, and, for a nested slot, a parent slot option's parameters. The check looks at these sources only and does not compose anything, so an experiment's override can make it pass while composing the base run config, which lacks the field, still fails.
 
 ## Experiments
 
