@@ -1,6 +1,7 @@
 """A slot option with parameters: a parameter only the chosen class has reaches the result."""
 
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ class TwoParams:
     onlyTwo: float = 7.0
 
 
+@cache
 def _registry_and_run() -> tuple[HydraZenRegistry, type[SimulationRun]]:
     registry = HydraZenRegistry(store=hydra_zen.ZenStore())
     registry.register_group_options("settings/parameters", {"default": Params()}, default="default")
@@ -74,3 +76,4 @@ def test_a_multirun_over_the_options_gives_each_job_its_parameters(tmp_path: Pat
     assert two.solutions["Composition.Holder"].iloc[-1]["cy"] == 7.0
     assert two.config.settings.parameters.c.onlyTwo == 7.0
     assert one.solutions["Composition.Holder"].iloc[-1]["cy"] == 1.0
+    assert not one.config.settings.parameters.c
