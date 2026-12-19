@@ -547,7 +547,8 @@ class HydraZenRegistry:
             raise ValueError(
                 "\n".join(lines)
                 + "\nDeclare the field as `Any` with the default `{}` or with the model's own "
-                "class's parameters in the parameters dataclass."
+                "class's parameters in the parameters dataclass; register a `settings/parameters` "
+                "group with it when the registry has none."
             )
 
     def _build_hydra_defaults(
