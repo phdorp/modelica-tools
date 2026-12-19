@@ -138,7 +138,7 @@ uv run python -m my_simulation '++build.class_choices={guidance:Lib.PN}'
 
 Two dict sweeps of `build.class_choices` in one multirun collapse into one dimension, because Hydra cannot tell them apart. Register the slots to sweep several of them.
 
-When several models share a registry, register a slot without a `default`. A slot default reaches every run config, including one from `create_fmu_run`, and so a run config whose model has no such slot. Drop it there with `selections={"build/slot/<name>": None}`. When the default option has parameters, they reach those run configs too; dropping the slot drops them.
+When several models share a registry, register a slot without a `default`. A slot default reaches every run config, including one from `create_fmu_run`, and so a run config whose model has no such slot. Drop it there with `selections={"build/slot/<name>": None}`. When the default option has parameters, they reach those run configs too; dropping the slot drops them, except any default values the parameter dataclass itself declares (see the `~build/slot/vehicle` note below).
 
 ### Slot options with parameters
 
