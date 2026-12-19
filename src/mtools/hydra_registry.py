@@ -143,7 +143,10 @@ def _parameters_of(config: Any) -> Any:
         if field.default is not dataclasses.MISSING:
             return field.default
         if field.default_factory is not dataclasses.MISSING:
-            return field.default_factory()
+            try:
+                return field.default_factory()
+            except Exception:  # a source whose factory fails can't be inspected: skip it
+                return None
         return None
     return getattr(config, "parameters", None) if dataclasses.is_dataclass(config) else None
 
@@ -396,9 +399,8 @@ class HydraZenRegistry:
         Each option is stored in the group ``build/slot/<name>``; selecting an
         option sets ``build.class_choices[path]`` to its class name and, for a
         :class:`SlotOption` with ``parameters``, places those parameters at ``path`` in
-        ``settings.parameters``. Every slot
-        is in the defaults list (``None`` without a ``default``), after every
-        other group and after the slots it contains.
+        ``settings.parameters``. Every slot is in the defaults list (``None`` without
+        a ``default``), after every other group and after the slots it contains.
 
         Args:
             path: Dotted path of the slot in the model, the key in ``class_choices``.
@@ -463,7 +465,10 @@ class HydraZenRegistry:
             for segment in reversed(path.split(".")):
                 nested = {segment: nested}
             parameter_store(
-                {"build": {"class_choices": {path: option.class_name}}, "settings": {"parameters": nested}},
+                {
+                    "build": {"class_choices": {path: option.class_name}},
+                    "settings": {"parameters": nested},
+                },
                 name=option_name,
             )
         self._slots[group] = path
@@ -491,7 +496,7 @@ class HydraZenRegistry:
             if callable(factory):
                 try:
                     values.append(_parameters_of(factory()))
-                except Exception:
+                except Exception:  # a source whose factory fails can't be inspected: skip it
                     continue
         return [type_ for type_ in map(_dataclass_type, values) if type_ is not None]
 
@@ -508,6 +513,12 @@ class HydraZenRegistry:
         Raises:
             ValueError: One line per offending option, in slot then option order.
         """
+        if not any(
+            option.parameters is not None
+            for options in self._slot_options.values()
+            for option in options.values()
+        ):
+            return
         slot_by_path = {path: group for group, path in self._slots.items()}
         registry_types = self._parameter_types()
         lines: list[str] = []

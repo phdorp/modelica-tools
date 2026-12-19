@@ -1,4 +1,5 @@
 import dataclasses
+import sys
 from functools import partial
 from pathlib import Path
 from typing import Any, Sequence
@@ -6,6 +7,7 @@ from typing import Any, Sequence
 import hydra_zen
 import pytest
 from hydra import compose, initialize
+from hydra.core.config_store import ConfigStore
 from hydra.core.global_hydra import GlobalHydra
 from hydra.errors import ConfigCompositionException
 from hydra_zen import MISSING
@@ -1225,6 +1227,11 @@ class TestSlotOptionParameters:
 
 
 @dataclasses.dataclass
+class _NoVehicle:
+    k: float = 1.0
+
+
+@dataclasses.dataclass
 class TypedParams:
     vehicle: float = 0.0
 
@@ -1264,13 +1271,11 @@ class TestSlotParameterCheck:
             model_name="M", model_path=Path("M.mo"), include_experiment_group=True, name="m", settings=settings
         )
 
-    @pytest.mark.parametrize("parameters", [Params, TypedParams, None])
+    @pytest.mark.parametrize("parameters", [_NoVehicle, TypedParams, None])
     def test_no_parameter_dataclass_declares_the_field(self, entry: str, parameters: Any):
         registry = self._registry()
-        if parameters is Params:
-            registry.register_group_options("settings/parameters", {"default": _NoVehicle()})
-        elif parameters is TypedParams:
-            registry.register_group_options("settings/parameters", {"default": TypedParams()})
+        if parameters is not None:
+            registry.register_group_options("settings/parameters", {"default": parameters()})
         self._slot(registry)
 
         with pytest.raises(ValueError, match=r"build/slot/vehicle.*lag.*settings\.parameters\.vehicle"):
@@ -1400,29 +1405,69 @@ class TestSlotParameterCheck:
 
     def test_every_offending_option_is_reported(self, entry: str):
         registry = self._registry()
-        self._slot(registry, "vehicle")
-        self._slot(registry, "drive")
+        registry.register_slot("vehicle", {"lag": SlotOption("Lib.Lag", LagParams())})
+        registry.register_slot("drive", {"gear": SlotOption("Lib.Gear", LagParams())})
 
         with pytest.raises(ValueError) as error:
             _enter(registry, entry)
 
         message = str(error.value)
-        assert "build/slot/vehicle" in message
-        assert "build/slot/drive" in message
+        assert "build/slot/vehicle: option 'lag'" in message
+        assert "build/slot/drive: option 'gear'" in message
+
+    def test_an_experiment_override_of_the_parameters_counts_as_a_source(self, entry: str):
+        registry = self._registry()
+        self._slot(registry)
+        self._run(registry)
+        registry.register_experiment(
+            name="e", base_run_config=registry.get_run_config("m"), overrides={"settings/parameters": Params()}
+        )
+        _enter(registry, entry)
+
+    def test_a_registry_without_parameter_options_builds_no_parameter_types(
+        self, entry: str, monkeypatch: pytest.MonkeyPatch
+    ):
+        def fail(self: HydraZenRegistry) -> list[type]:
+            raise AssertionError("the parameter sources were evaluated")
+
+        monkeypatch.setattr(HydraZenRegistry, "_parameter_types", fail)
+        registry = self._registry()
+        registry.register_slot("vehicle", {"kin": "Lib.Kin", "lag": SlotOption("Lib.Lag")})
+        _enter(registry, entry)
+
+    def test_a_settings_option_whose_parameters_factory_fails_is_skipped(
+        self, entry: str, monkeypatch: pytest.MonkeyPatch
+    ):
+        registry = self._registry()
+        registry.register_group_options("settings/parameters", {"default": Params()})
+        registry.register_group_options("settings", {"broken": _BrokenSettings})
+        self._slot(registry)
+        monkeypatch.setattr(sys.modules[__name__], "_factory_fails", True)
+        registry._check_slot_parameters()
 
     def test_a_failed_activation_changes_nothing(self, entry: str):
         registry = self._registry()
         self._slot(registry)
         with pytest.raises(ValueError):
             _enter(registry, entry)
+        assert "build" not in ConfigStore.instance().repo
 
         registry.register_group_options("settings/parameters", {"default": Params()}, default="default")
         _enter(registry, entry)
 
 
+_factory_fails = False
+
+
+def _fail() -> Any:
+    if _factory_fails:
+        raise RuntimeError("no parameters")
+    return {}
+
+
 @dataclasses.dataclass
-class _NoVehicle:
-    k: float = 1.0
+class _BrokenSettings(session_config.RunSettings):
+    parameters: Any = dataclasses.field(default_factory=_fail)
 
 
 @dataclasses.dataclass
