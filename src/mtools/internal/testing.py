@@ -362,6 +362,9 @@ def assert_solutions_match(
     raise TypeError(f"{context}: unsupported reference solution type {type(reference).__name__!r}")
 
 
+_SLOT_GROUP_PREFIX = "build/slot/"
+
+
 class _SweepPlan:
     """Per-sweep state and steps for one multirun parameter sweep.
 
@@ -380,6 +383,8 @@ class _SweepPlan:
         experiment: str,
         registry: Registry,
         run_config: RunConfig | None = None,
+        *,
+        sweep_slots: dict[str, list[str]] | None = None,
     ):
         """Freeze combinations and normalize values up front.
 
@@ -390,7 +395,20 @@ class _SweepPlan:
             registry: Hydra registry used to resolve mapping targets.
             run_config: Optional run config the experiment is composed and
                 launched against; ``None`` uses the registry's default.
+            sweep_slots: Swept slot names mapped to their option names; the
+                options key results ahead of the parameter values.
         """
+        sweep_slots = sweep_slots or {}
+        if not sweep_slots and not sweep_params:
+            raise ValueError("nothing to sweep; set sweep_slots or sweep_params")
+        for slot, options in sweep_slots.items():
+            if not options:
+                raise ValueError(
+                    f"sweep slot {slot!r} has no options; provide at least one option to sweep over"
+                )
+            if len(set(options)) != len(options):
+                raise ValueError(f"sweep slot {slot!r} repeats an option: {options!r}")
+        self.slots = list(sweep_slots)
         self.params = list(sweep_params)
         self.prefix = prefix
         self.experiment = experiment
@@ -402,7 +420,7 @@ class _SweepPlan:
                 raise ValueError(
                     f"sweep param {param!r} has no values; provide at least one value to sweep over"
                 )
-        self.combos = list(product(*sweep_params.values()))
+        self.combos = list(product(*sweep_slots.values(), *sweep_params.values()))
         self.frozen_combos = [tuple(_to_hashable(value) for value in combo) for combo in self.combos]
         _ensure_unique(
             self.frozen_combos,
@@ -410,12 +428,14 @@ class _SweepPlan:
             "(e.g. True == 1 and 1 == 1.0 as dict keys); "
             "use distinct types or stringify ambiguous choices",
         )
+        self.options_per_slot: list[list[str]] = [list(options) for options in sweep_slots.values()]
         self.normalized_per_param = [
             self._normalize_param(param, values, registry, experiment)
             for param, values in sweep_params.items()
         ]
         self.norm_combos = [
-            tuple(_to_hashable(value) for value in combo) for combo in product(*self.normalized_per_param)
+            tuple(_to_hashable(value) for value in combo)
+            for combo in product(*self.options_per_slot, *self.normalized_per_param)
         ]
         _ensure_unique(
             self.norm_combos,
@@ -441,6 +461,10 @@ class _SweepPlan:
         return [
             f"{EXPERIMENT_GROUP}={self.experiment}",
             *(
+                f"{_SLOT_GROUP_PREFIX}{slot}={','.join(options)}"
+                for slot, options in zip(self.slots, self.options_per_slot, strict=True)
+            ),
+            *(
                 f"{self.prefix}.{param}={','.join(_to_hydra_value(value) for value in normalized)}"
                 for param, normalized in zip(self.params, self.normalized_per_param, strict=True)
             ),
@@ -463,12 +487,30 @@ class _SweepPlan:
             registry=registry,
         )
 
+    def _slot_options_of(self, job: sim_tools.SweepResult) -> tuple[str, ...]:
+        """Read the option each swept slot took in ``job`` from its Hydra choices.
+
+        Touches ``job.choices`` only when the plan sweeps slots.
+        """
+        options = []
+        for slot, swept in zip(self.slots, self.options_per_slot, strict=True):
+            group = f"{_SLOT_GROUP_PREFIX}{slot}"
+            option = job.choices.get(group)
+            if option not in swept:
+                raise ValueError(
+                    f"sweep job chose {option!r} for group {group!r}, which is not among the swept options {swept}"
+                    if option is not None
+                    else f"sweep job has no choice for group {group!r}"
+                )
+            options.append(option)
+        return tuple(options)
+
     def key_of(self, job: sim_tools.SweepResult) -> tuple[Hashable, ...]:
         """Attribute one job to its raw combination via its own composed config."""
-        job_key = tuple(
+        job_key = (*self._slot_options_of(job), *(
             _to_hashable(cast("SweepValue", _select_job_value(job.config, f"{self.prefix}.{param}")))
             for param in self.params
-        )
+        ))
         try:
             return self.norm_to_raw[job_key]
         except KeyError:
