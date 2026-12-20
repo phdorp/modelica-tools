@@ -45,6 +45,20 @@ reference) and read the selected model name from the composed config; sweeps
 use ``registry.get_experiment_run_config(name)`` (and the
 ``run_config=reference_run_config`` overload) as multirun base and read each
 job's model name from its composed config.
+
+Sweeps vary ``sweep_slots`` (slot group name to option names, each swept as
+``build/slot/<name>=a,b``) and ``sweep_params`` (optional, but a sweep needs
+at least one of the two). Result keys list the slot option names in
+``sweep_slots`` order, then the parameter values. Jobs are matched to options
+by their ``SweepResult.choices``, so two options that fill the same class stay
+distinct::
+
+    class TestGuidance(ExperimentSweep):
+        name = "turn_left"
+        sweep_slots = {"guidance": ["pn", "pp"]}
+        sweep_params = {"phi": [0.1, 0.2]}
+
+    # results keys: ("pn", 0.1), ("pn", 0.2), ("pp", 0.1), ("pp", 0.2)
 """
 
 from __future__ import annotations
@@ -353,11 +367,21 @@ class ExperimentSweepT(ExperimentBase, Generic[NameType, SweepResultType]):
 
     Subclasses set ``name`` to a single experiment name (via
     :data:`ExperimentSweep`) or a list of names (via
-    :data:`ExperimentSweeps`) plus ``sweep_params`` mapping each swept
-    parameter name to its values; after the class-scoped ``run_sweep``
-    fixture runs, ``results`` maps each cartesian-product tuple (in
-    ``sweep_params`` insertion order) to its solution table (single name)
-    or each name to such a mapping.
+    :data:`ExperimentSweeps`), plus ``sweep_slots`` and/or ``sweep_params``
+    (at least one is required; a sweep with neither raises ``ValueError``).
+    After the class-scoped ``run_sweep`` fixture runs, ``results`` maps each
+    cartesian-product tuple to its solution table (single name) or each name
+    to such a mapping. Each tuple lists the ``sweep_slots`` option names in
+    ``sweep_slots`` order, then the ``sweep_params`` values in insertion
+    order::
+
+        class TestGuidance(ExperimentSweep):
+            name = "turn_left"
+            sweep_slots = {"guidance": ["pn", "pp"]}
+            sweep_params = {"phi": [0.1, 0.2]}
+
+        # results keys: ("pn", 0.1), ("pn", 0.2), ("pp", 0.1), ("pp", 0.2)
+        # with only sweep_slots, the keys are ("pn",), ("pp",)
     """
 
     #: Hydra package prefix of swept parameters, i.e. overrides are

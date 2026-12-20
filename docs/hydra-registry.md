@@ -204,7 +204,7 @@ registry.register_experiment(
 - `overrides` maps a group to a config instance that replaces that group's default. `selections` maps a group to the name of a registered option, or to `None` to drop that group's default for this experiment only.
 - Each experiment is bound to every run config whose defaults include the `experiment` group, both the ones registered now and the ones registered later. A reference model's run config therefore gets the same experiments.
 - `ExperimentSpec(name, overrides, selections)` with `register_experiments(specs, base_run_config=...)` replays one set of experiments in several registries.
-- `compose_experiment(name, run_config=...)` returns the composed config, and `get_experiment_run_config` returns the run config it uses. The `mtools.testing` base classes run experiments in pytest.
+- `compose_experiment(name, run_config=...)` returns the composed config, and `get_experiment_run_config` returns the run config it uses. The `mtools.testing` base classes run experiments in pytest, and their sweep bases sweep slot options with `sweep_slots` (slot group name to option names, swept as `build/slot/<name>=a,b`).
 
 ## Running from the command line
 
@@ -241,7 +241,7 @@ uv run python -m my_simulation '+build.omc_flags={-d:initialization,--maxSizeLin
 
 `build.omc_flags` needs the leading `+`; without it, Hydra rejects the override with `Key ... is not in struct`. The given flags are added to the configured ones, and `null` gives a flag without a value (`{--showErrorMessages:null}`).
 
-From Python, `simulate(run_default, overrides=["settings.parameters.k=1,10"], multirun=True, registry=registry)` runs a sweep and returns one `SweepResult(config, solutions)` per point. No `add_to_hydra_store()` call is needed.
+From Python, `simulate(run_default, overrides=["settings.parameters.k=1,10"], multirun=True, registry=registry)` runs a sweep and returns one `SweepResult(config, solutions, choices)` per point, where `choices` maps each Hydra group to the option the job chose (e.g. `build/slot/guidance` to `pn`). No `add_to_hydra_store()` call is needed.
 
 A sweep from Python runs inside your process and leaves it as it found it: Hydra's config store is restored, and Hydra changes no log levels or handlers. So Hydra writes no per-job `.log` files; to get them, pass a logging option yourself, e.g. `hydra/job_logging=default`, and Hydra configures logging for your process as it does for a command-line run.
 
