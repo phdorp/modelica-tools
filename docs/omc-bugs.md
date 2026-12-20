@@ -13,15 +13,11 @@ A short keyword search of the OpenModelica issue tracker for F1, F3, F5, F6, C1,
 
 ## Tracking
 
-This file is the catalogue: one entry per defect, with a stable ID, a minimal reproduction, the effect on mtools and the workaround. It is the place to look up a defect.
+For now the defects are documented only here; no GitHub issues or upstream reports are filed. This file is the catalogue: one entry per defect, with a stable ID, a minimal reproduction, the effect on mtools and the workaround.
 
-Work on a defect is tracked in GitHub Issues (`docs/agents/issue-tracker.md`):
-
-- One issue per ID, titled `OMC <ID>: <defect>` (for example `OMC F6: __OpenModelica_commandLineOptions is not applied through extends`), labelled `omc-bug`. Add `needs-triage` until the mtools side is decided.
-- The issue holds what changes in mtools (a guard, a workaround, a documented limit) and links the upstream report. The reproduction stays in this file; the issue links to the entry.
-- The entry's heading gets the issue number and upstream link once they exist. When the defect is fixed in a newer OpenModelica release, record the version in the entry, remove the workaround and close the issue.
-- A new defect gets the next free number in its area, an entry here, and an issue. Claims that do not reproduce go under "Investigated and not OMC defects".
-- Upstream reports go to the OpenModelica repository (`OpenModelica/OpenModelica`), not to this one.
+- A new defect gets the next free number in its area and an entry here.
+- Claims that do not reproduce go under "Investigated and not OMC defects".
+- When a newer OpenModelica release fixes a defect, record the version in its entry and remove the workaround.
 
 ## Overview
 
