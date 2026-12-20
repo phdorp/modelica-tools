@@ -6,11 +6,12 @@ from pathlib import Path
 
 import hydra_zen
 import pytest
+from omegaconf import OmegaConf
 
 from mtools.errors import ConfigError
 from mtools.hydra_registry import HydraZenRegistry
 from mtools.internal.sim_tools import simulate_run
-from mtools.sim_tools import simulate
+from mtools.sim_tools import SweepResult, simulate
 
 MODEL = Path(__file__).parents[1] / "omc_backend" / "models" / "Composition.mo"
 CLASSES = {"one": "Composition.One", "two": "Composition.Two"}
@@ -49,7 +50,34 @@ def test_multirun_over_two_slots_runs_every_combination(tmp_path: Path) -> None:
     assert outputs == expected
 
 
-FILTER = {"five": "Composition.FilterFive"}
+def test_a_multirun_fills_choices_with_the_slot_options(tmp_path: Path) -> None:
+    registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+    registry.register_group_options("settings/parameters", {"default": NoParameters()}, default="default")
+    registry.register_slot("c", CLASSES, default="one")
+    registry.register_slot("M", CLASSES, default="one")
+    run = registry.create_run(model_name="Composition.Holder", model_path=MODEL, name="holder")
+
+    results = simulate(
+        run,
+        overrides=["build/slot/c=one,two", "build/slot/m=one,two"],
+        multirun=True,
+        registry=registry,
+        sweep_dir=str(tmp_path),
+    )
+
+    assert len(results) == 4
+    combinations = {(r.choices["build/slot/c"], r.choices["build/slot/m"]) for r in results}
+    assert combinations == set(itertools.product(("one", "two"), repeat=2))
+    for result in results:
+        assert not any(key.startswith("hydra/") for key in result.choices)
+        assert CLASSES[result.choices["build/slot/c"]] == result.config.build.class_choices["c"]
+
+
+def test_a_sweep_result_without_choices_constructs() -> None:
+    assert SweepResult(config=OmegaConf.create({}), solutions={}).choices == {}
+
+
+FILTER ={"five": "Composition.FilterFive"}
 
 
 def _nested_registry() -> HydraZenRegistry:
