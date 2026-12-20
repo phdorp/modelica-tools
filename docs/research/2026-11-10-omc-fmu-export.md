@@ -1,5 +1,7 @@
 # What OMC's FMU export gives mtools
 
+> Status (2026-12-20): written before FMU runs landed ([#110](https://github.com/phdorp/modelica-tools/pull/110)). The `src/mtools` line numbers and "today" statements refer to `bae149a`; see `docs/fmu-runs.md` for the current behaviour.
+
 Date: 2026-11-10
 Sources: OpenModelica source at tag [`v1.27.2`](https://github.com/OpenModelica/OpenModelica/tree/v1.27.2) (commit `4f2b2b1`): `ModelicaBuiltin.mo`, `CevalScriptBackend.mo`, `FMI.mo`, `Error.mo`, `Flags.mo`, `SimCodeUtil.mo`, `SimCodeMain.mo`, `SerializeInitXML.mo`, `BackendVariable.mo`, `CodegenFMU.tpl`, `CodegenFMUCommon.tpl`, the FMI export runtime (`SimulationRuntime/fmi/export/openmodelica/`), `cvode_solver.c`, `simulation_options.c`, and the User's Guide chapter [`fmitlm.rst`](https://github.com/OpenModelica/OpenModelica/blob/v1.27.2/doc/UsersGuide/source/fmitlm.rst);
 FMI specification sources [`v2.0.4`](https://github.com/modelica/fmi-standard/tree/v2.0.4/docs);
