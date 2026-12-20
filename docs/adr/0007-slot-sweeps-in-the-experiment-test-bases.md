@@ -23,3 +23,4 @@ We will add `sweep_slots`, mapping a slot group name to the option names swept, 
 ## Links
 
 Extends ADR-0003
+Implemented by #137
