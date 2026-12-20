@@ -24,7 +24,7 @@ For now the defects are documented only here; no GitHub issues or upstream repor
 | ID | Defect | Effect | Status |
 |---|---|---|---|
 | F1 | A model named through inheritance fails to build | build fails | reproduced |
-| F2 | A wrapper around such a model loses its `experiment` annotation | **wrong result, no error** | reproduced |
+| F2 | A wrapper around an inherited-name model loses its `experiment` annotation | **wrong result, no error** | reproduced |
 | F3 | `final` and non-replaceable classes can be redeclared | **wrong model, no error** | reproduced |
 | F4 | A redeclaration is not checked for class kind or `constrainedby` | **wrong model, no error** | reproduced |
 | F5 | `getModelInstance` of a builtin type never returns | hang | reproduced |
@@ -32,9 +32,9 @@ For now the defects are documented only here; no GitHub issues or upstream repor
 | F7 | Annotation queries do not return inherited annotations | missing information | reproduced |
 | F8 | `sample()` instants accumulate rounding error | **event one period late** | reproduced |
 | C1 | `-overrideFile` drops a last line without a newline | **wrong result, no error** | reproduced |
-| C2 | A comment line in `-overrideFile` aborts with a `(null)` message | misleading error | reproduced |
+| C2 | A `#` line in `-overrideFile` aborts with a `(null)` message | misleading error | reproduced |
 | C3 | A failed nonlinear system mid-run still ends "successfully" | failure reported as success | reproduced |
-| C4 | A run killed by `-alarm` leaves an unreadable `.mat` file | partial result lost | reproduced |
+| C4 | A run killed by `-alarm` leaves an unreadable result | partial result lost | reproduced |
 | P1 | Fixed-step solvers segfault | crash | reproduced |
 | P2 | `dassl` ignores the output interval | wrong output grid | reproduced |
 | P3 | The `-A` time limit has no effect | no timeout | reproduced |
@@ -44,7 +44,7 @@ For now the defects are documented only here; no GitHub issues or upstream repor
 | P7 | A failed initialization still writes a result row | misleading output | reproduced |
 | E1 | Cpp FMU leaves an event indicator unwritten | **nondeterministic results** | reproduced |
 | E2 | Cpp FMU time events do not fire | **wrong result, no error** | reproduced |
-| E3 | FMU with `sample()` events fails in CVODE ("tout too close") | run fails | reproduced (ME) |
+| E3 | FMU with `sample()` events fails in CVODE ("tout too close") | run fails | reproduced (Model Exchange); recorded (Co-Simulation) |
 | E4 | FMU export cannot link a shared library without SONAME | export fails | recorded |
 | E5 | FMU export omits a resource named by a `String` parameter | fails after moving the FMU | recorded |
 | I1–I5 | Defects of the FMU import wrapper | wrong results or errors | recorded |
@@ -89,7 +89,7 @@ getErrorString();    // Internal error createModelInfo failed
 
 `buildModelFMU(P.B.M)` fails the same way, and `existClass(P.B.M)` returns `false`. `P.A.M` builds.
 
-**mtools:** a plain build raises `TranslationError`. **Workaround:** use the declaring name, `P.A.M`, which is only equivalent if `B` modifies nothing.
+**mtools:** retries a failed build of such a name as a wrapper of the model with no redeclarations ([the OMC backend](omc-backend.md), [ADR 0004](adr/0004-compositions-in-the-build-pipeline.md)), so the failure shows only in a raw `omc` run. A model that *extends* the inherited name is not covered (see F2).
 
 ### F2. A wrapper around an inherited-name model loses the `experiment` annotation
 
@@ -101,7 +101,7 @@ getSimulationOptions(W);   // (0.0, 1.0, ...) although P.A.M says StopTime = 2
 
 `W_init.xml` also has `stopTime = "1"`.
 
-**mtools:** composed builds (`build.class_choices`) are such wrappers. Before the fixes in PR #139, a composed build of `B.M` runs with the default stop time, interval and solver, with no warning: with `StopTime = 2, Interval = 0.5` and `s = "euler"`, it ran from 0 to 1 s with 502 rows instead of 6, using `dassl`. PR #139 restores the solver but not the time range or interval, and documents that limit. **Workaround:** name the model by its declaring package, or set every run setting explicitly.
+**mtools:** wrappers built for inherited names and composed builds (`build.class_choices`) copy the model's `experiment`, solver and compiler options into the wrapper, so `B.M` runs with the values of `A.M`. A model that extends an inherited-name model (`model Y extends B.M`) still runs with OMC's defaults, with no warning ([the OMC backend](omc-backend.md)). Before #139 a composed build of `B.M` with `StopTime = 2, Interval = 0.5` and `s = "euler"` ran from 0 to 1 s with 502 rows instead of 6, using `dassl`. **Workaround:** name the model by its declaring package, or set every run setting explicitly.
 
 ### F3. `final` and non-replaceable classes can be redeclared
 
@@ -116,7 +116,7 @@ instantiateModel(V);   // c is a Two, no error
 
 A non-replaceable *component* is rejected correctly. More cases are in `docs/research/2026-12-12-omc-redeclare-wrapper.md` (branch `research/omc-redeclare-wrapper`).
 
-**mtools:** ADR 0005 decides that mtools checks these itself (#134).
+**mtools:** [ADR 0005](adr/0005-class-choices-checked-in-the-inspection.md) decides that mtools checks these itself (#134).
 
 ### F4. A redeclaration is not checked for class kind or `constrainedby`
 
@@ -152,9 +152,9 @@ In `Base_init.xml`, `p` has `isValueChangeable = "false"`; in `Derived_init.xml`
 
 ### F7. Annotation queries do not return inherited annotations
 
-For `model Derived extends P.A.M; end Derived;`, `getAnnotationModifierNames(Derived, "__OpenModelica_simulationFlags")` is empty, although the binary OMC builds for `Derived` runs with euler.
+For `model Derived extends P.A.M; end Derived;`, `getAnnotationModifierValue(Derived, "__OpenModelica_simulationFlags", "s")` returns an empty string (`"euler"` for `P.A.M`), although the binary OMC builds for `Derived` runs with euler.
 
-**mtools:** this has a visible effect. mtools reads the solver with such a query and passes it explicitly, so a model that only *inherits* `__OpenModelica_simulationFlags(s = "euler")` runs with `dassl`, in plain and in composed builds (reproduced, also with the solver fix in PR #139). **Workaround:** set `settings.solver`.
+**mtools:** this has a visible effect. mtools reads the solver with such a query and passes it explicitly, so a model that only *inherits* `__OpenModelica_simulationFlags(s = "euler")` runs with `dassl`, in plain and in composed builds (reproduced for a plain build on `main`). **Workaround:** set `settings.solver`.
 
 ### F8. `sample()` instants accumulate rounding error
 
@@ -166,7 +166,7 @@ With `when sample(0, 0.1)`, the first instant at which `time >= 1.0` holds is `1
 - `r := getModelInstance(X);` for a missing class or a missing base class aborts the whole `.mos` script with exit code 1. `print(getModelInstance(X));` prints an empty string and goes on (reproduced).
 - A script exits 0 when `loadFile` or `buildModel` fails, so the script must test the result itself (reproduced).
 - `_init.xml` lists an enumeration parameter as `Integer`, without the type name (reproduced).
-- The claim that printing a concatenation with `getErrorString()` prints nothing after a failed `buildModel` did **not** reproduce; only a second read of the error string is empty. The comment in `script.py` was corrected in #142.
+- Printing a concatenation that calls `getErrorString()` after a failed `buildModel` prints the error for a front-end failure (`x = y` with `y` undefined), but prints nothing for an internal failure such as F1. Reading the string once into a variable works in both cases (reproduced). #142 rewrote the comment in `script.py` as a style choice.
 
 ## 2. C runtime
 
@@ -174,7 +174,7 @@ With `when sample(0, 0.1)`, the first instant at which `time >= 1.0` holds is `1
 
 `printf 'a=5\nb=7' > o.txt; ./M -overrideFile=o.txt` applies `a` and silently keeps the old `b`.
 
-### C2. Comment lines in `-overrideFile`
+### C2. A `#` line in `-overrideFile`
 
 A line starting with `#` aborts the run with `Invalid format for value of override flag: (null)`. Lines starting with `/` are skipped (recorded).
 
@@ -198,7 +198,7 @@ After `./M -alarm=1` the process dies by SIGALRM. The `.mat` file is large, but 
 
 ## 3. Cpp runtime
 
-Differences from the C runtime that are not defects are listed in [the OMC backend](omc-backend.md#targets) and discussion #111.
+[The OMC backend](omc-backend.md#targets) and discussion #111 list the user-visible differences from the C runtime, some of which are defects.
 
 | ID | Reproduction | Observed | mtools |
 |---|---|---|---|
@@ -222,8 +222,10 @@ Which division-by-zero and singular-system cases fail on Cpp, and which exit 0 s
 model Decay
   Real x(start = 1, fixed = true);
   Integer count(start = 0);
+  Boolean positive;
 equation
   der(x) = -x;
+  positive = x > 0.5;
   when sample(0.25, 0.25) then count = pre(count) + 1; end when;
 end Decay;
 ```
