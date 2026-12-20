@@ -1,0 +1,2 @@
+a.c.onlyC2=9
+a.c.filter.gain=3
