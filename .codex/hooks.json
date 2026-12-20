@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [{"type": "command", "command": "f=\"$(git rev-parse --show-toplevel)/.claude/skills-src/hooks/review-gate.py\"; [ ! -f \"$f\" ] || python3 \"$f\""}]
+      },
+      {
+        "matcher": "spawn_agent|collaboration.spawn_agent|mcp__.*__(delegate_task|t3_thread_launch|create_threads)",
+        "hooks": [{"type": "command", "command": "f=\"$(git rev-parse --show-toplevel)/.claude/skills-src/hooks/codex-dispatch.py\"; [ ! -f \"$f\" ] || python3 \"$f\""}]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [{"type": "command", "command": "f=\"$(git rev-parse --show-toplevel)/.claude/skills-src/hooks/prompt-route.py\"; if [ -f \"$f\" ]; then python3 \"$f\"; else echo '{\"systemMessage\": \"The skills submodule is missing; skill hooks are off. Run: git submodule update --init\"}'; fi"}]
+      }
+    ]
+  }
+}
