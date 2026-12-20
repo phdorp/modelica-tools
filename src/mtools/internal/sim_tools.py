@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import hydra_zen
 import pandas
@@ -65,11 +65,23 @@ def simulate_run(config: session_config.SimulationRun | DictConfig) -> dict[str,
         return {build_config.model_name: built.simulate(settings)}
 
 
+def _option_paths(node: Any) -> Mapping[Any, Any]:
+    """Return the slot paths of an option node, empty when it is neither node shape."""
+    if not isinstance(node, Mapping):
+        return {}
+    build_node = node.get("build")
+    if not isinstance(build_node, Mapping):
+        return node  # plain option; a plain slot may even have the path ``build``
+    choices = build_node.get("class_choices")
+    return choices if isinstance(choices, Mapping) else {}
+
+
 def _slot_groups() -> dict[str, str]:
     """Map each slot path to its Hydra group, from the ``build/slot`` groups of Hydra's config store.
 
-    Each option of a slot group is a node ``{<path>: <class>}``, so a group's path is the key of
-    any of its options. A path that two groups set is left out: the hint can't know which is
+    Each option of a slot group is a node ``{<path>: <class>}``, or, for an option with
+    parameters, ``{"build": {"class_choices": {<path>: <class>}}, ...}``, so a group's path is the
+    key of any of its options. A path that two groups set is left out: the hint can't know which is
     meant. Empty without an active store or without slots; entries that aren't groups or options
     are skipped.
     """
@@ -83,11 +95,11 @@ def _slot_groups() -> dict[str, str]:
         if not isinstance(options, dict):
             continue
         for option in options.values():
-            node = getattr(option, "node", None)
-            if isinstance(node, Mapping) and node:
-                for path in node:
-                    if groups.setdefault(str(path), option.group) != option.group:
-                        ambiguous.add(str(path))
+            paths = _option_paths(getattr(option, "node", None))
+            for path in paths:
+                if groups.setdefault(str(path), option.group) != option.group:
+                    ambiguous.add(str(path))
+            if paths:
                 break
     return {path: group for path, group in groups.items() if path not in ambiguous}
 

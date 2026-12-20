@@ -116,7 +116,7 @@ A slot is a place in the model where one of several classes can be plugged in, f
 registry.register_slot("guidance", {"pn": "Lib.PN", "pp": "Lib.PP"}, default="pn")  # "build/slot/guidance"
 ```
 
-- `path` is the slot's dotted path in the model. Selecting an option sets `build.class_choices[path]` to its class name, so a slot is an ordinary group whose options fill that one entry.
+- `path` is the slot's dotted path in the model. Selecting an option sets `build.class_choices[path]` to its class name, so a slot is an ordinary group. `options` maps an option name to a class name or to a `SlotOption` (see [Slot options with parameters](#slot-options-with-parameters)); a class name `"Lib.PN"` is `SlotOption("Lib.PN")`.
 - `name` defaults to the lower-cased last segment of `path`; an explicit `name` is used verbatim, so `name="Law"` and a slot `law` are distinct groups. It must be a Hydra group name (letters, digits and underscores, not starting with a digit); otherwise pass one as `name=`. `register_slot` raises a `ValueError`, and registers nothing, for an empty `path`, empty `options`, a name that is not a group name, a name that is already registered (also as a package group), or a `default` that is not one of the options.
 - Every slot is in the defaults list of a run config, `null` when it has no `default`. The defaults lists are built in `build_run_config`, so register slots before creating run configs: a run config created earlier has no `build/slot/<name>` default, and `build/slot/<name>=opt` fails with "No match in the defaults list".
 
@@ -138,7 +138,51 @@ uv run python -m my_simulation '++build.class_choices={guidance:Lib.PN}'
 
 Two dict sweeps of `build.class_choices` in one multirun collapse into one dimension, because Hydra cannot tell them apart. Register the slots to sweep several of them.
 
-When several models share a registry, register a slot without a `default`. A slot default reaches every run config, including one from `create_fmu_run`, and so a run config whose model has no such slot. Drop it there with `selections={"build/slot/<name>": None}`.
+When several models share a registry, register a slot without a `default`. A slot default reaches every run config, including one from `create_fmu_run`, and so a run config whose model has no such slot. Drop it there with `selections={"build/slot/<name>": None}`. When the default option has parameters, they reach those run configs too; dropping the slot drops them, except any default values the parameter dataclass itself declares (see the `~build/slot/vehicle` note below).
+
+### Slot options with parameters
+
+A class may have parameters the parameter dataclass does not declare. `SlotOption(class_name, parameters)` carries a dataclass instance with them:
+
+```python
+from dataclasses import dataclass
+
+from mtools.hydra_registry import SlotOption
+
+@dataclass
+class LagParams:
+    tau: float = 1.0
+
+registry.register_slot("vehicle", {"kin": "Lib.Kin", "lag": SlotOption("Lib.Lag", LagParams())}, default="lag")
+```
+
+- Selecting `lag` fills `build.class_choices["vehicle"]` and `settings.parameters.vehicle`. The parameters are typed and override without `++`: `settings.parameters.vehicle.tau=2.0`. A wrong type or an unknown key fails at composition.
+- `~build/slot/vehicle` drops the class choice and the parameters. With a default such as `KinParams` below, the default values stay in place. A raw `++build.class_choices` choice carries no parameters; its parameters still need `++`.
+- Slot options merge after `settings/parameters`, parents before nested slots, so the parameters of a nested slot's option land inside its parent option's. An experiment that overrides `settings/parameters` keeps them.
+- `parameters` must be a dataclass instance or `None`; otherwise `register_slot` raises a `ValueError` and registers nothing.
+
+The parameter dataclass must declare the slot's field typed `Any`, defaulting to `{}` or to the parameters of the model's own class, which each option's dataclass then subclasses:
+
+```python
+from dataclasses import dataclass, field
+from typing import Any
+
+@dataclass
+class KinParams:  # the parameters of the model's own class
+    speed: float = 1.0
+
+@dataclass
+class Params:
+    vehicle: Any = field(default_factory=dict)  # or field(default_factory=KinParams)
+
+@dataclass
+class LagParams(KinParams):  # subclass of KinParams only when that is the default
+    tau: float = 1.0
+```
+
+With the default `KinParams`, an option whose dataclass does not subclass it fails when the config is composed: `Merge error: LagParams is not a subclass of KinParams`.
+
+Without the field, `activated()` and `add_to_hydra_store()` raise a `ValueError` naming the slot group, the option and `settings.parameters.<path>`; register a `settings/parameters` group with the field when the registry has none. These dataclasses can declare it: an option of `settings/parameters`, the `parameters` of an option of `settings`, the `parameters` of a registered run config's `settings`, an override of `settings/parameters` in an experiment, and, for a nested slot, a parent slot option's parameters. The check looks at these sources only and does not compose anything, so an experiment's override can make it pass while composing the base run config, which lacks the field, still fails.
 
 ## Experiments
 

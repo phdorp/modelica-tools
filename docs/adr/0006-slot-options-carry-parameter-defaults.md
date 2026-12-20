@@ -23,3 +23,4 @@ We will let a slot option carry a parameter dataclass instance next to its class
 ## Links
 
 Extends ADR-0003
+Implemented by #136
