@@ -74,7 +74,7 @@ The note answers six points:
 
 ### The seam that exists today (`main`, pydelica)
 
-> Update 2026-12-21: this table describes `a80e92b`. [#68](https://github.com/phdorp/modelica-tools/pull/68) replaced the pydelica session, so the `file:line` citations no longer match. [#110](https://github.com/phdorp/modelica-tools/pull/110) built both rows marked **Missing** for FMU runs: a run config selects an FMU through `create_fmu_run` (a given FMU) or `FmuExport` (an exported one) and `simulate_run` dispatches on it. See `docs/fmu-runs.md`. Cross-tool comparison is still not supported: a reference test pairs two FMU runs or two native runs (`docs/fmu-runs.md`, comparison section).
+> Update 2026-12-21: this table describes `a80e92b`. [#68](https://github.com/phdorp/modelica-tools/pull/68) replaced the pydelica session, so the `file:line` citations no longer match. [#110](https://github.com/phdorp/modelica-tools/pull/110) built the dispatch and run-config-type rows marked **Missing** for FMU runs: a run config selects an FMU through `create_fmu_run` (a given FMU) or `FmuExport` (an exported one) and `simulate_run` dispatches on it. See `docs/fmu-runs.md`. Cross-tool comparison is still not supported: a reference test pairs two FMU runs or two native runs (`docs/fmu-runs.md`, comparison section).
 
 | Step | Where | What it means for an FMU run |
 |---|---|---|
@@ -147,7 +147,7 @@ All `simulation.py` lines refer to [`src/fmpy/simulation.py` at v0.3.32](https:/
 | Platforms and remoting | One `py3-none-any` wheel. It ships CVODE for `x86_64-linux`, `x86_64-windows` and `aarch64-darwin` only (listed from the installed wheel), so there is **no CVODE for aarch64 Linux**. `simulate_fmu` refuses an FMU without a binary for the host unless remoting applies. `remote_platform='auto'` handles `win32` on `win64` (shared memory), `linux64` on Windows (WSL), and `win64` on Linux **only if `wine64` is installed** (TCP server run by Wine). Marked "experimental" | `simulation.py:678-679`, `:694-704`; [`util.py` L645-L710, L1004-L1049](https://github.com/CATIA-Systems/FMPy/blob/v0.3.32/src/fmpy/util.py#L645-L710) |
 | Licence | 2-Clause BSD (icons CC BY 4.0). Remoting binaries are BSD-2 | [`LICENSE.txt`](https://github.com/CATIA-Systems/FMPy/blob/v0.3.32/LICENSE.txt); `remoting/license.txt` |
 | Dependencies | `requires-python >=3.10`. Hard dependencies: `attrs, cmake>=4.0.3, jinja2, lark, lxml, msgpack, nbformat, numpy>=2.1.3`. The `cmake` wheel alone is 87 MB installed. `scipy` and `plotly` are only in extras. No conflict with mtools' `numpy~=2.4.6` / `pandas~=3.0.2` | [`pyproject.toml` L1-L16](https://github.com/CATIA-Systems/FMPy/blob/v0.3.32/pyproject.toml#L1-L16); PyPI JSON |
-| Maintenance | Releases 0.3.27 (2025-12-16) to 0.3.32 (2026-09-09), about every 1-3 months. Last push 2026-11-02. 170 open issues. Open regressions: [#882](https://github.com/CATIA-Systems/FMPy/issues/882) (CVode `CV_TOO_CLOSE` after time events since 0.3.30; **not reproduced here** with two OMC FMUs that have a state and time events) and [#863](https://github.com/CATIA-Systems/FMPy/issues/863) (Buildings FMU fails on 0.3.29, works on 0.3.21) | PyPI release list; GitHub API |
+| Maintenance | Releases 0.3.27 (2025-12-16) to 0.3.32 (2026-09-09), about every 1-3 months. Last push 2026-11-02. 170 open issues. Open regressions: [#882](https://github.com/CATIA-Systems/FMPy/issues/882) (CVode `CV_TOO_CLOSE` after time events since 0.3.30; **not reproduced here** with two OMC FMUs that have a state and time events; *update 2026-12-21: later reproduced with other sample times, see [2026-11-11-cvode-tout-too-close.md](2026-11-11-cvode-tout-too-close.md)*) and [#863](https://github.com/CATIA-Systems/FMPy/issues/863) (Buildings FMU fails on 0.3.29, works on 0.3.21) | PyPI release list; GitHub API |
 
 ## 3. Comparing results across tools
 
@@ -254,6 +254,7 @@ All `simulation.py` lines refer to [`src/fmpy/simulation.py` at v0.3.32](https:/
    - Signal map or subset, `rtol` / per-signal `atol`, time tolerance, stop-row and event-row handling, interpolation onto the reference grid.
    - Keep the exact mode as the default.
    - This needs a spec amendment, because subsets are out of scope today. It is required for any OMC-native vs FMPy pair.
+   - *Update 2026-12-21: partly built by [#110](https://github.com/phdorp/modelica-tools/pull/110): `rtol` and `interpolate` on the test class, `name_map` for renaming, and `variable_filter` to narrow columns. Comparing a native run against an FMU is still not supported (`docs/fmu-runs.md`).*
 4. **Interim, if the backend switch is far away: a standalone helper (option A).** `mtools.fmu.simulate(fmu_path, settings) -> DataFrame` with the same mapping as item 2, used in hand-written tests.
 5. **Not recommended now:**
    - OMSimulator Python: unsafe nightly binary download, AGPL/OSMC-PL, FMI 2.0 only in the 1.27.2 bundle.
@@ -261,7 +262,9 @@ All `simulation.py` lines refer to [`src/fmpy/simulation.py` at v0.3.32](https:/
    - fmi4c: no Python simulation loop.
    - FMPy Wine remoting for `win64` Simulink FMUs in CI.
 
-### Sketch of the smallest viable integration (not implemented; built differently in #110, see `docs/fmu-runs.md`)
+### Sketch of the smallest viable integration (not implemented)
+
+*(Update 2026-12-21: built differently in [#110](https://github.com/phdorp/modelica-tools/pull/110); see `docs/fmu-runs.md`.)*
 
 ```python
 # session_config.py (after the backend switch)
@@ -313,7 +316,7 @@ Tests:
 - Which Simulink FMUs will the user actually have: FMI version, ME or CS, fixed or variable step, `linux64` binary? This decides between a plain FMPy run on Linux, MATLAB Runtime on the runner, or a Windows runner (§5).
 - Should the FMU run be a new glossary term, and does an FMU count as a **build** for caching? There is nothing to cache except validation, so probably not.
 - What tolerance policy is acceptable for regression: a tube (OMC/csv-compare style) or interpolation plus `rtol`/`atol` with event windows? Who owns per-signal tolerances, the test class or the run config?
-- Will the backend's explicit `-stepSize` (backend spec `:179`) give exactly `start + n*interval` grids when `(stop-start)/interval` is not an integer? Today's `simulate()` rounded to 42 intervals (`Stair`). Not checked against the new backend, which does not exist yet.
+- Will the backend's explicit `-stepSize` (backend spec `:179`) give exactly `start + n*interval` grids when `(stop-start)/interval` is not an integer? Today's `simulate()` rounded to 42 intervals (`Stair`). Not checked against the new backend, which does not exist yet. (Update 2026-12-21: the backend exists since [#68](https://github.com/phdorp/modelica-tools/pull/68); this question was not re-checked for this note.)
 - Does FMPy issue #882 (CVode after time events) affect real Simulink FMUs? Not reproduced with OMC-exported FMUs here. (Later reproduced on OMC-exported FMUs with other sample times and traced to FMPy PR #870: [2026-11-11-cvode-tout-too-close.md](2026-11-11-cvode-tout-too-close.md). Real Simulink FMUs remain untested.)
 - Does running a fixed-step standalone Simulink FMU need any MathWorks licence or runtime? The MathWorks pages read here do not say.
 
@@ -364,5 +367,5 @@ Other measurements from the same run:
   | 0.55 (off the grid) | event rows at 0.55; `true` from 0.55 | extra communication point at 0.55, but `true` first at t=0.6 |
 
   FMPy also printed `Warning: missing input` for the four unspecified inputs.
-- **FMPy #882 check:** OMC-exported FMUs with a state and time events (`sample(0.5, 0.5)` and `sample(0.3000000001, 0.37)`) ran under ME CVode and ME Euler without error.
+- **FMPy #882 check:** OMC-exported FMUs with a state and time events (`sample(0.5, 0.5)` and `sample(0.3000000001, 0.37)`) ran under ME CVode and ME Euler without error. (Update 2026-12-21: other sample times do fail, see [2026-11-11-cvode-tout-too-close.md](2026-11-11-cvode-tout-too-close.md).)
 - **`buildModelFMU(VanDerPol, version="3.0")`:** `Error: Unknown FMU version 3.0. Only version 1.0 & 2.0 are supported.`
