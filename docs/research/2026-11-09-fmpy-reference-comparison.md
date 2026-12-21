@@ -1,6 +1,6 @@
 # FMPy as a simulator for reference-model comparison tests
 
-> Status (2026-12-21): written before Pydelica was replaced by the OMC backend ([#68](https://github.com/phdorp/modelica-tools/pull/68)) and before FMU runs landed ([#110](https://github.com/phdorp/modelica-tools/pull/110)). "Today", "not implemented", "missing", the `file:line` citations and the repo references (`a80e92b`) describe that older state; see `docs/omc-backend.md` and `docs/fmu-runs.md` for the current behaviour. The Simulink note named below as untracked is added by [#143](https://github.com/phdorp/modelica-tools/pull/143).
+> Status (2026-12-21): written before Pydelica was replaced by the OMC backend ([#68](https://github.com/phdorp/modelica-tools/pull/68)) and before FMU runs landed ([#110](https://github.com/phdorp/modelica-tools/pull/110)). Statements that #68 and #110 changed carry an "Update 2026-12-21" note; the repo references (`a80e92b`) describe the older state. See `docs/omc-backend.md` and `docs/fmu-runs.md` for the current behaviour. The Simulink note named below as untracked is added by [#143](https://github.com/phdorp/modelica-tools/pull/143).
 
 Date: 2026-11-09
 Sources: FMPy source at tag [`v0.3.32`](https://github.com/CATIA-Systems/FMPy/tree/v0.3.32) (commit `e42e288`), its `README.md`, `pyproject.toml`, `LICENSE.txt` and [PyPI metadata](https://pypi.org/project/FMPy/0.3.32/);
@@ -74,6 +74,8 @@ The note answers six points:
 
 ### The seam that exists today (`main`, pydelica)
 
+> Update 2026-12-21: this table describes `a80e92b`. [#68](https://github.com/phdorp/modelica-tools/pull/68) replaced the pydelica session, so the `file:line` citations no longer match. [#110](https://github.com/phdorp/modelica-tools/pull/110) built both rows marked **Missing** for FMU runs: a run config selects an FMU through `create_fmu_run` (a given FMU) or `FmuExport` (an exported one) and `simulate_run` dispatches on it. See `docs/fmu-runs.md`. Cross-tool comparison is still not supported: a reference test pairs two FMU runs or two native runs (`docs/fmu-runs.md`, comparison section).
+
 | Step | Where | What it means for an FMU run |
 |---|---|---|
 | Test bases simulate through one public call and index the result by the composed config's `model_name` | `src/mtools/testing.py:236-240` (candidate), `:292-296` (reference); sweeps `src/mtools/internal/testing.py:381-386`, `:416-421` | The bases need no change if `sim_tools.simulate` accepts an FMU run config and returns `{model_name: DataFrame}` |
@@ -87,7 +89,7 @@ The note answers six points:
 
 ### The seam the OMC backend spec will create
 
-`docs/specs/2026-11-08-omc-backend-spec.md` is `ready-for-agent`, so it is not implemented on `a80e92b`. It defines the seam an FMU run should plug into:
+`docs/specs/2026-11-08-omc-backend-spec.md` is `ready-for-agent`, so it is not implemented on `a80e92b` (implemented since by [#68](https://github.com/phdorp/modelica-tools/pull/68); see `docs/omc-backend.md`). It defines the seam an FMU run should plug into:
 
 - **Two-call backend:** `build(build_config) -> Build` and `Build.simulate(run_settings) -> DataFrame`. Configs are plain data. `simulate_run` validates, builds and runs outside `instantiate` (spec `:105-113`).
 - **Config shape:** `SimulationRun(build: Build, settings: RunSettings)`. `RunSettings` holds parameters, start/stop time, interval, tolerance, solver, variable filter and timeout. The override paths become `build.*` / `settings.*`, and the sweep prefix becomes `settings.parameters` (spec `:117-155`).
@@ -120,7 +122,7 @@ The note answers six points:
 |---|---|---|---|
 | **A. Standalone helper** | `mtools.fmu.simulate(fmu, settings) -> DataFrame` used by hand-written tests | No. Tests must compose, sweep and key results themselves, which is what the spec set out to remove (spec `:6-18`) | Cheap interim only |
 | **B. Reference-only source** | `reference_run_config` may be an FMU run config | Yes, but it needs exactly the same dispatch as C, because the bases call the same `sim_tools.simulate` for both sides | No cheaper than C |
-| **C. Second simulator behind the run seam** | An FMU run config accepted wherever a Modelica run config is: candidate or reference, single or sweep | Yes, unchanged bases | **Recommended**, after backend migration step 2 |
+| **C. Second simulator behind the run seam** | An FMU run config accepted wherever a Modelica run config is: candidate or reference, single or sweep | Yes, unchanged bases | **Recommended**, after backend migration step 2 (done: backend by #68, FMU run config by #110) |
 
 ## 2. FMPy 0.3.32 capabilities (primary sources)
 
@@ -230,7 +232,7 @@ All `simulation.py` lines refer to [`src/fmpy/simulation.py` at v0.3.32](https:/
   - Do not rely on `step_size` with ME `Euler`.
   - Pass `output=` explicitly (the default is outputs only, or at most 5 variables).
   - Map FMPy's bare `Exception`s to `mtools.errors`: an unknown start value → `ConfigError`, a failure → `SimulationError`.
-  - Pin FMPy (`~=0.3.32`) because of open CVode regressions (#882, #863).
+  - Pin FMPy (`~=0.3.32`) because of open CVode regressions (#882, #863). (`pyproject.toml` pins `fmpy~=0.3.32`; for #882 see [2026-11-11-cvode-tout-too-close.md](2026-11-11-cvode-tout-too-close.md).)
 - **CI.**
   - Linux x86_64 only (backend spec `:308`). FMPy's wheel has no CVODE for aarch64 Linux.
   - Test FMUs should be produced in CI by `buildModelFMU` (OMC is already installed). The alternative is vendoring small BSD-2 Reference FMUs instead of committing third-party binaries.
@@ -243,7 +245,7 @@ All `simulation.py` lines refer to [`src/fmpy/simulation.py` at v0.3.32](https:/
    - Export the Modelica candidate with `buildModelFMU(model, version="2.0", fmuType="me")` and run both FMUs through FMPy with identical `output_interval`, solver and tolerance.
    - This gives strict, eps-level comparisons today with no change to the comparison semantics (measured bit-identical on VanDerPol).
    - Pair it with one OMC-native-vs-FMU check at a loose tolerance, to catch export differences.
-2. **Add an FMU run config behind the run seam, after backend migration step 2.**
+2. **Add an FMU run config behind the run seam, after backend migration step 2.** *(Done: [#68](https://github.com/phdorp/modelica-tools/pull/68), then [#110](https://github.com/phdorp/modelica-tools/pull/110); the names below are this note's sketch, the built ones are in `docs/fmu-runs.md`.)*
    - Add an `FmuBuild` (FMU path, `fmi_type`, optional output names) as an alternative to `Build` in `SimulationRun.build`.
    - `simulate_run` dispatches on it to a small internal `_fmu.run(build, settings) -> DataFrame` built on `fmpy.simulate_fmu`.
    - This gives option C: candidate or reference, single or sweep, with no change to `mtools.testing`'s fetch code.
@@ -259,7 +261,7 @@ All `simulation.py` lines refer to [`src/fmpy/simulation.py` at v0.3.32](https:/
    - fmi4c: no Python simulation loop.
    - FMPy Wine remoting for `win64` Simulink FMUs in CI.
 
-### Sketch of the smallest viable integration (not implemented)
+### Sketch of the smallest viable integration (not implemented; built differently in #110, see `docs/fmu-runs.md`)
 
 ```python
 # session_config.py (after the backend switch)
@@ -312,7 +314,7 @@ Tests:
 - Should the FMU run be a new glossary term, and does an FMU count as a **build** for caching? There is nothing to cache except validation, so probably not.
 - What tolerance policy is acceptable for regression: a tube (OMC/csv-compare style) or interpolation plus `rtol`/`atol` with event windows? Who owns per-signal tolerances, the test class or the run config?
 - Will the backend's explicit `-stepSize` (backend spec `:179`) give exactly `start + n*interval` grids when `(stop-start)/interval` is not an integer? Today's `simulate()` rounded to 42 intervals (`Stair`). Not checked against the new backend, which does not exist yet.
-- Does FMPy issue #882 (CVode after time events) affect real Simulink FMUs? Not reproduced with OMC-exported FMUs here.
+- Does FMPy issue #882 (CVode after time events) affect real Simulink FMUs? Not reproduced with OMC-exported FMUs here. (Later reproduced on OMC-exported FMUs with other sample times and traced to FMPy PR #870: [2026-11-11-cvode-tout-too-close.md](2026-11-11-cvode-tout-too-close.md). Real Simulink FMUs remain untested.)
 - Does running a fixed-step standalone Simulink FMU need any MathWorks licence or runtime? The MathWorks pages read here do not say.
 
 ## Reproduction
