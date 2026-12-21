@@ -204,11 +204,14 @@ After `./M -alarm=1` the process dies by SIGALRM. The `.mat` file is large, but 
 |---|---|---|---|
 | P1 | `./M.sh -I euler` (also `rk12`, `peer`, `RTEuler`) | exit 139 (SIGSEGV) | rejects every solver but `dassl`, `cvode`, `ida` |
 | P2 | `./M.sh -H 0.1 -I dassl` | every internal step is written (from `1e-24`), not the 0.1 grid | logs a warning |
-| P3 | `./M.sh -I ida -A 1` on a long run | still running after 60 s | enforces `settings.timeout` itself |
+| P3 | `./M.sh -I dassl -A 1` (also `cvode`) on a long run | still running after 25 s (`cvode`) and 40 s (`dassl`), until killed from outside | enforces `settings.timeout` itself |
+| P3 | `./M.sh -I ida -A 1` on the same run | runs to its end after 19 s, exit 0 | same |
 | P4 | `assert(x < 1, "...", AssertionLevel.warning)` | exit 0, no output at all | cannot recover the warning |
 | P5 | `x + a*y = 1; a*x + y = 0;` with `a` reaching 1 | exit 0, no message | documented limitation |
 | P6 | `-P csv` | `0.1234567891234` is written as `0.123457` | reads `.mat` |
 | P7 | `x*exp(x) = -1 - time` | exit 1, but the result has one row with `-nan` | raises `SimulationError` with a partial result |
+
+The C runtime does enforce its time limit: `./M -alarm=1` on the same run ends after 1 s with SIGALRM (see C4).
 
 Further quirks: an unknown command-line flag only warns and exits 0 (reproduced); `_init.xml` has no `DefaultExperiment`, so the experiment settings exist only in `M.sh` (reproduced); events are reported about 1e-6 s late (recorded, #52).
 

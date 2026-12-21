@@ -236,7 +236,7 @@ I ran the OpenModelica-side checks with:
 - [Reference FMUs](https://github.com/modelica/Reference-FMUs) v0.0.42 and v0.0.29 (BSD-2-Clause, per `LICENSE.txt`)
 - one plain Modelica model
 
-All downloads were kept outside the repo under `/tmp/fmu-repro/download-*`.
+All downloads were kept outside the repo under `/tmp/fmu-repro/download-*`. The harness under `/tmp/fmu-repro` was not kept, so the commands below record the method but cannot be re-run from this repository.
 
 | Check | Command (in `/tmp/fmu-repro/work/...`) | Result |
 |---|---|---|
