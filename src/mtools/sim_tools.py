@@ -23,6 +23,9 @@ class SweepResult:
     config: DictConfig
     #: Simulation solutions for this sweep point.
     solutions: dict[str, pandas.DataFrame]
+    #: Hydra group choices of this sweep point, e.g. ``{"build/slot/c": "one"}``.
+    #: Hydra's own ``hydra/`` groups are left out.
+    choices: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 @overload
@@ -89,7 +92,7 @@ def simulate(
         # A multirun job always carries its composed config; hydra-zen types it
         # as optional because single-run returns may omit it.
         assert job.cfg is not None
-        results.append(SweepResult(config=job.cfg, solutions=job.return_value))
+        results.append(SweepResult(config=job.cfg, solutions=job.return_value, choices=_internal.job_choices(job)))
     return results
 
 

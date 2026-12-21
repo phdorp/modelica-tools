@@ -15,7 +15,7 @@ import hydra_zen
 import pandas
 from hydra.core.config_store import ConfigStore
 from hydra.core.utils import JobReturn
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 import mtools.internal.fmu.runner as fmu_runner
 import mtools.internal.hydra_state as hydra_state
@@ -120,6 +120,21 @@ def build_multirun_overrides(overrides: list[str], sweep_dir: str | Path | None)
         full_overrides.append(f"hydra.sweep.dir={sweep_dir}")
     full_overrides.append("hydra.job.chdir=False")
     return full_overrides
+
+
+def job_choices(job: JobReturn) -> dict[str, str]:
+    """Return the Hydra group choices of a multirun job, without Hydra's own ``hydra/`` groups.
+
+    Args:
+        job: A job returned by :func:`launch_sweep`.
+
+    Returns:
+        Map from config group (e.g. ``build/slot/c``) to the chosen option name.
+    """
+    assert job.hydra_cfg is not None
+    choices = OmegaConf.to_container(job.hydra_cfg.hydra.runtime.choices)
+    assert isinstance(choices, dict)
+    return {str(k): v for k, v in choices.items() if isinstance(v, str) and not str(k).startswith("hydra/")}
 
 
 def launch_sweep(

@@ -45,6 +45,20 @@ reference) and read the selected model name from the composed config; sweeps
 use ``registry.get_experiment_run_config(name)`` (and the
 ``run_config=reference_run_config`` overload) as multirun base and read each
 job's model name from its composed config.
+
+Sweeps vary ``sweep_slots`` (slot group name to option names, each swept as
+``build/slot/<name>=a,b``) and ``sweep_params`` (optional, but a sweep needs
+at least one of the two). Result keys list the slot option names in
+``sweep_slots`` order, then the parameter values. Jobs are matched to options
+by their ``SweepResult.choices``, so two options that fill the same class stay
+distinct::
+
+    class TestGuidance(ExperimentSweep):
+        name = "turn_left"
+        sweep_slots = {"guidance": ["pn", "pp"]}
+        sweep_params = {"phi": [0.1, 0.2]}
+
+    # results keys: ("pn", 0.1), ("pn", 0.2), ("pp", 0.1), ("pp", 0.2)
 """
 
 from __future__ import annotations
@@ -353,11 +367,21 @@ class ExperimentSweepT(ExperimentBase, Generic[NameType, SweepResultType]):
 
     Subclasses set ``name`` to a single experiment name (via
     :data:`ExperimentSweep`) or a list of names (via
-    :data:`ExperimentSweeps`) plus ``sweep_params`` mapping each swept
-    parameter name to its values; after the class-scoped ``run_sweep``
-    fixture runs, ``results`` maps each cartesian-product tuple (in
-    ``sweep_params`` insertion order) to its solution table (single name)
-    or each name to such a mapping.
+    :data:`ExperimentSweeps`), plus ``sweep_slots`` and/or ``sweep_params``
+    (at least one is required; a sweep with neither raises ``ValueError``).
+    After the class-scoped ``run_sweep`` fixture runs, ``results`` maps each
+    cartesian-product tuple to its solution table (single name) or each name
+    to such a mapping. Each tuple lists the ``sweep_slots`` option names in
+    ``sweep_slots`` order, then the ``sweep_params`` values in insertion
+    order::
+
+        class TestGuidance(ExperimentSweep):
+            name = "turn_left"
+            sweep_slots = {"guidance": ["pn", "pp"]}
+            sweep_params = {"phi": [0.1, 0.2]}
+
+        # results keys: ("pn", 0.1), ("pn", 0.2), ("pp", 0.1), ("pp", 0.2)
+        # with only sweep_slots, the keys are ("pn",), ("pp",)
     """
 
     #: Hydra package prefix of swept parameters, i.e. overrides are
@@ -371,7 +395,12 @@ class ExperimentSweepT(ExperimentBase, Generic[NameType, SweepResultType]):
     #: or ``tuple``/``list`` — mapped positionally onto the target's field
     #: names for mapping targets (e.g. ``(px, py, theta)`` for ``state_0``),
     #: serialized as a list container otherwise.
-    sweep_params: ClassVar[dict[str, list[SweepValue]]]
+    sweep_params: ClassVar[dict[str, list[SweepValue]]] = {}
+    #: Swept slot names mapped to the option names swept over; each becomes
+    #: a ``build/slot/<name>=a,b`` override and its option names lead the
+    #: result keys, ahead of the ``sweep_params`` values. Set this, or
+    #: ``sweep_params``, or both.
+    sweep_slots: ClassVar[dict[str, list[str]]] = {}
 
     #: Experiment name(s) to sweep.
     name: NameType
@@ -401,22 +430,31 @@ class ExperimentSweepT(ExperimentBase, Generic[NameType, SweepResultType]):
                 ``None`` uses the registry's default.
 
         Returns:
-            Mapping of cartesian-product tuple (in ``sweep_params``
-            insertion order) to solution table. Each table is attributed
+            Mapping of cartesian-product tuple (``sweep_slots`` option names,
+            then ``sweep_params`` values, each in insertion order) to solution table. Each table is attributed
             via its own job's composed config, so Hydra launch order does
             not affect the mapping.
 
         Raises:
             AssertionError: If the number of sweep results differs from
                 the cartesian-product size.
-            ValueError: If distinct sweep values freeze to the same result
+            ValueError: If neither ``sweep_slots`` nor ``sweep_params`` is
+                set; if a slot has no options or repeats one; if a job did
+                not choose one of a slot's swept options; if distinct sweep values freeze to the same result
                 key (e.g. ``True`` vs ``1``, or ``1`` vs ``1.0``, which
                 compare equal as dict keys); if normalized sweep values
                 are ambiguous; if a job's composed config matches no
                 swept combination or matches twice; or if a job's composed
                 config lacks ``build.model_name``.
         """
-        plan = _internal._SweepPlan(cls.sweep_params, cls.sweep_param_prefix, name, registry, run_config=run_config)
+        plan = _internal._SweepPlan(
+            cls.sweep_params,
+            cls.sweep_param_prefix,
+            name,
+            registry,
+            run_config=run_config,
+            sweep_slots=cls.sweep_slots,
+        )
         sweep_results = plan.launch(registry, tmp_path_factory)
         assert len(sweep_results) == len(plan.combos), (
             f"expected {len(plan.combos)} sweep results, got {len(sweep_results)}"

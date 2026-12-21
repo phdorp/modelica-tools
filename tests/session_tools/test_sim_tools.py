@@ -22,6 +22,7 @@ def test_simulate_multirun_fans_out_over_phi(tmp_path, monkeypatch):
         def __init__(self, phi):
             self.cfg = {"settings": {"parameters": {"phi": phi}}}
             self.return_value = {"model": pd.DataFrame({"phi": [phi]})}
+            self.hydra_cfg = OmegaConf.create({"hydra": {"runtime": {"choices": {}}}})
 
     def fake_launch(run_cfg, task, overrides, multirun, version_base):
         captured["overrides"] = list(overrides)

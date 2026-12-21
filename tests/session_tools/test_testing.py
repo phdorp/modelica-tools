@@ -1161,3 +1161,200 @@ class TestPickResult:
     def test_unknown_model_name_names_it_and_the_keys_found(self):
         with pytest.raises(AssertionError, match=r"no result for .*'x'.*\['a', 'b'\]"):
             internal_testing.pick_result({"a": pd.DataFrame(), "b": pd.DataFrame()}, "x")
+
+
+class _SlotJob:
+    """Test double for ``SweepResult`` carrying Hydra ``choices``."""
+
+    def __init__(self, config, solutions, choices=None):
+        self.config = config
+        self.solutions = solutions
+        if choices is not None:
+            self.choices = choices
+
+
+def _slot_job(tag, option=None, phi=None, extra_choices=None, class_choices=None):
+    """Build a job tagged ``tag`` that chose ``option`` for the guidance slot."""
+    build: dict = {"model_name": "my.Model"}
+    if class_choices is not None:
+        build["class_choices"] = class_choices
+    settings = {"parameters": {"phi": phi}} if phi is not None else {"parameters": {}}
+    choices = {} if option is None else {"build/slot/guidance": option}
+    choices.update(extra_choices or {})
+    return _SlotJob({"build": build, "settings": settings}, {"my.Model": _frame(tag)}, choices)
+
+
+def _capture_slot_sweep(monkeypatch, make_jobs):
+    """Patch ``sim_tools.simulate`` to record overrides and return ``make_jobs()``."""
+    captured: dict = {"overrides": []}
+
+    def fake_simulate(config, *, overrides, multirun, sweep_dir, registry):
+        captured["overrides"].append(overrides)
+        return make_jobs()
+
+    monkeypatch.setattr(sim_tools, "simulate", fake_simulate)
+    return captured
+
+
+def test_slot_sweep_overrides_and_keys_follow_sweep_slots_then_params(monkeypatch, tmp_path_factory):
+    """Overrides list slots before params; keys hold option names, then parameter values."""
+    captured = _capture_slot_sweep(
+        monkeypatch,
+        lambda: [_slot_job(f"{o}{phi}", o, phi) for o in ("pp", "pn") for phi in (0.2, 0.1)],
+    )
+
+    class T(testing.ExperimentSweep):
+        name = "turn_left"
+        sweep_slots = {"guidance": ["pn", "pp"]}
+        sweep_params = {"phi": [0.1, 0.2]}
+
+    T.fetch_sweep(FakeRegistry(runs={"turn_left": _run_config("my.Model")}), tmp_path_factory)
+
+    assert captured["overrides"] == [
+        ["experiment=turn_left", "build/slot/guidance=pn,pp", "settings.parameters.phi=0.1,0.2"]
+    ]
+    assert set(T.results) == {("pn", 0.1), ("pn", 0.2), ("pp", 0.1), ("pp", 0.2)}
+    for (option, phi), table in T.results.items():
+        assert table["tag"].iloc[0] == f"{option}{phi}"
+
+
+def test_slot_only_sweep_has_option_name_keys(monkeypatch, tmp_path_factory):
+    captured = _capture_slot_sweep(monkeypatch, lambda: [_slot_job("a", "pn"), _slot_job("b", "pp")])
+
+    class T(testing.ExperimentSweep):
+        name = "turn_left"
+        sweep_slots = {"guidance": ["pn", "pp"]}
+
+    T.fetch_sweep(FakeRegistry(runs={"turn_left": _run_config("my.Model")}), tmp_path_factory)
+
+    assert captured["overrides"] == [["experiment=turn_left", "build/slot/guidance=pn,pp"]]
+    assert set(T.results) == {("pn",), ("pp",)}
+
+
+def test_slot_keys_follow_sweep_slots_order_with_two_slots(monkeypatch, tmp_path_factory):
+    def jobs():
+        out = []
+        for g in ("pn", "pp"):
+            for law in ("a", "b"):
+                job = _slot_job(f"{g}{law}")
+                job.choices = {"build/slot/law": law, "build/slot/guidance": g}
+                out.append(job)
+        return out
+
+    captured = _capture_slot_sweep(monkeypatch, jobs)
+
+    class T(testing.ExperimentSweep):
+        name = "turn_left"
+        sweep_slots = {"guidance": ["pn", "pp"], "law": ["a", "b"]}
+
+    T.fetch_sweep(FakeRegistry(runs={"turn_left": _run_config("my.Model")}), tmp_path_factory)
+
+    assert captured["overrides"] == [
+        ["experiment=turn_left", "build/slot/guidance=pn,pp", "build/slot/law=a,b"]
+    ]
+    assert set(T.results) == {("pn", "a"), ("pn", "b"), ("pp", "a"), ("pp", "b")}
+    assert T.results[("pp", "b")]["tag"].iloc[0] == "ppb"
+
+
+def test_jobs_are_matched_by_choices_not_by_class(monkeypatch, tmp_path_factory):
+    same_classes = {"guidance": "my.Guidance"}
+    _capture_slot_sweep(
+        monkeypatch,
+        lambda: [
+            _slot_job("pp", "pp", class_choices=same_classes),
+            _slot_job("pn", "pn", class_choices=same_classes),
+        ],
+    )
+
+    class T(testing.ExperimentSweep):
+        name = "turn_left"
+        sweep_slots = {"guidance": ["pn", "pp"]}
+
+    T.fetch_sweep(FakeRegistry(runs={"turn_left": _run_config("my.Model")}), tmp_path_factory)
+
+    assert T.results[("pn",)]["tag"].iloc[0] == "pn"
+    assert T.results[("pp",)]["tag"].iloc[0] == "pp"
+
+
+def test_a_sweep_with_neither_slots_nor_params_raises(monkeypatch, tmp_path_factory):
+    _capture_slot_sweep(monkeypatch, lambda: [])
+
+    class T(testing.ExperimentSweep):
+        name = "turn_left"
+
+    with pytest.raises(ValueError, match="sweep_slots"):
+        T.fetch_sweep(FakeRegistry(runs={"turn_left": _run_config("my.Model")}), tmp_path_factory)
+
+
+@pytest.mark.parametrize("options", [[], ["pn", "pn"]])
+def test_a_slot_without_options_or_with_a_repeated_option_raises(monkeypatch, tmp_path_factory, options):
+    _capture_slot_sweep(monkeypatch, lambda: [])
+
+    class T(testing.ExperimentSweep):
+        name = "turn_left"
+        sweep_slots = {"guidance": options}
+
+    with pytest.raises(ValueError, match="'guidance'"):
+        T.fetch_sweep(FakeRegistry(runs={"turn_left": _run_config("my.Model")}), tmp_path_factory)
+
+
+@pytest.mark.parametrize("option", [None, "zz"])
+def test_a_job_without_the_swept_slot_choice_raises(monkeypatch, tmp_path_factory, option):
+    _capture_slot_sweep(monkeypatch, lambda: [_slot_job("a", option), _slot_job("b", "pp")])
+
+    class T(testing.ExperimentSweep):
+        name = "turn_left"
+        sweep_slots = {"guidance": ["pn", "pp"]}
+
+    with pytest.raises(ValueError, match="build/slot/guidance"):
+        T.fetch_sweep(FakeRegistry(runs={"turn_left": _run_config("my.Model")}), tmp_path_factory)
+
+
+def test_a_sweep_without_slots_ignores_job_choices(monkeypatch, tmp_path_factory):
+    class NoChoicesJob:
+        def __init__(self, phi):
+            self.config = {"build": {"model_name": "my.Model"}, "settings": {"parameters": {"phi": phi}}}
+            self.solutions = {"my.Model": _frame(str(phi))}
+
+    _capture_slot_sweep(monkeypatch, lambda: [NoChoicesJob(0.1), NoChoicesJob(0.2)])
+
+    class T(testing.ExperimentSweep):
+        name = "turn_left"
+        sweep_params = {"phi": [0.1, 0.2]}
+
+    T.fetch_sweep(FakeRegistry(runs={"turn_left": _run_config("my.Model")}), tmp_path_factory)
+
+    assert set(T.results) == {(0.1,), (0.2,)}
+
+
+def test_reference_sweep_applies_the_slot_overrides_to_the_reference_run_config(monkeypatch, tmp_path_factory):
+    seen: list = []
+
+    def fake_simulate(config, *, overrides, multirun, sweep_dir, registry):
+        seen.append((config.model_name, overrides))
+        model_name = config.model_name
+        jobs = []
+        for option in ("pn", "pp"):
+            for phi in (0.1, 0.2):
+                job = _SlotJob(
+                    {"build": {"model_name": model_name}, "settings": {"parameters": {"phi": phi}}},
+                    {model_name: _signal_frame([phi])},
+                    {"build/slot/guidance": option},
+                )
+                jobs.append(job)
+        return jobs
+
+    monkeypatch.setattr(sim_tools, "simulate", fake_simulate)
+    registry = FakeRegistry(runs={"turn_left": _run_config("my.Model")}, model_name="my.Model")
+
+    class T(testing.ExperimentSweepReference):
+        name = "turn_left"
+        sweep_slots = {"guidance": ["pn", "pp"]}
+        sweep_params = {"phi": [0.1, 0.2]}
+
+    T.fetch_reference_sweep(registry, _run_config("ref.Model"), tmp_path_factory)
+
+    expected = ["experiment=turn_left", "build/slot/guidance=pn,pp", "settings.parameters.phi=0.1,0.2"]
+    assert seen == [("my.Model", expected), ("ref.Model", expected)]
+    assert set(T.results) == set(T.reference_results)
+    assert ("pn", 0.1) in T.results
