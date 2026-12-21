@@ -116,12 +116,22 @@ def _signal_array(values: _SignalTarget) -> tuple[NDArray[Any], NDArray[np.bool_
     return data, mask
 
 
+def _real_signal_array(label: str, values: _SignalTarget) -> tuple[NDArray[Any], NDArray[np.bool_]]:
+    """Return :func:`_signal_array` of ``values``, rejecting complex values."""
+    data, mask = _signal_array(values)
+    if data.dtype.kind == "c" or (data.dtype.kind == "O" and any(
+        isinstance(value, (complex, np.complexfloating)) for value in data.flat
+    )):
+        raise ValueError(f"{label} must be real")
+    return data, mask
+
+
 def _signal_comparisons(
     samples: NDArray[Any], target: NDArray[Any], name: str, atol: float, rtol: float
 ) -> NDArray[np.bool_]:
     # Object arrays can contain Python integers of arbitrary size. Extended
     # precision floats exceed the float64 filter's error model.
-    if any(values.dtype.kind == "O" or values.dtype.itemsize > 8 and values.dtype.kind in "fc"
+    if any(values.dtype.kind == "O" or (values.dtype.kind == "f" and values.dtype.itemsize > 8)
            for values in (samples, target)):
         return _precise_signal_comparisons(samples, target, name, atol, rtol)
 
@@ -292,7 +302,8 @@ def assert_signal(
     ``unit`` and ``frame`` appear in the diagnostic when supplied.
     Missing samples and nonfinite signal or target values fail the check.
     Raises ``AssertionError`` at the first violating sample in input order,
-    or ``ValueError`` for invalid target combinations, shapes, or tolerances.
+    or ``ValueError`` for invalid target combinations, shapes, tolerances, or
+    complex values.
     """
     if expected is not None and (lower is not None or upper is not None):
         raise ValueError("expected cannot be combined with lower or upper")
@@ -301,11 +312,15 @@ def assert_signal(
     if tolerance_level not in ("exact", "solver-limited", "source-limited"):
         raise ValueError("tolerance_level must be exact, solver-limited, or source-limited")
     for name, tolerance in (("atol", atol), ("rtol", rtol)):
-        if not math.isfinite(tolerance) or tolerance < 0:
-            raise ValueError(f"{name} must be finite and nonnegative")
+        try:
+            valid = math.isfinite(tolerance) and tolerance >= 0
+        except OverflowError:  # An integer beyond the float range.
+            valid = False
+        if not valid:
+            raise ValueError(f"{name} must be finite, nonnegative, and representable as a float")
 
-    samples, samples_masked = _signal_array(actual)
-    times, times_masked = _signal_array(time)
+    samples, samples_masked = _real_signal_array("actual", actual)
+    times, times_masked = _real_signal_array("time", time)
     if samples.ndim != 1 or times.ndim != 1 or samples.shape != times.shape:
         raise ValueError("actual and time must be one-dimensional and have the same shape")
 
@@ -315,7 +330,7 @@ def assert_signal(
     for name, value in (("expected", expected), ("lower", lower), ("upper", upper)):
         if value is None:
             continue
-        target, target_masked = _signal_array(value)
+        target, target_masked = _real_signal_array(name, value)
         if target.ndim == 0:
             target = np.broadcast_to(target, samples.shape)
             target_masked = np.broadcast_to(target_masked, samples.shape)
@@ -334,7 +349,8 @@ def assert_signal(
         first = violations[0]
 
         def show(label: str, values: NDArray[Any]) -> str:
-            return f"{label}={np.nan if masked[label][first] else values[first]}"
+            # str() keeps extended precision that format() would round away.
+            return f"{label}={np.nan if masked[label][first] else values[first]!s}"
 
         details = [show("time", times), show("actual", samples)]
         details.extend(show(name, target) for name, target in targets.items())

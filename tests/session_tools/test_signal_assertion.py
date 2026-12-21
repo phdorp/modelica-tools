@@ -166,6 +166,13 @@ def test_typical_float_signal_uses_vectorized_comparison(monkeypatch: pytest.Mon
     assert sum(seen) < 10
 
 
+@pytest.mark.skipif(np.finfo(np.longdouble).nmant <= 52, reason="longdouble is no wider than float64")
+def test_longdouble_sample_compares_without_float64_rounding() -> None:
+    sample = np.array([np.longdouble(1) + np.longdouble(2) ** -60])
+    with pytest.raises(AssertionError, match="actual=1.0000000000000000009"):
+        testing.assert_signal("x", sample, [0], expected=1, atol=2.0**-61, rtol=0, tolerance_level="exact")
+
+
 @pytest.mark.parametrize("name", ["expected", "lower", "upper"])
 @pytest.mark.parametrize("offset", [2**53, 2**60, -(2**60)])
 def test_large_integer_margin_boundary_is_inclusive(name: str, offset: int) -> None:
@@ -250,6 +257,14 @@ def test_signal_rejects_values_outside_tolerance(target: str, value: float) -> N
         ([1], [0], {"expected": 1, "atol": -1}, "atol"),
         ([1], [0], {"expected": 1, "rtol": np.inf}, "rtol"),
         ([1], [0], {"expected": 1, "tolerance_level": "unknown"}, "tolerance_level"),
+        ([1], [0], {"expected": 1, "atol": 10**400}, "atol"),
+        ([1], [0], {"expected": 1, "rtol": 10**400}, "rtol"),
+        ([1j], [0], {"expected": 1}, "actual must be real"),
+        (pd.Series([1j], dtype=object), [0], {"expected": 1}, "actual must be real"),
+        ([1], [0j], {"expected": 1}, "time must be real"),
+        ([1], [0], {"expected": 1 + 0j}, "expected must be real"),
+        ([1], [0], {"lower": np.array([0j])}, "lower must be real"),
+        ([1], [0], {"upper": [2 + 0j]}, "upper must be real"),
     ],
 )
 def test_signal_rejects_invalid_arguments(
