@@ -237,3 +237,34 @@ Simulation results are saved in Hydra's run output directory (printed to the con
 ```bash
 uv run python -m mtools <output_directory>
 ```
+
+### Choosing a vehicle implementation
+
+The `vehicle` slot registers an instantaneous kinematic model and a model with
+first-order steering lag. The lag option carries its own parameter defaults:
+
+```python
+registry.register_slot(
+    "vehicle",
+    {
+        "kinematic": "kinematic_vehicle.KinematicVehicle",
+        "steering_lag": hydra_registry.SlotOption(
+            "kinematic_vehicle.SteeringLagVehicle", SteeringLagParameters()
+        ),
+    },
+    default="kinematic",
+)
+```
+
+From `examples/`, select the lagged model and set its time constant, or sweep
+both options or override the lag option's default `tau` in a parameter sweep:
+
+```bash
+uv run python -m kinematic_vehicle build/slot/vehicle=steering_lag settings.parameters.vehicle.tau=2.0
+uv run python -m kinematic_vehicle -m build/slot/vehicle=kinematic,steering_lag
+uv run python -m kinematic_vehicle -m build/slot/vehicle=steering_lag settings.parameters.vehicle.tau=0.5,2.0
+```
+
+The binding of `wheelbase` is on the wrapper's `constrainedby` clause so it
+survives a redeclaration. The `ExperimentSweep` example in
+`tests/test_kinematic_vehicle.py` indexes results by option name.
