@@ -31,6 +31,7 @@ run_reference = registry.create_run(
     model_path=REFERENCE_MODEL_PATH,
     target=TARGET,
     extra_sources=[CANDIDATE_PACKAGE_PATH],
+    selections={"build/slot/vehicle": None},
     include_experiment_group=True,
     name="reference",
 )

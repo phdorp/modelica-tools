@@ -157,3 +157,13 @@ def test_parameter_override_path():
 
     assert config.settings.parameters.phi == 0.1
     assert config.settings.stop_time == 2.0
+
+
+class TestVehicleSlotSweep(ExperimentSweep):
+    name = "turn_left"
+    sweep_slots: ClassVar[dict[str, list[str]]] = {"vehicle": ["kinematic", "steering_lag"]}
+
+    def test_steering_lag_delays_heading(self):
+        instant = self.results[("kinematic",)]["vehicle.theta"].iloc[-1]
+        lagged = self.results[("steering_lag",)]["vehicle.theta"].iloc[-1]
+        assert 0 < lagged < instant

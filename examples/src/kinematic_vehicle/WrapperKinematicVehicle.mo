@@ -5,7 +5,7 @@ block WrapperKinematicVehicle
   parameter Real phi = 0.1 "steering angle";
   parameter Real wheelbase = 2 "wheelbase";
 
-  KinematicVehicle vehicle(wheelbase=wheelbase);
+  replaceable KinematicVehicle vehicle constrainedby IKinematicVehicle(wheelbase=wheelbase);
 
 equation
   vehicle.v_norm = v_norm;
