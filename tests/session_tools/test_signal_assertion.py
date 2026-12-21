@@ -53,6 +53,50 @@ def test_signal_exact_comparison_preserves_integer_samples() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "target",
+    [
+        {"expected": 2**53, "atol": 0.25},
+        {"upper": 2**53, "atol": 0.25},
+        {"expected": float(2**53), "atol": 0},
+    ],
+)
+def test_signal_preserves_large_integer_precision(target: Any) -> None:
+    with pytest.raises(AssertionError, match="actual=9007199254740993"):
+        testing.assert_signal(
+            "count", np.array([2**53 + 1]), [0], rtol=0,
+            tolerance_level="solver-limited", **target,
+        )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"expected": -1.7e308, "atol": 0.0, "rtol": 1.5},
+        {"upper": -1.7e308, "atol": 1e308, "rtol": 0.6},
+    ],
+)
+def test_signal_comparison_does_not_pass_on_overflow(options: Any) -> None:
+    with pytest.raises(AssertionError, match=r"actual=1\.7e\+308"):
+        testing.assert_signal("x", [1.7e308], [0], tolerance_level="source-limited", **options)
+
+
+@pytest.mark.parametrize(
+    ("actual", "time", "expected", "detail"),
+    [
+        (np.ma.array([1], mask=[True]), [0], 1, "actual=nan"),
+        ([1], [0], np.ma.array([1], mask=[True]), "expected=nan"),
+        (pd.Series([pd.NA], dtype="boolean"), [0], True, "actual=<NA>"),
+        (pd.Series([np.int64(1), pd.NA], dtype=object), [0, 1], 1, "actual=<NA>"),
+        (pd.Series([None], dtype=object), [0], pd.Series([None], dtype=object), "actual=None"),
+        ([1], [np.nan], 1, "time=nan"),
+    ],
+)
+def test_signal_reports_missing_sample(actual: Any, time: Any, expected: Any, detail: str) -> None:
+    with pytest.raises(AssertionError, match=detail):
+        testing.assert_signal("x", actual, time, expected=expected, atol=0, rtol=0, tolerance_level="exact")
+
+
 def test_signal_equality_reports_first_violation() -> None:
     with pytest.raises(AssertionError) as failure:
         testing.assert_signal(

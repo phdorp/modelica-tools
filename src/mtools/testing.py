@@ -68,6 +68,7 @@ import math
 from abc import ABC
 from collections.abc import Hashable, Mapping, Sequence
 from contextlib import AbstractContextManager
+from fractions import Fraction
 from typing import (TYPE_CHECKING, Any, ClassVar, Generic, Literal, Protocol,
                     TypeAlias, TypeVar, cast, overload, runtime_checkable)
 
@@ -106,6 +107,72 @@ _SignalSamples: TypeAlias = (
 )
 _SignalTarget: TypeAlias = float | np.bool_ | np.integer | np.floating | _SignalSamples
 _ToleranceLevel: TypeAlias = Literal["exact", "solver-limited", "source-limited"]
+
+
+def _signal_array(values: _SignalTarget) -> NDArray[Any]:
+    if isinstance(values, np.ma.MaskedArray):
+        return np.ma.filled(values.astype(object), np.nan)
+    return np.asarray(values)
+
+
+def _signal_comparisons(
+    samples: NDArray[Any], target: NDArray[Any], name: str, atol: float, rtol: float
+) -> NDArray[np.bool_]:
+    # Float arithmetic can round distinct integer samples to the same value.
+    # Object arrays can also contain Python integers of arbitrary size.
+    for values in (samples, target):
+        if values.dtype.kind == "O" or (
+            values.dtype.kind in "iu" and np.any((values >= 2**53) | (values <= -(2**53)))
+        ):
+            return _precise_signal_comparisons(samples, target, name, atol, rtol)
+
+    dtype = np.result_type(samples.dtype, target.dtype, np.float64)
+    samples = samples.astype(dtype, copy=False)
+    target = target.astype(dtype, copy=False)
+    finite = np.isfinite(samples) & np.isfinite(target)
+    with np.errstate(over="ignore", invalid="ignore"):
+        margin = atol + rtol * np.abs(target)
+        if name == "expected":
+            matches = np.abs(samples - target) <= margin
+        elif name == "lower":
+            matches = samples >= target - margin
+        else:
+            matches = samples <= target + margin
+
+    # A finite margin already makes an overflowing equality residual fail.
+    # Recompute overflowing margins to avoid comparing infinity to infinity.
+    overflow = finite & ~np.isfinite(margin)
+    if np.any(overflow):
+        matches[overflow] = _precise_signal_comparisons(samples[overflow], target[overflow], name, atol, rtol)
+    return finite & matches
+
+
+def _signal_fraction(value: int | float | np.generic) -> Fraction:
+    scalar = value.item() if isinstance(value, np.generic) else value
+    return Fraction(*scalar.as_integer_ratio())
+
+
+def _precise_signal_comparisons(
+    samples: NDArray[Any], target: NDArray[Any], name: str, atol: float, rtol: float
+) -> NDArray[np.bool_]:
+    """Evaluate margins without floating-point rounding or overflow."""
+    absolute, relative = _signal_fraction(atol), _signal_fraction(rtol)
+    matches = np.zeros(samples.shape, dtype=bool)
+    for index, (sample, value) in enumerate(zip(samples.tolist(), target.tolist(), strict=True)):
+        try:
+            sample_exact = _signal_fraction(sample)
+            target_exact = _signal_fraction(value)
+        except (OverflowError, ValueError):
+            continue  # Nonfinite samples or targets are violations.
+        margin = absolute + relative * abs(target_exact)
+        difference = sample_exact - target_exact
+        if name == "expected":
+            matches[index] = abs(difference) <= margin
+        elif name == "lower":
+            matches[index] = difference >= -margin
+        else:
+            matches[index] = difference <= margin
+    return matches
 
 
 @overload
@@ -178,6 +245,7 @@ def assert_signal(
 
     Choose ``tolerance_level`` to describe the basis for the tolerance.
     ``unit`` and ``frame`` appear in the diagnostic when supplied.
+    Missing samples and nonfinite signal or target values fail the check.
     Raises ``AssertionError`` at the first violating sample in input order,
     or ``ValueError`` for invalid target combinations, shapes, or tolerances.
     """
@@ -191,8 +259,8 @@ def assert_signal(
         if not math.isfinite(tolerance) or tolerance < 0:
             raise ValueError(f"{name} must be finite and nonnegative")
 
-    samples = np.asarray(actual)
-    times = np.asarray(time)
+    samples = _signal_array(actual)
+    times = _signal_array(time)
     if samples.ndim != 1 or times.ndim != 1 or samples.shape != times.shape:
         raise ValueError("actual and time must be one-dimensional and have the same shape")
 
@@ -200,25 +268,17 @@ def assert_signal(
     for name, value in (("expected", expected), ("lower", lower), ("upper", upper)):
         if value is None:
             continue
-        target = np.asarray(value)
+        target = _signal_array(value)
         if target.ndim == 0:
             target = np.broadcast_to(target, samples.shape)
         elif target.shape != samples.shape:
             raise ValueError(f"{name} must be a scalar or have the same one-dimensional shape as time")
         targets[name] = target
 
-    exact = atol == rtol == 0
-    matches = np.ones(samples.shape, dtype=bool)
-    comparison_samples = samples if exact else samples.astype(float)
+    matches = ~(pd.isna(samples) | pd.isna(times))
     for name, target in targets.items():
-        comparison_target = target if exact else target.astype(float)
-        margin = 0 if exact else atol + rtol * np.abs(comparison_target)
-        if name == "expected":
-            matches &= samples == target if exact else np.abs(comparison_samples - comparison_target) <= margin
-        elif name == "lower":
-            matches &= comparison_samples >= comparison_target - margin
-        else:
-            matches &= comparison_samples <= comparison_target + margin
+        matches &= ~pd.isna(target)
+        matches[matches] = _signal_comparisons(samples[matches], target[matches], name, atol, rtol)
 
     violations = np.flatnonzero(~matches)
     if violations.size:

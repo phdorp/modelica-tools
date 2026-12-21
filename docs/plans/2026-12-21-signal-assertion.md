@@ -41,4 +41,3 @@
 3. Implement and export the overloads and assertion, add the typing marker, and document equality and bounds examples. Use `ValueError` for invalid target combinations, dimensions, and tolerance settings. Use `AssertionError` for a violation and show unexpanded targets at the first violating sample.
 4. Run `uv run --no-sync pytest -n0 tests/session_tools/test_signal_assertion.py` and `uv run --no-sync mypy src tests`. Expected all tests pass and mypy reports success.
 5. Commit as `feat: add sampled signal assertions`. Run the full repository checks and request whole-branch review.
-
