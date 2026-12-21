@@ -221,6 +221,35 @@ mtools builds and runs models with OpenModelica's `omc` and caches builds across
 - [the build cache](docs/omc-backend.md#build-cache);
 - [errors and logging](docs/omc-backend.md#errors-and-logging).
 
+### Assert a sampled signal
+
+Install the `testing` extra to use `mtools.testing` in your tests. Given a
+simulation result DataFrame, check equality with `expected` or set either or
+both of `lower` and `upper`.
+
+```python
+from mtools.testing import assert_signal
+
+assert_signal(
+    "position", result["position"], result["time"],
+    expected=0.0, atol=1e-6, rtol=0.0, tolerance_level="solver-limited",
+    unit="m", frame="world",
+)
+assert_signal(
+    "speed", result["speed"], result["time"],
+    lower=0.0, upper=15.0, atol=0.05, rtol=0.01,
+    tolerance_level="source-limited", unit="m/s",
+)
+```
+
+Each target can be a constant or a one-dimensional array aligned by position
+with the supplied time points. At each sample the margin is
+`atol + rtol * abs(target)`. Equality passes within that margin, and each
+inclusive bound expands outward by its own margin. Choose `tolerance_level`
+from `"exact"`, `"solver-limited"`, or `"source-limited"` to describe the
+basis of the tolerance. A failed assertion reports the first violating sample
+and includes `unit` and `frame` when supplied.
+
 ### Breaking changes
 
 Replacing Pydelica with the in-repo OMC backend changed the following:

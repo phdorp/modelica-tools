@@ -1,0 +1,154 @@
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from mtools import testing
+
+
+def test_signal_equality_accepts_scalar_and_aligned_targets() -> None:
+    time = pd.Series([0.0, 1.0], index=[10, 11])
+    testing.assert_signal(
+        "x", [-9, -11], time, expected=-10, atol=0.5, rtol=0.05, tolerance_level="solver-limited"
+    )
+    testing.assert_signal(
+        "x",
+        pd.Series([-9.0, 22.5], index=[20, 21]),
+        time,
+        expected=np.array([-10.0, 20.0]),
+        atol=0.5,
+        rtol=0.1,
+        tolerance_level="source-limited",
+    )
+
+
+def test_signal_bounds_include_expanded_endpoints() -> None:
+    testing.assert_signal(
+        "x", [-11.5], [0], lower=-10, atol=0.5, rtol=0.1, tolerance_level="source-limited"
+    )
+    testing.assert_signal(
+        "x", [-2.5], [0], upper=-4, atol=0.5, rtol=0.25, tolerance_level="solver-limited"
+    )
+    testing.assert_signal(
+        "x",
+        [-11.5, 11.5],
+        [0, 1],
+        lower=np.array([-10, -5]),
+        upper=[5, 10],
+        atol=0.5,
+        rtol=0.1,
+        tolerance_level="source-limited",
+    )
+
+
+def test_signal_exact_comparison_preserves_integer_samples() -> None:
+    with pytest.raises(AssertionError, match="actual=9007199254740993"):
+        testing.assert_signal(
+            "count", np.array([2**53 + 1]), [0], expected=2**53,
+            atol=0, rtol=0, tolerance_level="exact",
+        )
+
+
+def test_signal_equality_reports_first_violation() -> None:
+    with pytest.raises(AssertionError) as failure:
+        testing.assert_signal(
+            "position",
+            [1, 21, 33],
+            [0, 0.125, 0.25],
+            expected=[1, 20, 30],
+            atol=0,
+            rtol=0,
+            tolerance_level="exact",
+            unit="m",
+            frame="world",
+        )
+    message = str(failure.value)
+    for detail in ("position", "time=0.125", "actual=21", "expected=20", "exact", "unit=m", "frame=world"):
+        assert detail in message
+
+
+def test_signal_bounds_report_first_violation_across_both_bounds() -> None:
+    with pytest.raises(AssertionError) as failure:
+        testing.assert_signal(
+            "speed", [0, 12, -20], [0, 0.5, 1], lower=[-5, -4, -3], upper=[6, 8, 10],
+            atol=0.5, rtol=0.25, tolerance_level="solver-limited",
+        )
+    message = str(failure.value)
+    for detail in ("speed", "time=0.5", "actual=12", "lower=-4", "upper=8", "solver-limited"):
+        assert detail in message
+
+
+@pytest.mark.parametrize(
+    ("target", "value"),
+    [("lower", -11.75), ("upper", -2.25), ("expected", -11.75), ("lower", np.nan), ("upper", np.nan)],
+)
+def test_signal_rejects_values_outside_tolerance(target: str, value: float) -> None:
+    options: Any = {target: -10 if target != "upper" else -4}
+    with pytest.raises(AssertionError, match=target):
+        testing.assert_signal(
+            "x", [value], [0], atol=0.5, rtol=0.1 if target != "upper" else 0.25,
+            tolerance_level="solver-limited", **options,
+        )
+
+
+@pytest.mark.parametrize(
+    ("actual", "time", "options", "invalid"),
+    [
+        ([1], [0], {}, "expected|lower|upper"),
+        ([1], [0], {"expected": 1, "lower": 0}, "expected"),
+        ([1], [0], {"expected": 1, "upper": 2}, "expected"),
+        (1, [0], {"expected": 1}, "actual"),
+        ([1], [[0]], {"expected": 1}, "time"),
+        ([1, 2], [0], {"expected": 1}, "actual|time"),
+        ([1, 2], [0, 1], {"expected": [1]}, "expected"),
+        ([1], [0], {"lower": [[0]]}, "lower"),
+        ([1, 2], [0, 1], {"lower": 0, "upper": [2]}, "upper"),
+        ([1], [0], {"expected": 1, "atol": -1}, "atol"),
+        ([1], [0], {"expected": 1, "rtol": np.inf}, "rtol"),
+        ([1], [0], {"expected": 1, "tolerance_level": "unknown"}, "tolerance_level"),
+    ],
+)
+def test_signal_rejects_invalid_arguments(
+    actual: Any, time: Any, options: dict[str, Any], invalid: str
+) -> None:
+    keywords: Any = {"atol": 0, "rtol": 0, "tolerance_level": "exact", **options}
+    with pytest.raises(ValueError, match=invalid):
+        testing.assert_signal("x", actual, time, **keywords)
+
+
+def test_installed_signal_assertion_overloads(tmp_path: Path) -> None:
+    example = tmp_path / "example.py"
+    example.write_text(
+        """\
+import numpy as np
+import pandas as pd
+from mtools.testing import assert_signal
+
+actual = pd.Series([1.0])
+time = np.array([0])
+assert_signal("x", actual, time, expected=1, atol=0, rtol=0, tolerance_level="exact", unit="m")
+assert_signal("x", actual, time, lower=[0.0], atol=0, rtol=0, tolerance_level="solver-limited")
+assert_signal("x", actual, time, upper=np.array([2]), atol=0, rtol=0, tolerance_level="source-limited")
+assert_signal("x", actual, time, lower=0, upper=2, atol=0, rtol=0, tolerance_level="exact", frame="world")
+assert_signal("x", actual, time, atol=0, rtol=0, tolerance_level="exact")  # type: ignore[call-overload]
+assert_signal("x", actual, time, expected=1, lower=0, atol=0, rtol=0, tolerance_level="exact")  # type: ignore[call-overload]
+assert_signal("x", actual, time, expected=1, upper=2, atol=0, rtol=0, tolerance_level="exact")  # type: ignore[call-overload]
+assert_signal("x", actual, time, expected=1, atol=0, rtol=0)  # type: ignore[call-overload]
+assert_signal("x", actual, time, expected=1, atol=0, rtol=0, tolerance_level="wrong")  # type: ignore[call-overload]
+""",
+        encoding="utf-8",
+    )
+    config = tmp_path / "mypy.ini"
+    config.write_text("[mypy]\n", encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-m", "mypy", "--config-file", str(config), "--warn-unused-ignores", str(example)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

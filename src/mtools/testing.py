@@ -1,4 +1,4 @@
-"""Generic pytest base classes for Modelica experiment tests.
+"""Pytest base classes and signal assertions for Modelica experiment tests.
 
 Requires the ``testing`` extra (``pip install modelica-tools[testing]``)
 for the ``pytest``/``numpy`` imports used below.
@@ -64,15 +64,17 @@ distinct::
 from __future__ import annotations
 
 import dataclasses
+import math
 from abc import ABC
 from collections.abc import Hashable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from typing import (TYPE_CHECKING, Any, ClassVar, Generic, Protocol, TypeAlias,
-                    TypeVar, cast, runtime_checkable)
+from typing import (TYPE_CHECKING, Any, ClassVar, Generic, Literal, Protocol,
+                    TypeAlias, TypeVar, cast, overload, runtime_checkable)
 
 import numpy as np
 import pandas as pd
 import pytest
+from numpy.typing import NDArray
 
 import mtools.internal.testing as _internal
 from mtools import sim_tools
@@ -96,7 +98,140 @@ __all__ = [
     "Registry",
     "SweepScalar",
     "SweepValue",
+    "assert_signal",
 ]
+
+_SignalSamples: TypeAlias = (
+    Sequence[float] | NDArray[np.bool_ | np.integer | np.floating] | pd.Series
+)
+_SignalTarget: TypeAlias = float | np.bool_ | np.integer | np.floating | _SignalSamples
+_ToleranceLevel: TypeAlias = Literal["exact", "solver-limited", "source-limited"]
+
+
+@overload
+def assert_signal(
+    signal: str,
+    actual: _SignalSamples,
+    time: _SignalSamples,
+    *,
+    expected: _SignalTarget,
+    atol: float,
+    rtol: float,
+    tolerance_level: _ToleranceLevel,
+    unit: str | None = None,
+    frame: str | None = None,
+) -> None: ...
+
+
+@overload
+def assert_signal(
+    signal: str,
+    actual: _SignalSamples,
+    time: _SignalSamples,
+    *,
+    lower: _SignalTarget,
+    upper: _SignalTarget | None = None,
+    atol: float,
+    rtol: float,
+    tolerance_level: _ToleranceLevel,
+    unit: str | None = None,
+    frame: str | None = None,
+) -> None: ...
+
+
+@overload
+def assert_signal(
+    signal: str,
+    actual: _SignalSamples,
+    time: _SignalSamples,
+    *,
+    upper: _SignalTarget,
+    atol: float,
+    rtol: float,
+    tolerance_level: _ToleranceLevel,
+    unit: str | None = None,
+    frame: str | None = None,
+) -> None: ...
+
+
+def assert_signal(
+    signal: str,
+    actual: _SignalSamples,
+    time: _SignalSamples,
+    *,
+    expected: _SignalTarget | None = None,
+    lower: _SignalTarget | None = None,
+    upper: _SignalTarget | None = None,
+    atol: float,
+    rtol: float,
+    tolerance_level: _ToleranceLevel,
+    unit: str | None = None,
+    frame: str | None = None,
+) -> None:
+    """Check a signal against an expected value or inclusive bounds.
+
+    Pass ``expected`` for equality, or pass either or both of ``lower`` and
+    ``upper`` for a bounds check. Each target may be a scalar or a
+    one-dimensional sequence, array, or Series aligned by position with
+    ``actual`` and ``time``. Each target gets its own margin at each sample,
+    ``atol + rtol * abs(target)``. Tolerances must be finite and nonnegative.
+
+    Choose ``tolerance_level`` to describe the basis for the tolerance.
+    ``unit`` and ``frame`` appear in the diagnostic when supplied.
+    Raises ``AssertionError`` at the first violating sample in input order,
+    or ``ValueError`` for invalid target combinations, shapes, or tolerances.
+    """
+    if expected is not None and (lower is not None or upper is not None):
+        raise ValueError("expected cannot be combined with lower or upper")
+    if expected is None and lower is None and upper is None:
+        raise ValueError("supply expected, lower, or upper")
+    if tolerance_level not in ("exact", "solver-limited", "source-limited"):
+        raise ValueError("tolerance_level must be exact, solver-limited, or source-limited")
+    for name, tolerance in (("atol", atol), ("rtol", rtol)):
+        if not math.isfinite(tolerance) or tolerance < 0:
+            raise ValueError(f"{name} must be finite and nonnegative")
+
+    samples = np.asarray(actual)
+    times = np.asarray(time)
+    if samples.ndim != 1 or times.ndim != 1 or samples.shape != times.shape:
+        raise ValueError("actual and time must be one-dimensional and have the same shape")
+
+    targets = {}
+    for name, value in (("expected", expected), ("lower", lower), ("upper", upper)):
+        if value is None:
+            continue
+        target = np.asarray(value)
+        if target.ndim == 0:
+            target = np.broadcast_to(target, samples.shape)
+        elif target.shape != samples.shape:
+            raise ValueError(f"{name} must be a scalar or have the same one-dimensional shape as time")
+        targets[name] = target
+
+    exact = atol == rtol == 0
+    matches = np.ones(samples.shape, dtype=bool)
+    comparison_samples = samples if exact else samples.astype(float)
+    for name, target in targets.items():
+        comparison_target = target if exact else target.astype(float)
+        margin = 0 if exact else atol + rtol * np.abs(comparison_target)
+        if name == "expected":
+            matches &= samples == target if exact else np.abs(comparison_samples - comparison_target) <= margin
+        elif name == "lower":
+            matches &= comparison_samples >= comparison_target - margin
+        else:
+            matches &= comparison_samples <= comparison_target + margin
+
+    violations = np.flatnonzero(~matches)
+    if violations.size:
+        first = violations[0]
+        details = [f"time={times[first]}", f"actual={samples[first]}"]
+        details.extend(f"{name}={target[first]}" for name, target in targets.items())
+        details.append(f"tolerance_level={tolerance_level}")
+        if unit is not None:
+            details.append(f"unit={unit}")
+        if frame is not None:
+            details.append(f"frame={frame}")
+        raise AssertionError(f"{signal!r} failed at " + ", ".join(details))
+
 
 #: Scalar types expressible as Hydra override primitives.
 SweepScalar: TypeAlias = bool | int | float | str | None
