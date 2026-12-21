@@ -114,7 +114,7 @@ loadString("model V extends P.Fin(redeclare P.Two c); end V;");
 instantiateModel(V);   // c is a Two, no error
 ```
 
-A non-replaceable *component* is rejected correctly. More cases are in `docs/research/2026-12-12-omc-redeclare-wrapper.md` (branch `research/omc-redeclare-wrapper`).
+A non-replaceable *component* is rejected correctly. More cases are in [`docs/research/2026-12-12-omc-redeclare-wrapper.md`](research/2026-12-12-omc-redeclare-wrapper.md).
 
 **mtools:** [ADR 0005](adr/0005-class-choices-checked-in-the-inspection.md) decides that mtools checks these itself (#134).
 
@@ -127,7 +127,7 @@ loadString("model V extends P.Slot(redeclare P.Unrelated c); end V;");  // does 
 instantiateModel(V);                                                    // Real c.zzz = 5.0
 ```
 
-**mtools:** not checked; a documented limitation of composed builds (#130).
+**mtools:** not checked. It only checks that a slot is replaceable and not `final` ([the OMC backend](omc-backend.md), class choices).
 
 ### F5. `getModelInstance` of a builtin type never returns
 
@@ -215,7 +215,7 @@ The C runtime does enforce its time limit: `./M -alarm=1` on the same run ends a
 
 Further quirks: an unknown command-line flag only warns and exits 0 (reproduced); `_init.xml` has no `DefaultExperiment`, so the experiment settings exist only in `M.sh` (reproduced); events are reported about 1e-6 s late (recorded, #52).
 
-Which division-by-zero and singular-system cases fail on Cpp, and which exit 0 silently, is listed in `docs/omc-backend.md`.
+Which division-by-zero and singular-system cases fail on Cpp, and which exit 0 silently, is listed in [`docs/omc-backend.md`](omc-backend.md).
 
 ## 4. FMU export
 
@@ -245,13 +245,13 @@ For the same model, `count` ends at 0 under FMPy CVode and 3 under FMPy Euler; t
 
 ### E3. "tout too close" with `sample()` events
 
-Export `when sample(0.1, 0.1)` from the C target and run it with FMPy CVode in Model Exchange at output interval 0.02: `CVode error (code -27) ... tout too close to t0`. Intervals 0.1 and 0.05 work. The accumulated event time (F8) leaves a step smaller than CVODE accepts ([FMPy #882](https://github.com/CATIA-Systems/FMPy/issues/882) is the other half). Co-Simulation FMUs with embedded CVODE fail the same way (recorded). Details: `docs/research/2026-11-11-cvode-tout-too-close.md` (branch `research/cvode-tout-too-close`).
+Export `when sample(0.1, 0.1)` from the C target and run it with FMPy CVode in Model Exchange at output interval 0.02: `CVode error (code -27) ... tout too close to t0`. Intervals 0.1 and 0.05 work. The accumulated event time (F8) leaves a step smaller than CVODE accepts ([FMPy #882](https://github.com/CATIA-Systems/FMPy/issues/882) is the other half). Co-Simulation FMUs with embedded CVODE fail the same way (recorded). Details: [`docs/research/2026-11-11-cvode-tout-too-close.md`](research/2026-11-11-cvode-tout-too-close.md).
 
 **mtools:** skips the refused steps in Model Exchange and adds a hint for Co-Simulation.
 
 ### E4 and E5. Libraries and resources (recorded)
 
-From `docs/research/2026-11-10-omc-fmu-export.md` (branch `research/omc-fmu-export`):
+From [`docs/research/2026-11-10-omc-fmu-export.md`](research/2026-11-10-omc-fmu-export.md):
 
 - **E4:** a shared library in `Resources/Library` without a SONAME fails to link during export (`cannot find -llib...`), although `buildModel` works with it.
 - **E5:** a data file whose URI is held in a `String` parameter is not copied into the FMU, with no warning. The FMU works until the package is moved.
@@ -260,7 +260,7 @@ The same research found that `fmuType` defaults to `me`, not `me_cs` as the User
 
 ## 5. FMU import (`importFMU`, recorded)
 
-From `docs/research/2026-11-08-simulink-fmu-import-openmodelica.md`, run on 2026-11-08. A quick re-run for this document stopped in initialization (`fmi2EnterInitializationMode: Illegal call sequence`), so none of these is re-verified, except that FMI 3.0 FMUs are still rejected. mtools does not use `importFMU`.
+From [`docs/research/2026-11-08-simulink-fmu-import-openmodelica.md`](research/2026-11-08-simulink-fmu-import-openmodelica.md), run on 2026-11-08. A quick re-run for this document stopped in initialization (`fmi2EnterInitializationMode: Illegal call sequence`), so none of these is re-verified, except that FMI 3.0 FMUs are still rejected. mtools does not use `importFMU`.
 
 | ID | Defect | Upstream |
 |---|---|---|
