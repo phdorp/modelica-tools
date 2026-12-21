@@ -257,11 +257,12 @@ registry.register_slot(
 ```
 
 From `examples/`, select the lagged model and set its time constant, or sweep
-both options:
+both options or override the lag option's default `tau` in a parameter sweep:
 
 ```bash
 uv run python -m kinematic_vehicle build/slot/vehicle=steering_lag settings.parameters.vehicle.tau=2.0
 uv run python -m kinematic_vehicle -m build/slot/vehicle=kinematic,steering_lag
+uv run python -m kinematic_vehicle -m build/slot/vehicle=steering_lag settings.parameters.vehicle.tau=0.5,2.0
 ```
 
 The binding of `wheelbase` is on the wrapper's `constrainedby` clause so it
