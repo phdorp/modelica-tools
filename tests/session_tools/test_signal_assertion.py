@@ -10,6 +10,10 @@ import pytest
 
 from mtools import testing
 
+_WIDE_LONGDOUBLE = pytest.mark.skipif(
+    np.finfo(np.longdouble).nmant <= 52, reason="longdouble is no wider than float64"
+)
+
 
 def test_signal_equality_accepts_scalar_and_aligned_targets() -> None:
     time = pd.Series([0.0, 1.0], index=[10, 11])
@@ -294,11 +298,74 @@ def test_subnormal_margin_boundary_is_inclusive(
     testing.assert_signal("x", samples[:2], [0.0, 1.0], tolerance_level="exact", **options)
 
 
-@pytest.mark.skipif(np.finfo(np.longdouble).nmant <= 52, reason="longdouble is no wider than float64")
+@_WIDE_LONGDOUBLE
 def test_longdouble_sample_compares_without_float64_rounding() -> None:
     sample = np.array([np.longdouble(1) + np.longdouble(2) ** -60])
     with pytest.raises(AssertionError, match="actual=1.0000000000000000009"):
         testing.assert_signal("x", sample, [0], expected=1, atol=2.0**-61, rtol=0, tolerance_level="exact")
+
+
+@_WIDE_LONGDOUBLE
+def test_longdouble_tolerance_does_not_admit_sample_past_margin() -> None:
+    # Exact gap: 1e16 + 2.25 - (1e16 + 2 + 0.5) = -1/4.
+    atol: Any = np.longdouble(1e16) + np.longdouble(2.25)
+    with pytest.raises(AssertionError, match=re.escape("actual=1.0000000000000002e+16,")):
+        testing.assert_signal("x", [1e16 + 2], [0], expected=-0.5, atol=atol, rtol=0, tolerance_level="exact")
+
+
+@_WIDE_LONGDOUBLE
+def test_longdouble_tolerance_admits_sample_within_margin() -> None:
+    # Exact gap: 1e16 + 3.5 - (1e16 + 2 + 1) = 1/2.
+    atol: Any = np.longdouble(1e16) + np.longdouble(3.5)
+    testing.assert_signal("x", [1e16 + 2], [0], expected=-1.0, atol=atol, rtol=0, tolerance_level="exact")
+
+
+@pytest.mark.parametrize(
+    ("actual", "detail"),
+    [
+        (np.array([0.1], dtype=np.float32), "actual=0.10000000149011612"),
+        (np.array([1.1], dtype=np.float16), "actual=1.099609375"),
+    ],
+)
+def test_narrow_float_diagnostic_shows_exact_value(actual: Any, detail: str) -> None:
+    with pytest.raises(AssertionError, match=re.escape(detail + ",")):
+        testing.assert_signal("x", actual, [0.0], expected=0.1, atol=0, rtol=0, tolerance_level="exact")
+
+
+def test_integer_tolerance_beyond_float_precision_is_exact() -> None:
+    # 2**54 + 1 needs two float terms; float(2**54 + 1) == 2**54.
+    testing.assert_signal(
+        "x", np.array([2**54 + 1]), [0], expected=0, atol=2**54 + 1, rtol=0, tolerance_level="exact"
+    )
+    with pytest.raises(AssertionError, match=f"actual={2**54 + 2}"):
+        testing.assert_signal(
+            "x", np.array([2**54 + 2]), [0], expected=0, atol=2**54 + 1, rtol=0, tolerance_level="exact"
+        )
+
+
+def _count_expansion_elements(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    seen: list[int] = []
+    original = testing._expansion_signal_comparisons
+
+    def spy(samples: Any, *args: Any) -> Any:
+        seen.append(len(samples))
+        return original(samples, *args)
+
+    monkeypatch.setattr(testing, "_expansion_signal_comparisons", spy)
+    return seen
+
+
+@pytest.mark.parametrize(
+    "values",
+    [np.sin(np.arange(100_000.0)), 2**60 + np.arange(100_000, dtype=np.int64)],
+    ids=["float64", "int64"],
+)
+def test_equal_values_skip_expansion_comparison(monkeypatch: pytest.MonkeyPatch, values: Any) -> None:
+    seen = _count_expansion_elements(monkeypatch)
+    testing.assert_signal(
+        "x", values, np.arange(100_000.0), expected=values.copy(), atol=0, rtol=0, tolerance_level="exact"
+    )
+    assert sum(seen) == 0
 
 
 @pytest.mark.parametrize("name", ["expected", "lower", "upper"])

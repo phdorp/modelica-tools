@@ -139,10 +139,22 @@ def _signal_comparisons(
     samples_float = samples.astype(dtype, copy=False)
     target_float = target.astype(dtype, copy=False)
     with np.errstate(over="ignore", invalid="ignore"):
-        margin = atol + rtol * np.abs(target_float)
+        # Extended-precision tolerances round to float64 like large integers do.
+        margin = float(atol) + float(rtol) * np.abs(target_float)
         return _filtered_signal_comparisons(
             samples, target, samples_float, target_float, margin, name, atol, rtol
         )
+
+
+def _equal_signal_values(samples: NDArray[Any], target: NDArray[Any]) -> NDArray[np.bool_]:
+    """Mark samples that equal their target exactly; others may or may not."""
+    equal = samples == target
+    if np.result_type(samples.dtype, target.dtype).kind == "f":
+        # numpy compares in float64, which is inexact for integers of 2**53 or more.
+        for values in (samples, target):
+            if values.dtype.kind in "iu":
+                equal &= (values < 2**53) & (values > -(2**53))
+    return equal
 
 
 def _filtered_signal_comparisons(
@@ -159,8 +171,9 @@ def _filtered_signal_comparisons(
 
     The gap is positive when the sample satisfies the inequality and negative
     when it does not. Floating-point operands are exact as given, and float16
-    and float32 promote exactly to float64; integers of 2**53 or more carry
-    at most half an ulp of conversion error. The difference,
+    and float32 promote exactly to float64; integers of 2**53 or more and
+    tolerances that are not float64 (large integers, extended precision)
+    carry at most half an ulp of conversion error. The difference,
     ``rtol * |target|``, the margin sum, the gap, and the bound itself each add
     one more rounding, relative to ``|sample|``, ``|target|``, or the margin.
     Their total stays below about
@@ -180,6 +193,10 @@ def _filtered_signal_comparisons(
     bound += 8 * info.smallest_subnormal
     matches = finite & (gap > bound)
     ambiguous = finite & ~(np.abs(gap) > bound)
+    # Equal values have a zero difference, which every margin admits.
+    equal = finite & _equal_signal_values(samples, target)
+    matches |= equal
+    ambiguous &= ~equal
     if np.any(ambiguous):
         matches[ambiguous] = _exact_signal_comparisons(
             samples[ambiguous], target[ambiguous], name, atol, rtol
@@ -216,7 +233,9 @@ def _exact_signal_comparisons(
 # and Fast Robust Geometric Predicates", 1997; T. J. Dekker, "A floating-point
 # technique for extending the available precision", 1971.
 _SPLITTER = 2.0**27 + 1
-# Above this magnitude ``_SPLITTER * value`` can overflow, so the split scales first.
+# Above this magnitude ``_SPLITTER * value`` can overflow, so the split scales
+# first. Near the float maximum the high half can still round up to infinity;
+# the product's error term then is not finite, which marks it undecided.
 _SPLIT_LIMIT = 2.0**995
 _SPLIT_SCALE = 2.0**-53
 # Dekker's product is exact when no partial product underflows. For normal
@@ -236,7 +255,11 @@ def _two_sum(a: NDArray[np.float64], b: NDArray[np.float64]) -> tuple[NDArray[np
 
 
 def _split(value: NDArray[np.float64]) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Split each value exactly into two halves of at most 26 significant bits."""
+    """Split each value exactly into two halves of at most 26 significant bits.
+
+    Near the float maximum the high half can overflow to infinity;
+    :func:`_two_product` catches that through ``isfinite(error)``.
+    """
     scale = np.where(np.abs(value) > _SPLIT_LIMIT, _SPLIT_SCALE, 1.0)
     scaled = value * scale
     spread = _SPLITTER * scaled
@@ -287,7 +310,11 @@ def _expansion(
 
 
 def _expansion_sign(expansion: list[NDArray[np.float64]], shape: tuple[int, ...]) -> NDArray[np.float64]:
-    """Return the sign of each sum: the sign of its most significant nonzero component."""
+    """Return the sign of each sum: the sign of its most significant nonzero component.
+
+    In a nonoverlapping expansion the components below the most significant
+    nonzero one sum to less than it in magnitude, so they cannot flip its sign.
+    """
     sign = np.zeros(shape)
     for component in expansion:
         sign = np.where(component != 0, np.sign(component), sign)
@@ -460,7 +487,8 @@ def assert_signal(
     ``upper`` for a bounds check. Each target may be a scalar or a
     one-dimensional sequence, array, or Series aligned by position with
     ``actual`` and ``time``. Each target gets its own margin at each sample,
-    ``atol + rtol * abs(target)``. Tolerances must be finite and nonnegative.
+    ``atol + rtol * abs(target)``. Tolerances must be finite, nonnegative, and
+    representable as a float.
 
     Choose ``tolerance_level`` to describe the basis for the tolerance.
     ``unit`` and ``frame`` appear in the diagnostic when supplied.
@@ -513,8 +541,12 @@ def assert_signal(
         first = violations[0]
 
         def show(label: str, values: NDArray[Any]) -> str:
-            # str() keeps extended precision that format() would round away.
-            return f"{label}={np.nan if masked[label][first] else values[first]!s}"
+            value = np.nan if masked[label][first] else values[first]
+            # str() keeps extended precision that format() would round away;
+            # format() shows narrower floats as the float64 value they equal.
+            if values.dtype.kind == "f" and values.dtype.itemsize > 8:
+                return f"{label}={value!s}"
+            return f"{label}={value}"
 
         details = [show("time", times), show("actual", samples)]
         details.extend(show(name, target) for name, target in targets.items())
