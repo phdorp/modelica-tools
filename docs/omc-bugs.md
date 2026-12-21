@@ -2,7 +2,7 @@
 
 OpenModelica (`omc`) defects and surprising behaviour recorded in this project, collected on 2026-12-14. Everything here was observed with **OpenModelica 1.27.2** on Linux.
 
-Sources: the repository (docs, code comments, test fixtures, research documents on all branches), GitHub issues, pull requests and discussions (#108, #111), and the work on #132.
+Sources: the repository (docs, code comments, test fixtures, research documents), GitHub issues, pull requests and discussions (#108, #111), and the work on #132.
 
 **Status** of each entry:
 
@@ -133,7 +133,7 @@ instantiateModel(V);                                                    // Real 
 
 `getModelInstance(Real);` hangs, and so do `Integer`, `Boolean`, `String` and `Clock` (each killed after 20 s).
 
-**mtools:** `composition.py` never asks for a builtin type.
+**mtools:** never asks for a builtin type (`BUILTIN_TYPES` in `composition.py`, checked in the inspection script in `script.py`).
 
 ### F6. `__OpenModelica_commandLineOptions` is not applied through `extends`
 
@@ -148,11 +148,11 @@ model Derived extends Base; end Derived;
 
 In `Base_init.xml`, `p` has `isValueChangeable = "false"`; in `Derived_init.xml` it is `"true"`. `experiment` and `__OpenModelica_simulationFlags` *are* applied through `extends`, so the behaviour is inconsistent.
 
-**mtools:** every generated wrapper takes the annotation over from the model.
+**mtools:** reads `__OpenModelica_commandLineOptions` from the model itself with `getNamedAnnotation` (`script.py`) and copies it into the wrapper. A model that only inherits the annotation therefore loses it in plain and in composed builds, with no warning, for the reason in F7 (read from the code, not run through mtools).
 
 ### F7. Annotation queries do not return inherited annotations
 
-For `model Derived extends P.A.M; end Derived;`, `getAnnotationModifierValue(Derived, "__OpenModelica_simulationFlags", "s")` returns an empty string (`"euler"` for `P.A.M`), although the binary OMC builds for `Derived` runs with euler.
+For `model Derived extends P.A.M; end Derived;`, `getAnnotationModifierValue(Derived, "__OpenModelica_simulationFlags", "s")` returns no value (`"euler"` for `P.A.M`): in `print(...)` the whole line comes out empty, and an assignment aborts the script, although the binary OMC builds for `Derived` runs with euler.
 
 **mtools:** this has a visible effect. mtools reads the solver with such a query and passes it explicitly, so a model that only *inherits* `__OpenModelica_simulationFlags(s = "euler")` runs with `dassl`, in plain and in composed builds (reproduced for a plain build on `main`). **Workaround:** set `settings.solver`.
 
@@ -204,7 +204,7 @@ After `./M -alarm=1` the process dies by SIGALRM. The `.mat` file is large, but 
 |---|---|---|---|
 | P1 | `./M.sh -I euler` (also `rk12`, `peer`, `RTEuler`) | exit 139 (SIGSEGV) | rejects every solver but `dassl`, `cvode`, `ida` |
 | P2 | `./M.sh -H 0.1 -I dassl` | every internal step is written (from `1e-24`), not the 0.1 grid | logs a warning |
-| P3 | `./M.sh -I dassl -A 1` (also `cvode`) on a long run | still running after 25 s (`cvode`) and 40 s (`dassl`), until killed from outside | enforces `settings.timeout` itself |
+| P3 | `./M.sh -I dassl -A 1` (also `cvode`) on a long run (`der(x) = y; der(y) = -x;` with `StopTime = 1e9`, `Interval = 1e7`) | still running after 25 s (`cvode`) and 40 s (`dassl`), until killed from outside | enforces `settings.timeout` itself |
 | P3 | `./M.sh -I ida -A 1` on the same run | runs to its end after 19 s, exit 0 | same |
 | P4 | `assert(x < 1, "...", AssertionLevel.warning)` | exit 0, no output at all | cannot recover the warning |
 | P5 | `x + a*y = 1; a*x + y = 0;` with `a` reaching 1 | exit 0, no message | documented limitation |
@@ -264,11 +264,13 @@ From [`docs/research/2026-11-08-simulink-fmu-import-openmodelica.md`](research/2
 
 | ID | Defect | Upstream |
 |---|---|---|
-| I1 | An FMU variable named `time` shadows the built-in `time`; simulated time froze at 0 (FMI 1.0 CS) | [#13014](https://github.com/OpenModelica/OpenModelica/issues/13014) |
-| I2 | Parameters are written after `fmi2ExitInitializationMode` | [#12893](https://github.com/OpenModelica/OpenModelica/issues/12893) |
-| I3 | Enumeration literals with spaces are emitted unquoted, a parse error | related: [#10993](https://github.com/OpenModelica/OpenModelica/issues/10993) |
-| I4 | Discrete inputs are set in Continuous-Time Mode, which strict FMUs reject, and an input change triggers no event | related: [#10985](https://github.com/OpenModelica/OpenModelica/issues/10985) (closed) |
+| I1 | An FMU variable named `time` shadows the built-in `time`; simulated time froze at 0 (FMI 1.0 CS) | [#13014](https://github.com/OpenModelica/OpenModelica/issues/13014) (closed 2026-11-14) |
+| I2 | Parameters are written after `fmi2ExitInitializationMode` | [#12893](https://github.com/OpenModelica/OpenModelica/issues/12893) (closed 2026-11-15) |
+| I3 | Enumeration literals with spaces are emitted unquoted, a parse error | related: [#10993](https://github.com/OpenModelica/OpenModelica/issues/10993) (closed 2026-11-10) |
+| I4 | Discrete inputs are set in Continuous-Time Mode, which strict FMUs reject, and an input change triggers no event | related: [#10985](https://github.com/OpenModelica/OpenModelica/issues/10985) (closed 2026-10-09) |
 | I5 | `nextEventTimeDefined` is ignored and FMU time events arrive late, as state events | related: [#13457](https://github.com/OpenModelica/OpenModelica/issues/13457) |
+
+The upstream issues for I1 to I3 and I4's related issue were closed as completed after the research note was written. Which release carries the fixes, and whether 1.27.2 does, was not checked, so I1 to I4 may no longer apply to newer versions. #13457 is still open.
 
 ## Investigated and not OMC defects
 
