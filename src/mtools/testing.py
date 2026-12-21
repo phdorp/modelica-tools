@@ -109,42 +109,92 @@ _SignalTarget: TypeAlias = float | np.bool_ | np.integer | np.floating | _Signal
 _ToleranceLevel: TypeAlias = Literal["exact", "solver-limited", "source-limited"]
 
 
-def _signal_array(values: _SignalTarget) -> NDArray[Any]:
-    if isinstance(values, np.ma.MaskedArray):
-        return np.ma.filled(values.astype(object), np.nan)
-    return np.asarray(values)
+def _signal_array(values: _SignalTarget) -> tuple[NDArray[Any], NDArray[np.bool_]]:
+    """Return the samples with their dtype and a mask of masked (missing) samples."""
+    data = np.ma.getdata(values) if isinstance(values, np.ma.MaskedArray) else np.asarray(values)
+    mask = np.ma.getmaskarray(values) if isinstance(values, np.ma.MaskedArray) else np.zeros(data.shape, dtype=bool)
+    return data, mask
 
 
 def _signal_comparisons(
     samples: NDArray[Any], target: NDArray[Any], name: str, atol: float, rtol: float
 ) -> NDArray[np.bool_]:
-    # Float arithmetic can round distinct integer samples to the same value.
-    # Object arrays can also contain Python integers of arbitrary size.
-    for values in (samples, target):
-        if values.dtype.kind == "O" or (
-            values.dtype.kind in "iu" and np.any((values >= 2**53) | (values <= -(2**53)))
-        ):
-            return _precise_signal_comparisons(samples, target, name, atol, rtol)
+    # Object arrays can contain Python integers of arbitrary size.
+    if samples.dtype.kind == "O" or target.dtype.kind == "O":
+        return _precise_signal_comparisons(samples, target, name, atol, rtol)
 
+    # Float arithmetic can round distinct integer samples to the same value.
+    large_integers = any(
+        values.dtype.kind in "iu" and np.any((values >= 2**53) | (values <= -(2**53)))
+        for values in (samples, target)
+    )
     dtype = np.result_type(samples.dtype, target.dtype, np.float64)
-    samples = samples.astype(dtype, copy=False)
-    target = target.astype(dtype, copy=False)
-    finite = np.isfinite(samples) & np.isfinite(target)
+    samples_float = samples.astype(dtype, copy=False)
+    target_float = target.astype(dtype, copy=False)
+    finite = np.isfinite(samples_float) & np.isfinite(target_float)
     with np.errstate(over="ignore", invalid="ignore"):
-        margin = atol + rtol * np.abs(target)
+        margin = atol + rtol * np.abs(target_float)
+        if large_integers:
+            return finite & _filtered_signal_comparisons(
+                samples, target, samples_float, target_float, margin, name, atol, rtol
+            )
         if name == "expected":
-            matches = np.abs(samples - target) <= margin
+            matches = np.abs(samples_float - target_float) <= margin
         elif name == "lower":
-            matches = samples >= target - margin
+            matches = samples_float >= target_float - margin
         else:
-            matches = samples <= target + margin
+            matches = samples_float <= target_float + margin
 
     # A finite margin already makes an overflowing equality residual fail.
     # Recompute overflowing margins to avoid comparing infinity to infinity.
     overflow = finite & ~np.isfinite(margin)
     if np.any(overflow):
-        matches[overflow] = _precise_signal_comparisons(samples[overflow], target[overflow], name, atol, rtol)
+        matches[overflow] = _precise_signal_comparisons(
+            samples_float[overflow], target_float[overflow], name, atol, rtol
+        )
     return finite & matches
+
+
+def _filtered_signal_comparisons(
+    samples: NDArray[Any],
+    target: NDArray[Any],
+    samples_float: NDArray[Any],
+    target_float: NDArray[Any],
+    margin: NDArray[Any],
+    name: str,
+    atol: float,
+    rtol: float,
+) -> NDArray[np.bool_]:
+    """Decide clear cases in float and only the ambiguous ones exactly.
+
+    The gap is positive when the sample satisfies the inequality and negative
+    when it does not. Each operand carries at most half an ulp of conversion
+    error. The difference, ``rtol * |target|``, the margin sum, the gap, and
+    the bound itself each add one more rounding, relative to ``|sample|``,
+    ``|target|``, or the margin. Their total stays below about
+    ``4 * eps * (|sample| + |target| + margin)``; the factor 8 is deliberately
+    loose, so a gap beyond the bound has the exact sign. Ambiguous finite
+    samples go to the exact path with the original integers. Nonfinite
+    samples and targets stay unmatched, and the caller fails them.
+    """
+    residual = samples_float - target_float
+    gap = margin - np.abs(residual) if name == "expected" else (
+        residual + margin if name == "lower" else margin - residual
+    )
+    bound = 8 * np.finfo(gap.dtype).eps * (np.abs(samples_float) + np.abs(target_float) + margin)
+    matches = gap > bound
+    ambiguous = np.isfinite(samples_float) & np.isfinite(target_float) & ~(np.abs(gap) > bound)
+    if np.result_type(samples.dtype, target.dtype).kind in "iu":
+        # Equal integers have a zero residual, which every margin admits. The
+        # comparison is exact only if numpy does not promote to float64.
+        equal = samples == target
+        matches |= equal
+        ambiguous &= ~equal
+    if np.any(ambiguous):
+        matches[ambiguous] = _precise_signal_comparisons(
+            samples[ambiguous], target[ambiguous], name, atol, rtol
+        )
+    return matches
 
 
 def _signal_fraction(value: int | float | np.generic) -> Fraction:
@@ -259,32 +309,40 @@ def assert_signal(
         if not math.isfinite(tolerance) or tolerance < 0:
             raise ValueError(f"{name} must be finite and nonnegative")
 
-    samples = _signal_array(actual)
-    times = _signal_array(time)
+    samples, samples_masked = _signal_array(actual)
+    times, times_masked = _signal_array(time)
     if samples.ndim != 1 or times.ndim != 1 or samples.shape != times.shape:
         raise ValueError("actual and time must be one-dimensional and have the same shape")
 
     targets = {}
+    missing = samples_masked | times_masked | pd.isna(samples) | pd.isna(times)
+    masked = {"actual": samples_masked, "time": times_masked}
     for name, value in (("expected", expected), ("lower", lower), ("upper", upper)):
         if value is None:
             continue
-        target = _signal_array(value)
+        target, target_masked = _signal_array(value)
         if target.ndim == 0:
             target = np.broadcast_to(target, samples.shape)
+            target_masked = np.broadcast_to(target_masked, samples.shape)
         elif target.shape != samples.shape:
             raise ValueError(f"{name} must be a scalar or have the same one-dimensional shape as time")
         targets[name] = target
+        masked[name] = target_masked
+        missing = missing | target_masked | pd.isna(target)
 
-    matches = ~(pd.isna(samples) | pd.isna(times))
+    matches = ~missing
     for name, target in targets.items():
-        matches &= ~pd.isna(target)
         matches[matches] = _signal_comparisons(samples[matches], target[matches], name, atol, rtol)
 
     violations = np.flatnonzero(~matches)
     if violations.size:
         first = violations[0]
-        details = [f"time={times[first]}", f"actual={samples[first]}"]
-        details.extend(f"{name}={target[first]}" for name, target in targets.items())
+
+        def show(label: str, values: NDArray[Any]) -> str:
+            return f"{label}={np.nan if masked[label][first] else values[first]}"
+
+        details = [show("time", times), show("actual", samples)]
+        details.extend(show(name, target) for name, target in targets.items())
         details.append(f"tolerance_level={tolerance_level}")
         if unit is not None:
             details.append(f"unit={unit}")

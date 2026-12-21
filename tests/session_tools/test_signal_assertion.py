@@ -97,6 +97,62 @@ def test_signal_reports_missing_sample(actual: Any, time: Any, expected: Any, de
         testing.assert_signal("x", actual, time, expected=expected, atol=0, rtol=0, tolerance_level="exact")
 
 
+def _count_exact_elements(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    seen: list[int] = []
+    original = testing._precise_signal_comparisons
+
+    def spy(samples: Any, target: Any, *args: Any) -> Any:
+        seen.append(len(samples))
+        return original(samples, target, *args)
+
+    monkeypatch.setattr(testing, "_precise_signal_comparisons", spy)
+    return seen
+
+
+def test_masked_float_signal_uses_vectorized_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _count_exact_elements(monkeypatch)
+    values = np.ma.array(np.linspace(0.0, 1.0, 100_000), mask=np.zeros(100_000, dtype=bool))
+    time = np.arange(100_000.0)
+    testing.assert_signal("x", values, time, expected=values, atol=1e-9, rtol=0, tolerance_level="exact")
+    assert sum(seen) == 0
+
+
+def test_large_int64_signal_uses_vectorized_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _count_exact_elements(monkeypatch)
+    values = np.arange(100_000, dtype=np.int64) + 2**53
+    testing.assert_signal(
+        "x", values, np.arange(100_000.0), expected=values, atol=1e-9, rtol=0, tolerance_level="exact"
+    )
+    assert sum(seen) < 10
+
+
+@pytest.mark.parametrize("name", ["expected", "lower", "upper"])
+@pytest.mark.parametrize("offset", [2**53, 2**60, -(2**60)])
+def test_large_integer_margin_boundary_is_inclusive(name: str, offset: int) -> None:
+    target = np.full(1000, offset, dtype=np.int64)
+    direction = -1 if name == "lower" else 1
+    samples = target.copy()
+    samples[100] = offset + direction * 4  # exactly on the margin
+    options: Any = {name: target, "atol": 4, "rtol": 0}
+    testing.assert_signal("x", samples, np.arange(1000.0), tolerance_level="exact", **options)
+    samples[500] = offset + direction * 5  # one beyond the margin
+    with pytest.raises(AssertionError, match=f"time=500.0, actual={offset + direction * 5}"):
+        testing.assert_signal("x", samples, np.arange(1000.0), tolerance_level="exact", **options)
+
+
+@pytest.mark.parametrize("kind", [float, int])
+def test_masked_sample_fails_and_unmasked_values_compare_exactly(kind: Any) -> None:
+    base = 2**53 if kind is int else 1.0
+    data = np.array([base, base + 1, base + 1], dtype=kind)
+    masked = np.ma.array(data, mask=[False, False, True])
+    # The unmasked second sample differs from the target by one: reported exactly.
+    with pytest.raises(AssertionError, match=f"time=1.0, actual={base + 1}"):
+        testing.assert_signal("x", masked, [0.0, 1.0, 2.0], expected=base, atol=0, rtol=0, tolerance_level="exact")
+    # With that sample accepted, the masked sample is the violation.
+    with pytest.raises(AssertionError, match="time=2.0, actual=nan"):
+        testing.assert_signal("x", masked, [0.0, 1.0, 2.0], expected=base + 1, atol=1, rtol=0, tolerance_level="exact")
+
+
 def test_signal_equality_reports_first_violation() -> None:
     with pytest.raises(AssertionError) as failure:
         testing.assert_signal(
