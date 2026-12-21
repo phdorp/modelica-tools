@@ -126,6 +126,46 @@ def test_large_int64_signal_uses_vectorized_comparison(monkeypatch: pytest.Monke
     assert sum(seen) < 10
 
 
+def test_rounded_residual_does_not_hide_expected_violation() -> None:
+    # Exact |diff| = 2**53 + 1 exceeds the margin 2**53; float rounds the residual down.
+    with pytest.raises(AssertionError):
+        testing.assert_signal(
+            "x", np.array([-1]), [0], expected=np.array([2.0**53]), atol=0, rtol=1.0, tolerance_level="exact"
+        )
+
+
+def test_rounded_margin_does_not_reject_upper_boundary() -> None:
+    # Exactly on the boundary: 1 <= -2**53 + (1 + 2**53); float rounds the margin to 2**53.
+    testing.assert_signal(
+        "x", np.array([1]), [0], upper=-(2.0**53), atol=1, rtol=1, tolerance_level="exact"
+    )
+
+
+def test_rounded_margin_does_not_reject_lower_boundary() -> None:
+    # Exactly on the boundary: -1 >= 2**53 - (1 + 2**53); float rounds the margin to 2**53.
+    testing.assert_signal(
+        "x", np.array([-1]), [0], lower=2.0**53, atol=1, rtol=1, tolerance_level="exact"
+    )
+
+
+def test_equal_float_signal_uses_vectorized_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _count_exact_elements(monkeypatch)
+    values = np.sin(np.arange(100_000.0))
+    testing.assert_signal(
+        "x", values, np.arange(100_000.0), expected=values.copy(), atol=0, rtol=0, tolerance_level="exact"
+    )
+    assert sum(seen) < 10
+
+
+def test_typical_float_signal_uses_vectorized_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _count_exact_elements(monkeypatch)
+    t = np.linspace(0, 10, 100_000)
+    testing.assert_signal(
+        "x", np.sin(t), t, expected=np.sin(t) + 1e-12, atol=1e-9, rtol=0, tolerance_level="exact"
+    )
+    assert sum(seen) < 10
+
+
 @pytest.mark.parametrize("name", ["expected", "lower", "upper"])
 @pytest.mark.parametrize("offset", [2**53, 2**60, -(2**60)])
 def test_large_integer_margin_boundary_is_inclusive(name: str, offset: int) -> None:

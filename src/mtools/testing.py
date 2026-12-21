@@ -119,40 +119,31 @@ def _signal_array(values: _SignalTarget) -> tuple[NDArray[Any], NDArray[np.bool_
 def _signal_comparisons(
     samples: NDArray[Any], target: NDArray[Any], name: str, atol: float, rtol: float
 ) -> NDArray[np.bool_]:
-    # Object arrays can contain Python integers of arbitrary size.
-    if samples.dtype.kind == "O" or target.dtype.kind == "O":
+    # Object arrays can contain Python integers of arbitrary size. Extended
+    # precision floats exceed the float64 filter's error model.
+    if any(values.dtype.kind == "O" or values.dtype.itemsize > 8 and values.dtype.kind in "fc"
+           for values in (samples, target)):
         return _precise_signal_comparisons(samples, target, name, atol, rtol)
 
-    # Float arithmetic can round distinct integer samples to the same value.
-    large_integers = any(
-        values.dtype.kind in "iu" and np.any((values >= 2**53) | (values <= -(2**53)))
-        for values in (samples, target)
-    )
     dtype = np.result_type(samples.dtype, target.dtype, np.float64)
     samples_float = samples.astype(dtype, copy=False)
     target_float = target.astype(dtype, copy=False)
-    finite = np.isfinite(samples_float) & np.isfinite(target_float)
     with np.errstate(over="ignore", invalid="ignore"):
         margin = atol + rtol * np.abs(target_float)
-        if large_integers:
-            return finite & _filtered_signal_comparisons(
-                samples, target, samples_float, target_float, margin, name, atol, rtol
-            )
-        if name == "expected":
-            matches = np.abs(samples_float - target_float) <= margin
-        elif name == "lower":
-            matches = samples_float >= target_float - margin
-        else:
-            matches = samples_float <= target_float + margin
-
-    # A finite margin already makes an overflowing equality residual fail.
-    # Recompute overflowing margins to avoid comparing infinity to infinity.
-    overflow = finite & ~np.isfinite(margin)
-    if np.any(overflow):
-        matches[overflow] = _precise_signal_comparisons(
-            samples_float[overflow], target_float[overflow], name, atol, rtol
+        return _filtered_signal_comparisons(
+            samples, target, samples_float, target_float, margin, name, atol, rtol
         )
-    return finite & matches
+
+
+def _equal_signal_values(samples: NDArray[Any], target: NDArray[Any]) -> NDArray[np.bool_]:
+    """Mark samples that equal their target exactly; others may or may not."""
+    equal = samples == target
+    if np.result_type(samples.dtype, target.dtype).kind == "f":
+        # numpy compares in float64, which is inexact for integers of 2**53 or more.
+        for values in (samples, target):
+            if values.dtype.kind in "iu":
+                equal &= (values < 2**53) & (values > -(2**53))
+    return equal
 
 
 def _filtered_signal_comparisons(
@@ -168,28 +159,32 @@ def _filtered_signal_comparisons(
     """Decide clear cases in float and only the ambiguous ones exactly.
 
     The gap is positive when the sample satisfies the inequality and negative
-    when it does not. Each operand carries at most half an ulp of conversion
-    error. The difference, ``rtol * |target|``, the margin sum, the gap, and
-    the bound itself each add one more rounding, relative to ``|sample|``,
-    ``|target|``, or the margin. Their total stays below about
-    ``4 * eps * (|sample| + |target| + margin)``; the factor 8 is deliberately
-    loose, so a gap beyond the bound has the exact sign. Ambiguous finite
-    samples go to the exact path with the original integers. Nonfinite
-    samples and targets stay unmatched, and the caller fails them.
+    when it does not. Floating-point operands are exact as given, and float16
+    and float32 promote exactly to float64; integers of 2**53 or more carry
+    at most half an ulp of conversion error. The difference,
+    ``rtol * |target|``, the margin sum, the gap, and the bound itself each add
+    one more rounding, relative to ``|sample|``, ``|target|``, or the margin.
+    Their total stays below about
+    ``4 * eps * (|sample| + |target| + margin)``, plus a few smallest
+    subnormals for underflow; the factor 8 is deliberately loose, so a gap
+    beyond the bound has the exact sign. Ambiguous finite samples, including
+    those whose margin, gap, or bound overflowed, go to the exact path with the
+    original values. Nonfinite samples and targets stay unmatched.
     """
+    finite = np.isfinite(samples_float) & np.isfinite(target_float)
     residual = samples_float - target_float
     gap = margin - np.abs(residual) if name == "expected" else (
         residual + margin if name == "lower" else margin - residual
     )
-    bound = 8 * np.finfo(gap.dtype).eps * (np.abs(samples_float) + np.abs(target_float) + margin)
-    matches = gap > bound
-    ambiguous = np.isfinite(samples_float) & np.isfinite(target_float) & ~(np.abs(gap) > bound)
-    if np.result_type(samples.dtype, target.dtype).kind in "iu":
-        # Equal integers have a zero residual, which every margin admits. The
-        # comparison is exact only if numpy does not promote to float64.
-        equal = samples == target
-        matches |= equal
-        ambiguous &= ~equal
+    info = np.finfo(gap.dtype)
+    bound = 8 * info.eps * (np.abs(samples_float) + np.abs(target_float) + margin)
+    bound += 8 * info.smallest_subnormal
+    matches = finite & (gap > bound)
+    ambiguous = finite & ~(np.abs(gap) > bound)
+    # Equal values have a zero residual, which every margin admits.
+    equal = finite & _equal_signal_values(samples, target)
+    matches |= equal
+    ambiguous &= ~equal
     if np.any(ambiguous):
         matches[ambiguous] = _precise_signal_comparisons(
             samples[ambiguous], target[ambiguous], name, atol, rtol
