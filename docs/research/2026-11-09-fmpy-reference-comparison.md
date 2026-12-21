@@ -1,6 +1,6 @@
 # FMPy as a simulator for reference-model comparison tests
 
-> Status (2026-12-21): written before Pydelica was replaced by the OMC backend ([#68](https://github.com/phdorp/modelica-tools/pull/68)) and before FMU runs landed ([#110](https://github.com/phdorp/modelica-tools/pull/110)). "Today" and the repo references (`a80e92b`) describe that older state.
+> Status (2026-12-21): written before Pydelica was replaced by the OMC backend ([#68](https://github.com/phdorp/modelica-tools/pull/68)) and before FMU runs landed ([#110](https://github.com/phdorp/modelica-tools/pull/110)). "Today", "not implemented", "missing", the `file:line` citations and the repo references (`a80e92b`) describe that older state; see `docs/omc-backend.md` and `docs/fmu-runs.md` for the current behaviour. The Simulink note named below as untracked is added by [#143](https://github.com/phdorp/modelica-tools/pull/143).
 
 Date: 2026-11-09
 Sources: FMPy source at tag [`v0.3.32`](https://github.com/CATIA-Systems/FMPy/tree/v0.3.32) (commit `e42e288`), its `README.md`, `pyproject.toml`, `LICENSE.txt` and [PyPI metadata](https://pypi.org/project/FMPy/0.3.32/);
