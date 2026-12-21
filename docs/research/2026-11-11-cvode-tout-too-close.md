@@ -9,7 +9,7 @@ Sources:
 
 Observed with OpenModelica 1.27.2 (`omc`), FMPy 0.3.32 and 0.3.29 on Python 3.11.18 (`uv run --no-project --python 3.11 --with fmpy==…`), Debian 13 x86_64.
 
-Prior work: [What OMC's FMU export gives mtools](2026-11-10-omc-fmu-export.md) ("Other observations") measured the failures and guessed at a cause without confirming it. [FMPy as a simulator for reference-model comparison tests](https://github.com/phdorp/modelica-tools/blob/research/fmpy-reference-comparison/docs/research/2026-11-09-fmpy-reference-comparison.md) mentions #882.
+Prior work: [What OMC's FMU export gives mtools](2026-11-10-omc-fmu-export.md) ("Other observations") measured the failures and guessed at a cause without confirming it. [FMPy as a simulator for reference-model comparison tests](2026-11-09-fmpy-reference-comparison.md) mentions #882.
 
 ## Question
 

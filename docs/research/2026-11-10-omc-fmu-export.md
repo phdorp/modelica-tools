@@ -8,7 +8,7 @@ FMI specification sources [`v2.0.4`](https://github.com/modelica/fmi-standard/tr
 FMPy source at tag [`v0.3.32`](https://github.com/CATIA-Systems/FMPy/tree/v0.3.32);
 this repo at `bae149a` (`origin/main`, after #68).
 Observed with OpenModelica 1.27.2 (`omc`, compiler `clang` 19.1.7 as configured by OMC, CMake 3.31.6), MSL 4.1.0, FMPy 0.3.32 on Python 3.11.18 (`uv run --no-project --python 3.11 --with fmpy==0.3.32`), Debian 13.7 x86_64, 4 cores.
-Prior work: [FMPy as a simulator for reference-model comparison tests](https://github.com/phdorp/modelica-tools/blob/research/fmpy-reference-comparison/docs/research/2026-11-09-fmpy-reference-comparison.md) (FMPy capabilities, bit-identical OMC-exported vs Reference FMU). Its findings are taken as given.
+Prior work: [FMPy as a simulator for reference-model comparison tests](2026-11-09-fmpy-reference-comparison.md) (FMPy capabilities, bit-identical OMC-exported vs Reference FMU). Its findings are taken as given.
 
 ## Question
 
