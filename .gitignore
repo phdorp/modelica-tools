@@ -22,4 +22,5 @@ multirun
 !/.opencode/plugins/
 /.opencode/plugins/*
 !/.opencode/plugins/skills.js
-/.agents
+/.agents/*
+!/.agents/skills

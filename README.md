@@ -1,5 +1,7 @@
 # modelica-tools
 
+For Codex project skills, initialize the skills submodule with `git submodule update --init` and restart Codex. The project exposes those skills through `.agents/skills`.
+
 A Python toolkit for configuring and running [Modelica](https://modelica.org/) simulations with [OpenModelica](https://openmodelica.org/) from Python.
 
 `modelica-tools` drives the `omc` compiler directly: it builds a model once, caches the build by content, runs it with per-run parameters and settings, and returns typed [pandas](https://pandas.pydata.org/) DataFrames. Typed configuration dataclasses and a registry system powered by [Hydra](https://hydra.cc) / [hydra-zen](https://github.com/mit-ll/hydra-zen) let you define a simulation setup once in Python, then override, compose and sweep it from the command line.
