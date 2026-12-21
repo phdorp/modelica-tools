@@ -1,3 +1,4 @@
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -164,6 +165,133 @@ def test_typical_float_signal_uses_vectorized_comparison(monkeypatch: pytest.Mon
         "x", np.sin(t), t, expected=np.sin(t) + 1e-12, atol=1e-9, rtol=0, tolerance_level="exact"
     )
     assert sum(seen) < 10
+
+
+def test_tolerance_below_float_resolution_uses_vectorized_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _count_exact_elements(monkeypatch)
+    t = np.linspace(0, 10, 100_000)
+    testing.assert_signal(
+        "x", 1e9 + np.sin(t) + 1e-7, t, expected=1e9 + np.sin(t), atol=1e-6, rtol=0, tolerance_level="exact"
+    )
+    assert sum(seen) < 10
+
+
+def test_difference_on_the_limit_uses_vectorized_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _count_exact_elements(monkeypatch)
+    t = np.arange(100_000.0)
+    testing.assert_signal("x", t, t, expected=t - 1, atol=1, rtol=0, tolerance_level="exact")
+    assert sum(seen) < 10
+
+
+def test_difference_one_ulp_past_the_limit_uses_vectorized_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _count_exact_elements(monkeypatch)
+    t = np.arange(100_000.0)
+    with pytest.raises(AssertionError, match=r"time=0\.0, actual=0\.0, expected=-1\.0"):
+        testing.assert_signal(
+            "x", t, t, expected=t - 1, atol=np.nextafter(1.0, 0.0), rtol=0, tolerance_level="exact"
+        )
+    assert sum(seen) < 10
+
+
+def test_large_int64_matches_equal_float_target_vectorized(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _count_exact_elements(monkeypatch)
+    values = 2**60 + 256 * np.arange(100_000, dtype=np.int64)  # exactly representable as float64
+    testing.assert_signal(
+        "x", values, np.arange(100_000.0), expected=values.astype(np.float64), atol=0, rtol=0,
+        tolerance_level="exact",
+    )
+    assert sum(seen) < 10
+
+
+def test_one_ulp_differences_report_first_sample_vectorized(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _count_exact_elements(monkeypatch)
+    t = np.arange(100_000.0)
+    values = 2 + np.sin(t)
+    with pytest.raises(AssertionError, match=r"time=0\.0, actual=2\.0, expected=2\.0000000000000004"):
+        testing.assert_signal(
+            "x", values, t, expected=np.nextafter(values, 4), atol=0, rtol=0, tolerance_level="exact"
+        )
+    assert sum(seen) < 10
+
+
+@pytest.mark.parametrize(
+    ("actual", "expected", "atol"),
+    [
+        (np.array([2**63 - 1]), 2.0**63, 1),
+        (np.array([2**64 - 1], dtype=np.uint64), 2.0**64, 1),
+        (np.array([2**64 - 2049], dtype=np.uint64), 2.0**64 - 2048, 1),
+        (np.array([-(2**63)]), -(2.0**63) - 2048, 2048),
+    ],
+)
+def test_integer_extremes_compare_exactly(actual: Any, expected: float, atol: int) -> None:
+    testing.assert_signal("x", actual, [0], expected=expected, atol=atol, rtol=0, tolerance_level="exact")
+    with pytest.raises(AssertionError, match=f"actual={actual[0]}"):
+        testing.assert_signal(
+            "x", actual, [0], expected=expected, atol=np.nextafter(float(atol), 0.0), rtol=0,
+            tolerance_level="exact",
+        )
+
+
+@pytest.mark.parametrize("name", ["expected", "lower", "upper"])
+def test_rounded_relative_margin_does_not_admit_sample(name: str) -> None:
+    # 3 * float(1/3) is just below 1, though it rounds to 1.0 in float.
+    direction = -1 if name == "lower" else 1
+    options: Any = {name: 3.0}
+    with pytest.raises(AssertionError, match=f"actual={3.0 + direction}"):
+        testing.assert_signal("x", [3.0 + direction], [0], atol=0, rtol=1 / 3, tolerance_level="exact", **options)
+
+
+def test_relative_margin_below_subnormal_resolution_stays_exact() -> None:
+    # The sample sits on rtol * target rounded; the exact product is smaller by
+    # less than the smallest subnormal, so the sample is past the margin.
+    with pytest.raises(AssertionError, match="actual=8.615099065184596e-308"):
+        testing.assert_signal(
+            "x", [8.615099065184596e-308], [0], upper=3.5123209816958493e-308, atol=0,
+            rtol=1.4528222534561688, tolerance_level="exact",
+        )
+
+
+def test_margin_beyond_float_range_admits_sample() -> None:
+    # The margin 1.7e308 + 0.85e308 overflows float, yet covers the tiny difference.
+    testing.assert_signal(
+        "x", [np.finfo(np.float64).max], [0], expected=1.7e308, atol=1.7e308, rtol=0.5,
+        tolerance_level="exact",
+    )
+
+
+@pytest.mark.parametrize("name", ["expected", "lower", "upper"])
+def test_zero_signal_matches_zero_target_without_tolerance(name: str) -> None:
+    options: Any = {name: 0.0}
+    testing.assert_signal("x", [0.0, -0.0], [0, 1], atol=0, rtol=0, tolerance_level="exact", **options)
+
+
+@pytest.mark.parametrize("value", [np.inf, -np.inf])
+@pytest.mark.parametrize("name", ["expected", "lower", "upper"])
+def test_infinite_sample_fails_against_equal_infinite_target(name: str, value: float) -> None:
+    options: Any = {name: value}
+    with pytest.raises(AssertionError, match=f"actual={value}"):
+        testing.assert_signal("x", [value], [0], atol=0, rtol=0, tolerance_level="exact", **options)
+
+
+_TINY = 2.0**-1074
+
+
+@pytest.mark.parametrize(
+    ("target", "atol", "rtol", "on", "past"),
+    [(2 * _TINY, 3 * _TINY, 0, 3, 4), (16 * _TINY, 0, 0.25, 4, 5)],
+    ids=["atol", "rtol"],
+)
+@pytest.mark.parametrize("name", ["expected", "lower", "upper"])
+def test_subnormal_margin_boundary_is_inclusive(
+    name: str, target: float, atol: float, rtol: float, on: int, past: int
+) -> None:
+    direction = -1 if name == "lower" else 1
+    samples = target + direction * np.array([0, on, past]) * _TINY
+    options: Any = {name: np.full(3, target), "atol": atol, "rtol": rtol}
+    with pytest.raises(AssertionError, match=re.escape(f"time=2.0, actual={samples[2]}")):
+        testing.assert_signal("x", samples, [0.0, 1.0, 2.0], tolerance_level="exact", **options)
+    options[name] = np.full(2, target)
+    testing.assert_signal("x", samples[:2], [0.0, 1.0], tolerance_level="exact", **options)
 
 
 @pytest.mark.skipif(np.finfo(np.longdouble).nmant <= 52, reason="longdouble is no wider than float64")
