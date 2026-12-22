@@ -75,7 +75,6 @@ of them by parameter path, such as the parameters of one sweep case.
 
 from __future__ import annotations
 
-import copy
 import dataclasses
 import functools
 import math
@@ -1246,6 +1245,7 @@ def _replace_parameter(params: Any, path: Sequence[str], value: Any) -> Any:
     return dataclasses.replace(params, **{head: value})
 
 
+@functools.cache
 def experiment_parameters(
     registry: Registry, name: str, *, run_config: RunConfig | str | None = None
 ) -> Any:
@@ -1254,9 +1254,9 @@ def experiment_parameters(
     The parameters are read from the composed run config
     (``registry.compose_experiment(name).settings.parameters``), so a test's
     expectation follows the run config rather than a module-level default.
-    Each ``(registry, name, run_config)`` is composed once per process, so
-    later changes to the registry are not picked up. Every call returns its own
-    copy.
+    Each ``(registry, name, run_config)`` is composed once per process; the
+    returned instance is shared, so treat it as read-only and derive variants
+    with :func:`replace_parameters`.
 
     Args:
         registry: Registry the experiment is registered in.
@@ -1268,14 +1268,5 @@ def experiment_parameters(
     Returns:
         The ``settings.parameters`` node converted with ``OmegaConf.to_object``.
     """
-    # mypy cannot see that protocol instances and run config types are hashable.
-    return copy.deepcopy(_composed_parameters(registry, name, run_config))  # type: ignore[arg-type]
-
-
-@functools.cache
-def _composed_parameters(
-    registry: Registry, name: str, run_config: RunConfig | str | None
-) -> Any:
-    """Compose and convert the parameters of :func:`experiment_parameters`, once per key."""
     config = registry.compose_experiment(name, run_config=run_config)
     return OmegaConf.to_object(config.settings.parameters)

@@ -147,10 +147,3 @@ def test_experiment_parameters_composes_with_run_config():
     testing.experiment_parameters(registry, "a")
     params = testing.experiment_parameters(registry, "a", run_config="reference")
     assert params == _Vehicle(mass=9.0)
-
-
-def test_experiment_parameters_returns_an_independent_copy():
-    registry = _ParameterRegistry()
-    testing.experiment_parameters(registry, "a").engine.thrust = 99.0
-    assert testing.experiment_parameters(registry, "a") == _Vehicle(mass=1.0)
-    assert registry.composed == ["a"]
