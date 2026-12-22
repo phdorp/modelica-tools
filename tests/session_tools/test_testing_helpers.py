@@ -14,14 +14,17 @@ registry. Covered behavior:
 """
 
 import dataclasses
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
-from omegaconf import OmegaConf
+from hydra_zen import ZenStore
+from omegaconf import II, MISSING, OmegaConf
 from test_testing import FakeRegistry
 
 import mtools.testing as testing
+from mtools.hydra_registry import HydraZenRegistry, SlotOption, SlotRef
 
 
 def _results() -> pd.DataFrame:
@@ -162,9 +165,6 @@ def test_replace_parameters_unknown_field_raises():
 class _ParameterRegistry(FakeRegistry):
     """Registry double: composes each experiment to ``settings.parameters`` of a ``_Vehicle``."""
 
-    def __init__(self):
-        super().__init__()
-
     @property
     def composed(self) -> list[str]:
         return [call["compose_experiment"] for call in self.calls]
@@ -206,3 +206,87 @@ def test_experiment_parameters_composes_once_per_slot_choice():
     for option in ["pn", "pn", "pp"]:
         testing.experiment_parameters(registry, "a", slots={"law": option})
     assert [call["overrides"] for call in registry.calls] == [["build/slot/law=pn"], ["build/slot/law=pp"]]
+
+
+@dataclasses.dataclass
+class _State:
+    px: float = 0.0
+    py: float = 0.0
+
+
+@dataclasses.dataclass
+class _Body:
+    k: float = 1.0
+
+
+@dataclasses.dataclass
+class _LagBody(_Body):
+    tau: float = MISSING
+
+
+@dataclasses.dataclass
+class _Case:
+    phi: float = 0.5
+    twice: float = II(".phi")
+    required: float = MISSING
+    state: _State = dataclasses.field(default_factory=_State)
+    body: _Body = dataclasses.field(default_factory=_Body)
+
+
+@pytest.fixture(scope="module")
+def case_registry():
+    """A real registry: experiment ``case`` with a required parameter and a slot with options."""
+    registry = HydraZenRegistry(ZenStore())
+    registry.register_slot(
+        SlotRef("body", _Body),
+        {"plain": "Lib.Plain", "lag": SlotOption("Lib.Lag", _LagBody())},
+        default="plain",
+    )
+    registry.register_group_option("settings/parameters", "base", _Case(), default=True)
+    base = registry.create_run(
+        model_name="M",
+        model_path=Path("M.mo"),
+        include_experiment_group=True,
+        name="default",
+    )
+    registry.register_experiment(name="case", base_run_config=base, overrides={"settings/parameters": _Case()})
+    return registry
+
+
+def test_experiment_parameters_composes_a_required_swept_value(case_registry):
+    params = testing.experiment_parameters(case_registry, "case", values={"required": 3.0})
+    assert params.required == 3.0
+
+
+def test_experiment_parameters_derives_from_a_swept_value(case_registry):
+    params = testing.experiment_parameters(case_registry, "case", values={"required": 1.0, "phi": 1.0})
+    assert params.twice == 1.0
+
+
+def test_experiment_parameters_composes_a_slot_only_value(case_registry):
+    params = testing.experiment_parameters(
+        case_registry, "case", slots={"body": "lag"}, values={"required": 1.0, "body.tau": 2.0}
+    )
+    assert params.body == _LagBody(tau=2.0)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"px": 1.0, "py": 2.0},
+        _State(1.0, 2.0),
+        (1.0, 2.0),
+        [1.0, 2.0],
+        (("px", 1.0), ("py", 2.0)),
+    ],
+    ids=["dict", "dataclass", "tuple", "list", "result-key"],
+)
+def test_experiment_parameters_composes_every_form_of_a_sweep_value(case_registry, value):
+    params = testing.experiment_parameters(case_registry, "case", values={"required": 1.0, "state": value})
+    assert params.state == _State(1.0, 2.0)
+
+
+def test_experiment_parameters_composes_equal_values_of_distinct_types_apart(case_registry):
+    one = testing.experiment_parameters(case_registry, "case", values={"required": 1.0})
+    two = testing.experiment_parameters(case_registry, "case", values={"required": 2.0})
+    assert (one.required, two.required) == (1.0, 2.0)

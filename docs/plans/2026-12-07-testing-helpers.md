@@ -2,7 +2,7 @@
 
 **Goal:** `mtools.testing` offers the helpers that test definitions share, so a test module holds only its scenarios and acceptance conditions.
 
-**Architecture:** Four public functions at the end of `src/mtools/testing.py`: `signal_values` and `vector_values` read a signal of a result table, optionally resampled onto another time grid (floating-point signals only, value after an event, no extrapolation); `replace_parameters` returns a copy of a dataclass parameter tree with fields replaced by dotted parameter path; `experiment_parameters` returns the parameters an experiment's composed run config sets, cached per registry, name, run config and slot options; the cached instance is shared. The reference comparison with `interpolate` shares its end-of-span rounding rule (`clamp_to_span` in `src/mtools/internal/testing.py`).
+**Architecture:** Four public functions at the end of `src/mtools/testing.py`: `signal_values` and `vector_values` read a signal of a result table, optionally resampled onto another time grid (floating-point signals only, value after an event, no extrapolation); `replace_parameters` returns a copy of a dataclass parameter tree with fields replaced by dotted parameter path; `experiment_parameters` returns the parameters an experiment's composed run config sets, cached per registry, name, run config, slot options and swept values (composed as sweep overrides); the cached instance is shared. The reference comparison with `interpolate` shares its end-of-span rounding rule (`clamp_to_span` in `src/mtools/internal/testing.py`).
 
 **Tech Stack:** Python 3.11, numpy, pandas, omegaconf, pytest.
 
@@ -32,7 +32,7 @@
 - `signal_values(results: pd.DataFrame, name: str, *, time: ArrayLike | None = None) -> np.ndarray`
 - `vector_values(results: pd.DataFrame, name: str, size: int, *, time: ArrayLike | None = None) -> np.ndarray`, shape `(n, size)` from `name[1]..name[size]`
 - `replace_parameters(params: T, values: Mapping[str, Any]) -> T`
-- `experiment_parameters(registry: Registry, name: str, *, run_config: RunConfig | str | None = None, slots: Mapping[str, str] | None = None) -> Any`
+- `experiment_parameters(registry: Registry, name: str, *, run_config: RunConfig | str | None = None, slots: Mapping[str, str] | None = None, values: Mapping[str, SweepValue] | None = None, prefix: str = "settings.parameters") -> Any`
 
 - [ ] **Step 1:** One slice per function: write its tests, run `uv run pytest tests/session_tools/test_testing_helpers.py -n0 -q` and see them fail with `AttributeError`, implement, see them pass.
 - [ ] **Step 2:** Run the checks in Global Constraints. Expected: all pass.

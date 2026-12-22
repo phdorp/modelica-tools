@@ -294,8 +294,8 @@ column order.
 `mtools.testing` also has helpers for test definitions:
 
 - `signal_values(results, "x", time=...)` and `vector_values(results, "r", 3)` read signals of a result, optionally resampled.
-- `experiment_parameters(registry, "turn_left", run_config=..., slots=...)` returns the parameters a run config and its slot options set.
-- `replace_parameters(params, {"vehicle.tau": 2.0})` derives a variant by parameter path, such as for one sweep case.
+- `experiment_parameters(registry, "turn_left", run_config=..., slots=..., values=...)` returns the parameters a run config, its slot options and swept values give, such as those of one sweep case.
+- `replace_parameters(params, {"vehicle.tau": 2.0})` derives a variant by parameter path, without recomputing interpolations.
 
 ### Breaking changes
 

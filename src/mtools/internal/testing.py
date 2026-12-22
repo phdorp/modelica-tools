@@ -93,6 +93,61 @@ def _to_hashable(value: SweepValue) -> Hashable:
     return cast(Hashable, value)
 
 
+def _thaw_key_value(value: SweepValue, node: object) -> SweepValue:
+    """Turn a result key's frozen dict (sorted ``(key, value)`` pairs) back into a dict.
+
+    ``node`` is the config the value targets, as plain containers; only a tuple
+    of pairs naming keys of a mapping ``node`` is a frozen dict.
+    """
+    if not (isinstance(value, tuple) and value and isinstance(node, dict)):
+        return value
+    if not all(isinstance(item, tuple) and len(item) == 2 and item[0] in node for item in value):
+        return value
+    pairs = cast("tuple[tuple[str, SweepValue], ...]", value)
+    return {key: _thaw_key_value(item, node[key]) for key, item in pairs}
+
+
+def value_overrides(
+    registry: Registry,
+    experiment_name: str,
+    values: Mapping[str, SweepValue],
+    prefix: str,
+    run_config: RunConfig | str | None,
+    overrides: list[str],
+) -> list[str]:
+    """Return the overrides setting each parameter to one sweep value, as a sweep job does.
+
+    ``values`` may hold the entries of ``sweep_params`` or of a result key.
+    ``overrides`` are the slot choices the targets are looked up with.
+    """
+    result = []
+    for param, value in values.items():
+        if isinstance(value, (list, tuple)):
+            node = _resolve_node(registry, experiment_name, param, prefix, run_config, overrides)
+            value = _thaw_key_value(value, node)
+            value = _normalize_sweep_value(value, list(node) if isinstance(node, dict) else None, param)
+        result.append(f"{prefix}.{param}={_to_hydra_value(value)}")
+    return result
+
+
+def _resolve_node(
+    registry: Registry,
+    experiment_name: str,
+    param: str,
+    prefix: str,
+    run_config: RunConfig | str | None = None,
+    overrides: list[str] | None = None,
+) -> object:
+    """Return the config node targeted by a parameter as plain containers, or ``None``."""
+    try:
+        node = registry.compose_experiment(experiment_name, run_config=run_config, overrides=overrides)
+        for part in f"{prefix}.{param}".split("."):
+            node = node[part] if OmegaConf.is_config(node) or isinstance(node, Mapping) else getattr(node, part)
+        return OmegaConf.to_container(node) if OmegaConf.is_config(node) else node
+    except Exception:
+        return None
+
+
 def _resolve_field_names(
     registry: Registry,
     experiment_name: str,
@@ -118,26 +173,8 @@ def _resolve_field_names(
     Returns:
         Field names in config order, or ``None``.
     """
-    try:
-        base = registry.compose_experiment(experiment_name, run_config=run_config)
-    except Exception:
-        return None
-    node = base
-    try:
-        for part in f"{prefix}.{param}".split("."):
-            if OmegaConf.is_config(node):
-                node = node[part]
-            elif isinstance(node, Mapping):
-                node = node[part]
-            else:
-                node = getattr(node, part)
-        if OmegaConf.is_dict(node):
-            return cast(list[str], list(node.keys()))
-        if isinstance(node, Mapping):
-            return cast(list[str], list(node.keys()))
-    except Exception:
-        return None
-    return None
+    node = _resolve_node(registry, experiment_name, param, prefix, run_config)
+    return list(node) if isinstance(node, dict) else None
 
 
 def _normalize_sweep_value(value: SweepValue, field_names: list[str] | None, param: str) -> SweepValue:
@@ -238,8 +275,9 @@ def _select_job_value(config: object, path: str) -> object:
 def clamp_to_span(times: np.ndarray, targets: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Clamp resampling targets to the span of ``times``, forgiving rounding.
 
-    Runs of one experiment can end a few units in the last place apart (FMU
-    against native runs), so targets that close to an end count as that end.
+    Runs of one experiment can end a few units in the last place apart (Model
+    Exchange against Co-Simulation, say), so targets that close to an end count
+    as that end.
 
     Returns:
         The clamped targets, and the targets outside the span by more than
@@ -263,7 +301,7 @@ def align(
     Raises:
         AssertionError: If either table is empty, the candidate's times aren't
             increasing, or a reference time (``NaN`` included) lies outside the
-            candidate's span.
+            candidate's span by more than rounding.
     """
     actual = actual.drop_duplicates("time", keep="last")
     reference = reference.drop_duplicates("time", keep="last")
@@ -578,10 +616,10 @@ class _SweepPlan:
         """Return the Hydra override strings selecting the experiment and sweeping each param."""
         return [
             f"{EXPERIMENT_GROUP}={self.experiment}",
-            *(
-                f"{_SLOT_GROUP_PREFIX}{slot}={','.join(options)}"
+            *slot_overrides([
+                (slot, ",".join(options))
                 for slot, options in zip(self.slots, self.options_per_slot, strict=True)
-            ),
+            ]),
             *(
                 f"{self.prefix}.{param}={','.join(_to_hydra_value(value) for value in normalized)}"
                 for param, normalized in zip(self.params, self.normalized_per_param, strict=True)

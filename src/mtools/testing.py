@@ -70,13 +70,12 @@ acceptance condition and not the mechanics: :func:`signal_values` and
 :func:`vector_values` read a signal of a result table, optionally resampled
 onto another time grid; :func:`experiment_parameters` returns the parameters
 an experiment's run config sets; :func:`replace_parameters` derives a variant
-of them by parameter path, such as the parameters of one sweep case.
+of them by parameter path.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import functools
 import math
 from abc import ABC
 from collections.abc import Hashable, Mapping, Sequence
@@ -677,7 +676,7 @@ class ExperimentBase(ABC):
     #: both sides, the candidate is interpolated onto the reference's time
     #: points (linearly for float columns, last value at or before the time
     #: for Integer and Boolean columns), and ``time`` isn't compared.
-    #: Reference times must lie within the candidate's time span.
+    #: Reference times must lie within the candidate's time span, up to rounding.
     interpolate: ClassVar[bool] = False
 
     #: Name of the fixture that populates ``results`` (private, set by each base).
@@ -1242,16 +1241,9 @@ def replace_parameters(params: ParamsType, values: Mapping[str, Any]) -> ParamsT
     The copy is shallow: nested objects on no replaced path are shared with
     ``params``, so do not mutate them.
 
-    A result key of a sweep lists the slot option names before the parameter
-    values, so the parameters of one sweep case with scalar axes are::
-
-        slots = dict(zip(cls.sweep_slots, key))
-        params = experiment_parameters(registry, cls.name, slots=slots)
-        values = key[len(slots):]
-        replace_parameters(params, dict(zip(cls.sweep_params, values, strict=True)))
-
-    Keys hold lists, dicts and dataclass values as tuples, so for such an axis
-    pass a dataclass instance for the field instead.
+    Nothing is recomputed, so a parameter interpolated from a replaced one keeps
+    its old value; for the parameters of a sweep case use
+    :func:`experiment_parameters`.
 
     Args:
         params: Dataclass instance at the root of the parameter tree.
@@ -1283,6 +1275,8 @@ def experiment_parameters(
     *,
     run_config: RunConfig | str | None = None,
     slots: Mapping[str, str] | None = None,
+    values: Mapping[str, SweepValue] | None = None,
+    prefix: str = "settings.parameters",
 ) -> Any:
     """Return the parameters experiment ``name`` runs with, as the dataclass they were declared with.
 
@@ -1293,6 +1287,15 @@ def experiment_parameters(
     instance is shared, so treat it as read-only and derive variants with
     :func:`replace_parameters`.
 
+    ``slots`` and ``values`` are composed as the overrides of a sweep job, so
+    slot-option parameters, required parameters and interpolations come out as
+    the job has them. The parameters of the sweep case with result key
+    ``key`` are::
+
+        slots = dict(zip(cls.sweep_slots, key))
+        values = dict(zip(cls.sweep_params, key[len(slots):], strict=True))
+        experiment_parameters(registry, cls.name, slots=slots, values=values)
+
     Args:
         registry: Registry the experiment is registered in. It is part of the
             cache key, so it must be hashable.
@@ -1301,25 +1304,36 @@ def experiment_parameters(
             ``reference_run_config`` of a reference test; defaults to the run
             config the experiment was registered with.
         slots: Slot group name to option name, each composed as
-            ``build/slot/<name>=<option>`` like a job of a slot sweep, so the
-            parameters an option carries are included.
+            ``build/slot/<name>=<option>``.
+        values: Parameter path to one value, in any form ``sweep_params``
+            accepts or a result key holds.
+        prefix: Package the paths of ``values`` are relative to, as the test
+            class's ``sweep_param_prefix``.
 
     Returns:
         The ``settings.parameters`` node converted with ``OmegaConf.to_object``.
+
+    Raises:
+        KeyError: If no experiment is registered under ``name``.
+        ValueError: If ``run_config`` is unknown or not bound to the
+            experiment, or a positional value has the wrong number of fields.
+        TypeError: If a value cannot be written as a Hydra override.
+        hydra.errors.ConfigCompositionException: If a slot, option or path does
+            not exist or a value has the wrong type.
+        omegaconf.errors.MissingMandatoryValue: If a required parameter is
+            left unset.
     """
-    choices = tuple(sorted((slots or {}).items()))
-    # mypy cannot see that protocol instances and run config types are hashable.
-    return _composed_parameters(registry, name, run_config, choices)  # type: ignore[arg-type]
+    choices = _internal.slot_overrides(sorted((slots or {}).items()))
+    given = values or {}
+    # Serialized values tell ``1``, ``1.0`` and ``True`` apart, which compare equal.
+    serialized = tuple(sorted((path, _internal._to_hydra_value(value)) for path, value in given.items()))
+    key = (registry, name, run_config, tuple(choices), prefix, serialized)
+    if key not in _composed_parameters:
+        overrides = choices + _internal.value_overrides(registry, name, given, prefix, run_config, choices)
+        config = registry.compose_experiment(name, run_config=run_config, overrides=overrides or None)
+        _composed_parameters[key] = OmegaConf.to_object(config.settings.parameters)
+    return _composed_parameters[key]
 
 
-@functools.cache
-def _composed_parameters(
-    registry: Registry,
-    name: str,
-    run_config: RunConfig | str | None,
-    slots: tuple[tuple[str, str], ...],
-) -> Any:
-    """Compose and convert the parameters of :func:`experiment_parameters`, once per key."""
-    overrides = _internal.slot_overrides(slots) or None
-    config = registry.compose_experiment(name, run_config=run_config, overrides=overrides)
-    return OmegaConf.to_object(config.settings.parameters)
+#: Results of :func:`experiment_parameters`, one per combination of arguments.
+_composed_parameters: dict[Any, Any] = {}
