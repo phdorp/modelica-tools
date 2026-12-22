@@ -125,7 +125,8 @@ class _ParameterRegistry:
 
     def compose_experiment(self, name, run_config=None, overrides=None):
         self.composed.append(name)
-        return OmegaConf.create({"settings": {"parameters": OmegaConf.structured(_Vehicle(mass=len(name)))}})
+        mass = len(name) if run_config is None else len(run_config)
+        return OmegaConf.create({"settings": {"parameters": OmegaConf.structured(_Vehicle(mass=mass))}})
 
 
 def test_experiment_parameters_converts_composed_parameters():
@@ -139,3 +140,17 @@ def test_experiment_parameters_composes_once_per_name():
     testing.experiment_parameters(registry, "a")
     testing.experiment_parameters(registry, "bb")
     assert registry.composed == ["a", "bb"]
+
+
+def test_experiment_parameters_composes_with_run_config():
+    registry = _ParameterRegistry()
+    testing.experiment_parameters(registry, "a")
+    params = testing.experiment_parameters(registry, "a", run_config="reference")
+    assert params == _Vehicle(mass=9.0)
+
+
+def test_experiment_parameters_returns_an_independent_copy():
+    registry = _ParameterRegistry()
+    testing.experiment_parameters(registry, "a").engine.thrust = 99.0
+    assert testing.experiment_parameters(registry, "a") == _Vehicle(mass=1.0)
+    assert registry.composed == ["a"]
