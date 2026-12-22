@@ -46,6 +46,18 @@ def test_signal_values_resamples_onto_time():
     )
 
 
+@pytest.mark.parametrize("values", [[False, True, True], [1, 2, 3]])
+def test_signal_values_resampling_non_float_signal_raises(values):
+    results = pd.DataFrame({"time": [0.0, 1.0, 2.0], "mode": values})
+    with pytest.raises(TypeError, match="mode"):
+        testing.signal_values(results, "mode", time=[0.5])
+
+
+def test_signal_values_reads_non_float_signal_without_time():
+    results = pd.DataFrame({"time": [0.0, 1.0], "mode": [1, 2]})
+    np.testing.assert_array_equal(testing.signal_values(results, "mode"), [1, 2])
+
+
 def test_vector_values_stacks_indexed_columns():
     np.testing.assert_array_equal(
         testing.vector_values(_results(), "v", 3),

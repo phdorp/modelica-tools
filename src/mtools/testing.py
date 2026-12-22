@@ -1170,17 +1170,21 @@ def signal_values(
         name: Column name of the signal.
         time: Optional time points to resample the signal onto, by linear
             interpolation over ``results["time"]``; use it to compare runs
-            that were sampled on different grids.
+            that were sampled on different grids. Only floating-point signals
+            can be resampled.
 
     Returns:
         The signal's values, one per row of ``results`` or per entry of ``time``.
 
     Raises:
         KeyError: If ``results`` has no column ``name``.
+        TypeError: If ``time`` is given and the signal is not floating-point.
     """
     values = results[name].to_numpy()
     if time is None:
         return values
+    if not pd.api.types.is_float_dtype(values):
+        raise TypeError(f"cannot resample {name!r}: {values.dtype} values are not floating-point")
     return np.interp(np.asarray(time, dtype=float), results["time"].to_numpy(), values)
 
 
@@ -1200,6 +1204,7 @@ def vector_values(
 
     Raises:
         KeyError: If a component column is missing.
+        TypeError: If ``time`` is given and a component is not floating-point.
     """
     return np.stack(
         [signal_values(results, f"{name}[{i}]", time=time) for i in range(1, size + 1)],
