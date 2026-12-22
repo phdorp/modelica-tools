@@ -1,6 +1,6 @@
 """Tests for the helpers of ``mtools.testing`` that test definitions share.
 
-No simulation runs: the helpers read solution tables built here, replace
+No simulation runs: the helpers read result tables built here, replace
 fields of dataclass parameter trees, and compose parameters through a fake
 registry. Covered behavior:
 
@@ -19,12 +19,13 @@ import numpy as np
 import pandas as pd
 import pytest
 from omegaconf import OmegaConf
+from test_testing import FakeRegistry
 
 import mtools.testing as testing
 
 
 def _results() -> pd.DataFrame:
-    """A solution table on the grid 0, 1, 2 s with a scalar and a 3-vector signal."""
+    """A result table on the grid 0, 1, 2 s with a scalar and a 3-vector signal."""
     return pd.DataFrame(
         {
             "time": [0.0, 1.0, 2.0],
@@ -56,6 +57,34 @@ def test_signal_values_resampling_non_float_signal_raises(values):
 def test_signal_values_reads_non_float_signal_without_time():
     results = pd.DataFrame({"time": [0.0, 1.0], "mode": [1, 2]})
     np.testing.assert_array_equal(testing.signal_values(results, "mode"), [1, 2])
+
+
+@pytest.mark.parametrize("time", [-0.5, 2.5, float("nan")])
+def test_signal_values_time_outside_result_raises(time):
+    with pytest.raises(ValueError, match="time span"):
+        testing.signal_values(_results(), "x", time=[time])
+
+
+def test_signal_values_takes_value_after_event():
+    results = pd.DataFrame({"time": [0.0, 1.0, 1.0, 2.0], "x": [0.0, 0.0, 5.0, 5.0]})
+    np.testing.assert_array_equal(
+        testing.signal_values(results, "x", time=results["time"]), [0.0, 5.0, 5.0, 5.0]
+    )
+
+
+@pytest.mark.parametrize("times", [[0.0, 2.0, 1.0], []])
+def test_signal_values_unusable_result_times_raise(times):
+    results = pd.DataFrame({"time": times, "x": times}, dtype=float)
+    with pytest.raises(ValueError, match="cannot resample 'x'"):
+        testing.signal_values(results, "x", time=[0.5])
+
+
+def test_signal_values_scalar_time_gives_one_entry():
+    np.testing.assert_array_equal(testing.signal_values(_results(), "x", time=0.5), [5.0])
+
+
+def test_vector_values_scalar_time_gives_one_row():
+    np.testing.assert_array_equal(testing.vector_values(_results(), "v", 2, time=0.5), [[1.5, 4.5]])
 
 
 def test_vector_values_stacks_indexed_columns():
@@ -117,10 +146,11 @@ def test_replace_parameters_unknown_field_raises():
         testing.replace_parameters(_Vehicle(), {"engine.drag": 5.0})
 
 
-class _ParameterRegistry:
+class _ParameterRegistry(FakeRegistry):
     """Registry double: composes each experiment to ``settings.parameters`` of a ``_Vehicle``."""
 
     def __init__(self):
+        super().__init__()
         self.composed: list[str] = []
 
     def compose_experiment(self, name, run_config=None, overrides=None):

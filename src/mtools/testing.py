@@ -1,4 +1,4 @@
-"""Pytest base classes and signal assertions for Modelica experiment tests.
+"""Pytest base classes, signal assertions and test helpers for Modelica experiment tests.
 
 Requires the ``testing`` extra (``pip install modelica-tools[testing]``)
 for the ``pytest``/``numpy`` imports used below.
@@ -67,7 +67,7 @@ distinct::
 
 Helpers shared by test definitions, so a test states its scenario and
 acceptance condition and not the mechanics: :func:`signal_values` and
-:func:`vector_values` read a signal of a solution table, optionally resampled
+:func:`vector_values` read a signal of a result table, optionally resampled
 onto another time grid; :func:`experiment_parameters` returns the parameters
 an experiment's run config sets; :func:`replace_parameters` derives a variant
 of them by parameter path, such as the parameters of one sweep case.
@@ -604,7 +604,7 @@ SweepValue: TypeAlias = (
     SweepScalar | DataclassInstance | list["SweepValue"] | tuple["SweepValue", ...] | dict[str, "SweepValue"]
 )
 
-ParamsType = TypeVar("ParamsType")
+ParamsType = TypeVar("ParamsType", bound=DataclassInstance)
 NameType = TypeVar("NameType", bound="str | list[str]")
 ResultType = TypeVar("ResultType")
 SweepResultType = TypeVar("SweepResultType")
@@ -1163,41 +1163,56 @@ ExperimentSweepsReference = ExperimentSweepReferenceT[
 def signal_values(
     results: pd.DataFrame, name: str, *, time: ArrayLike | None = None
 ) -> np.ndarray:
-    """Return the signal ``name`` of a solution table as an array.
+    """Return the signal ``name`` of a result table as an array.
 
     Args:
-        results: Solution table with a ``time`` column.
+        results: Result table with a ``time`` column.
         name: Column name of the signal.
         time: Optional time points to resample the signal onto, by linear
             interpolation over ``results["time"]``; use it to compare runs
             that were sampled on different grids. Only floating-point signals
-            can be resampled.
+            can be resampled. At an event, where ``results`` repeats a time
+            point, the last row (the value after the event) is used.
 
     Returns:
-        The signal's values, one per row of ``results`` or per entry of ``time``.
+        The signal's values, one per row of ``results`` or per entry of
+        ``time`` (a scalar ``time`` gives one entry).
 
     Raises:
         KeyError: If ``results`` has no column ``name``.
         TypeError: If ``time`` is given and the signal is not floating-point.
+        ValueError: If ``time`` is given and has a point outside the time span
+            of ``results``, or the times of ``results`` are empty or decrease.
     """
     values = results[name].to_numpy()
     if time is None:
         return values
     if not pd.api.types.is_float_dtype(values):
         raise TypeError(f"cannot resample {name!r}: {values.dtype} values are not floating-point")
-    return np.interp(np.asarray(time, dtype=float), results["time"].to_numpy(), values)
+    last = ~results["time"].duplicated(keep="last").to_numpy()
+    times, values = results["time"].to_numpy(dtype=float)[last], values[last]
+    if not times.size or not np.all(np.diff(times) > 0):
+        raise ValueError(f"cannot resample {name!r}: result times are empty or decrease")
+    targets = np.atleast_1d(np.asarray(time, dtype=float))
+    outside = targets[~((targets >= times[0]) & (targets <= times[-1]))]
+    if outside.size:
+        raise ValueError(
+            f"cannot resample {name!r}: time {outside[0]:g} lies outside the result's "
+            f"time span [{times[0]:g}, {times[-1]:g}]"
+        )
+    return np.interp(targets, times, values)
 
 
 def vector_values(
     results: pd.DataFrame, name: str, size: int, *, time: ArrayLike | None = None
 ) -> np.ndarray:
-    """Return the vector signal ``name`` of a solution table as an ``(n, size)`` array.
+    """Return the vector signal ``name`` of a result table as an ``(n, size)`` array.
 
     A Modelica vector ``name`` is stored as the columns ``name[1]`` to
     ``name[size]``; column ``k`` of the result holds ``name[k + 1]``.
 
     Args:
-        results: Solution table with a ``time`` column.
+        results: Result table with a ``time`` column.
         name: Name of the vector signal, without index.
         size: Number of components to read.
         time: Optional time points to resample onto (see :func:`signal_values`).
@@ -1205,6 +1220,7 @@ def vector_values(
     Raises:
         KeyError: If a component column is missing.
         TypeError: If ``time`` is given and a component is not floating-point.
+        ValueError: If ``time`` cannot be resampled onto (see :func:`signal_values`).
     """
     return np.stack(
         [signal_values(results, f"{name}[{i}]", time=time) for i in range(1, size + 1)],
@@ -1217,9 +1233,18 @@ def replace_parameters(params: ParamsType, values: Mapping[str, Any]) -> ParamsT
 
     Each key of ``values`` is a dotted path through nested dataclasses, as in
     ``sweep_params`` (``"vehicle.thrust.p"``); its value replaces that field.
-    Every field not named keeps its value, and ``params`` is left unchanged,
-    so the parameters of one sweep case follow from the experiment's
-    parameters as ``replace_parameters(params, dict(zip(cls.sweep_params, key)))``.
+    Every field not named keeps its value, and ``params`` is left unchanged.
+    The copy is shallow: nested objects on no replaced path are shared with
+    ``params``, so do not mutate them.
+
+    A result key of a sweep lists the slot option names before the parameter
+    values, so the parameters of one sweep case with scalar axes are::
+
+        values = key[len(cls.sweep_slots):]
+        replace_parameters(params, dict(zip(cls.sweep_params, values, strict=True)))
+
+    Keys hold lists, dicts and dataclass values as tuples, so for such an axis
+    pass the original value from ``sweep_params`` instead.
 
     Args:
         params: Dataclass instance at the root of the parameter tree.
@@ -1259,7 +1284,8 @@ def experiment_parameters(
     with :func:`replace_parameters`.
 
     Args:
-        registry: Registry the experiment is registered in.
+        registry: Registry the experiment is registered in. It is part of the
+            cache key, so it must be hashable.
         name: Experiment name.
         run_config: Run config to compose with, such as the
             ``reference_run_config`` of a reference test; defaults to the run
