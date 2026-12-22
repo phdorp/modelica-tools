@@ -30,7 +30,7 @@ Which fixtures each alias needs:
   ``registry`` + ``reference_run_config``.
 
 Feature mixin :class:`Repeated` (``class TestX(Repeated, Experiment)``) runs
-an :data:`Experiment`/:data:`Experiments` a second time with a fresh build and
+any of these bases' experiments or sweeps a second time with a fresh build and
 provides ``assert_matches_repeat()``, which compares both runs bit for bit
 with :func:`assert_solutions_identical`.
 
@@ -735,6 +735,11 @@ class ExperimentT(ExperimentBase, Generic[NameType, ResultType]):
     results: ResultType
     #: Model name per experiment recorded by the fetch phase (private).
     _candidate_model_names: ClassVar[dict[str, str]]
+    _results_fixture = "run_experiment"
+
+    @classmethod
+    def _fetch_results(cls, registry: Registry, tmp_path_factory: pytest.TempPathFactory) -> None:
+        cls.fetch_experiment(registry)
 
     @classmethod
     def fetch_experiment(cls, registry: Registry):
@@ -771,9 +776,9 @@ Experiments = ExperimentT[list[str], dict[str, pd.DataFrame]]
 
 
 class Repeated:
-    """Feature mixin: run an :data:`Experiment`/:data:`Experiments` twice and compare bit for bit.
+    """Feature mixin: run an experiment or sweep twice and compare both runs bit for bit.
 
-    List it before the experiment base::
+    List it before any experiment base of this module::
 
         class TestReproducible(Repeated, Experiment):
             name = "default"
@@ -781,11 +786,14 @@ class Repeated:
             def test_outputs_identical(self):
                 self.assert_matches_repeat()
 
-    The class-scoped ``run_repeat`` fixture runs after ``run_experiment`` and
-    stores the second run in ``repeat_results``; ``results`` keeps the first.
+    The class-scoped ``run_repeat`` fixture runs after the base's own fixture
+    and stores the second run in ``repeat_results``; ``results`` keeps the
+    first. A reference base repeats only its candidate.
+
     The second run builds its model afresh, bypassing the build cache, unless
-    ``rebuild_repeat`` is ``False``. A given FMU (``fmu_path``) has no build,
-    so it only runs again.
+    ``rebuild_repeat`` is ``False``. A sweep then builds for every combination,
+    also where combinations otherwise share a build. A given FMU
+    (``fmu_path``) has no build, so it only runs again.
     """
 
     #: Solution table(s) of the repeat run, same structure as ``results``.
@@ -796,13 +804,16 @@ class Repeated:
     if TYPE_CHECKING:
         name: Any
         results: Any
+        # Each experiment base provides these two: the name of the fixture that
+        # populates ``results``, and the candidate's fetch behind it.
+        _results_fixture: ClassVar[str]
 
         @classmethod
-        def fetch_experiment(cls, registry: Registry) -> None: ...
+        def _fetch_results(cls, registry: Registry, tmp_path_factory: pytest.TempPathFactory) -> None: ...
 
     @classmethod
-    def fetch_repeat(cls, registry: Registry) -> None:
-        """Run the experiment again into ``repeat_results``, leaving ``results`` untouched.
+    def fetch_repeat(cls, registry: Registry, tmp_path_factory: pytest.TempPathFactory) -> None:
+        """Run the experiment or sweep again into ``repeat_results``, leaving ``results`` untouched.
 
         With ``rebuild_repeat`` the build cache is disabled for this fetch only;
         the process environment is restored afterwards, also when the fetch
@@ -813,16 +824,19 @@ class Repeated:
             with pytest.MonkeyPatch.context() as patch:
                 if cls.rebuild_repeat:
                     patch.setenv(_workdir.NO_CACHE_VARIABLE, "1")
-                cls.fetch_experiment(registry)
+                cls._fetch_results(registry, tmp_path_factory)
             cls.repeat_results = cls.results
         finally:
             cls.results = first
 
     @pytest.fixture(autouse=True, scope="class")
     @classmethod
-    def run_repeat(cls, registry: Registry, run_experiment: None):
-        """Class-scoped fixture: repeat the experiment after ``run_experiment``."""
-        cls.fetch_repeat(registry)
+    def run_repeat(
+        cls, request: pytest.FixtureRequest, registry: Registry, tmp_path_factory: pytest.TempPathFactory
+    ):
+        """Class-scoped fixture: repeat the experiment or sweep after its first run."""
+        request.getfixturevalue(cls._results_fixture)
+        cls.fetch_repeat(registry, tmp_path_factory)
 
     def assert_matches_repeat(self) -> None:
         """Assert the repeat run equals the first run in every bit (tolerance: none)."""
@@ -948,6 +962,11 @@ class ExperimentSweepT(ExperimentBase, Generic[NameType, SweepResultType]):
     _candidate_model_names: ClassVar[dict[str, list[str]]]
     #: Reference model names per experiment recorded by a reference sweep (private).
     _reference_model_names: ClassVar[dict[str, list[str]]]
+    _results_fixture = "run_sweep"
+
+    @classmethod
+    def _fetch_results(cls, registry: Registry, tmp_path_factory: pytest.TempPathFactory) -> None:
+        cls.fetch_sweep(registry, tmp_path_factory)
 
     @classmethod
     def run_single_sweep(
