@@ -12,7 +12,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-from collections.abc import Hashable, Mapping
+from collections.abc import Callable, Collection, Hashable, Mapping
 from itertools import product
 from typing import TYPE_CHECKING, TypeAlias, cast
 
@@ -275,6 +275,49 @@ def align(
     return pd.DataFrame(aligned), reference
 
 
+def _assert_same_keys(
+    actual: Collection[Hashable], reference: Collection[Hashable], *, what: str, context: str
+) -> None:
+    """Assert both sides hold the same keys in any order; a failure lists the missing and unexpected ones."""
+    missing = [key for key in reference if key not in actual]
+    extra = [key for key in actual if key not in reference]
+    if missing or extra:
+        raise AssertionError(f"{context}: {what} differ; missing {missing!r}, unexpected {extra!r}")
+
+
+def _compare_solutions(
+    actual: object,
+    reference: object,
+    compare_tables: Callable[[pd.DataFrame, pd.DataFrame, str], None],
+    *,
+    context: str,
+) -> None:
+    """Walk two solution structures and call ``compare_tables(actual, reference, context)`` per table pair.
+
+    Both sides must have the same shape: the same keys at every mapping level
+    and the same columns, in any order, in every table. ``context`` is
+    extended with each mapping key.
+
+    Raises:
+        AssertionError: If mapping keys or table columns differ.
+        TypeError: If ``reference`` is not a supported solution structure, or
+            ``actual`` is not the same shape as ``reference``.
+    """
+    if isinstance(reference, pd.DataFrame):
+        if not isinstance(actual, pd.DataFrame):
+            raise TypeError(f"{context}: expected a solution table, got {type(actual).__name__!r}")
+        _assert_same_keys(actual.columns, reference.columns, what="output signals", context=context)
+        compare_tables(actual, reference, context)
+    elif isinstance(reference, dict):
+        if not isinstance(actual, dict):
+            raise TypeError(f"{context}: expected a result mapping, got {type(actual).__name__!r}")
+        _assert_same_keys(actual, reference, what="result keys", context=context)
+        for key, reference_solution in reference.items():
+            _compare_solutions(actual[key], reference_solution, compare_tables, context=f"{context}[{key!r}]")
+    else:
+        raise TypeError(f"{context}: unsupported reference solution type {type(reference).__name__!r}")
+
+
 def assert_solutions_match(
     actual: Solution,
     reference: Solution,
@@ -313,15 +356,8 @@ def assert_solutions_match(
             differ.
         TypeError: If ``reference`` is not a supported solution structure.
     """
-    if isinstance(reference, pd.DataFrame):
-        if not isinstance(actual, pd.DataFrame):
-            raise TypeError(f"{context}: expected a solution table, got {type(actual).__name__!r}")
-        missing = [column for column in reference.columns if column not in actual.columns]
-        extra = [column for column in actual.columns if column not in reference.columns]
-        if missing or extra:
-            raise AssertionError(
-                f"{context}: output signals differ; missing {missing!r}, unexpected {extra!r}"
-            )
+
+    def compare_tables(actual: pd.DataFrame, reference: pd.DataFrame, context: str) -> None:
         if interpolate:
             actual, reference = align(actual, reference, context)
         elif len(actual) != len(reference):
@@ -339,27 +375,8 @@ def assert_solutions_match(
                 atol=atol,
                 err_msg=f"{context}: signal {column!r} differs",
             )
-        return
-    if isinstance(reference, dict):
-        if not isinstance(actual, dict):
-            raise TypeError(f"{context}: expected a result mapping, got {type(actual).__name__!r}")
-        missing_keys = [key for key in reference if key not in actual]
-        extra_keys = [key for key in actual if key not in reference]
-        if missing_keys or extra_keys:
-            raise AssertionError(
-                f"{context}: result keys differ; missing {missing_keys!r}, unexpected {extra_keys!r}"
-            )
-        for key, reference_solution in reference.items():
-            assert_solutions_match(
-                actual[key],
-                reference_solution,
-                atol=atol,
-                context=f"{context}[{key!r}]",
-                rtol=rtol,
-                interpolate=interpolate,
-            )
-        return
-    raise TypeError(f"{context}: unsupported reference solution type {type(reference).__name__!r}")
+
+    _compare_solutions(actual, reference, compare_tables, context=context)
 
 
 def assert_solutions_identical(actual: Solution, reference: Solution, *, context: str) -> None:
@@ -384,32 +401,11 @@ def assert_solutions_identical(actual: Solution, reference: Solution, *, context
         TypeError: If ``reference`` is not a supported solution structure, or
             ``actual`` is not the same shape as ``reference``.
     """
-    if isinstance(reference, pd.DataFrame):
-        _assert_tables_identical(actual, reference, context=context)
-        return
-    if isinstance(reference, dict):
-        if not isinstance(actual, dict):
-            raise TypeError(f"{context}: expected a result mapping, got {type(actual).__name__!r}")
-        missing_keys = [key for key in reference if key not in actual]
-        extra_keys = [key for key in actual if key not in reference]
-        if missing_keys or extra_keys:
-            raise AssertionError(
-                f"{context}: result keys differ; missing {missing_keys!r}, unexpected {extra_keys!r}"
-            )
-        for key, reference_solution in reference.items():
-            assert_solutions_identical(actual[key], reference_solution, context=f"{context}[{key!r}]")
-        return
-    raise TypeError(f"{context}: unsupported reference solution type {type(reference).__name__!r}")
+    _compare_solutions(actual, reference, _assert_tables_identical, context=context)
 
 
-def _assert_tables_identical(actual: object, reference: pd.DataFrame, *, context: str) -> None:
-    """Assert two solution tables are equal in every bit; see :func:`assert_solutions_identical`."""
-    if not isinstance(actual, pd.DataFrame):
-        raise TypeError(f"{context}: expected a solution table, got {type(actual).__name__!r}")
-    missing = [column for column in reference.columns if column not in actual.columns]
-    extra = [column for column in actual.columns if column not in reference.columns]
-    if missing or extra:
-        raise AssertionError(f"{context}: output signals differ; missing {missing!r}, unexpected {extra!r}")
+def _assert_tables_identical(actual: pd.DataFrame, reference: pd.DataFrame, context: str) -> None:
+    """Assert two solution tables are equal in every bit, given that they have the same set of columns."""
     if list(actual.columns) != list(reference.columns):
         raise AssertionError(
             f"{context}: output signal order differs; {list(actual.columns)!r} != {list(reference.columns)!r}"
