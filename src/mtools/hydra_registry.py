@@ -5,7 +5,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import (TYPE_CHECKING, Any, Generic, Optional, TypeAlias, TypeVar,
-                    cast, get_type_hints, overload)
+                    cast, overload)
 
 import hydra
 import hydra_zen
@@ -142,49 +142,6 @@ class SlotOption(Generic[P_co]):
     class_name: str
     #: Dataclass instance placed at the slot path in ``settings.parameters``, or ``None``.
     parameters: P_co | None = None
-
-
-def _dataclass_type(value: Any) -> type | None:
-    """Return ``value`` if it is a dataclass type, its type if an instance, else ``None``."""
-    if isinstance(value, type):
-        return value if dataclasses.is_dataclass(value) else None
-    return type(value) if dataclasses.is_dataclass(value) else None
-
-
-def _parameters_of(config: Any) -> Any:
-    """Return the ``parameters`` of a settings dataclass instance or type, else ``None``."""
-    if isinstance(config, type):
-        if not dataclasses.is_dataclass(config):
-            return None
-        field = {f.name: f for f in dataclasses.fields(config)}.get("parameters")
-        if field is None:
-            return None
-        if field.default is not dataclasses.MISSING:
-            return field.default
-        if field.default_factory is not dataclasses.MISSING:
-            try:
-                return field.default_factory()
-            except Exception:  # a source whose factory fails can't be inspected: skip it
-                return None
-        return None
-    return getattr(config, "parameters", None) if dataclasses.is_dataclass(config) else None
-
-
-def _declares_any(type_: type, segments: Sequence[str]) -> bool:
-    """Whether ``segments`` lead through dataclass fields of ``type_`` to an ``Any`` field."""
-    try:
-        hints = get_type_hints(type_)
-    except NameError:
-        hints = {}
-    fields = {f.name: hints.get(f.name, f.type) for f in dataclasses.fields(type_)}
-    if segments[0] not in fields:
-        return False
-    hint = fields[segments[0]]
-    if len(segments) == 1:
-        return hint is Any or hint == "Any"
-    return (
-        isinstance(hint, type) and dataclasses.is_dataclass(hint) and _declares_any(hint, segments[1:])
-    )
 
 
 class HydraZenRegistry:
@@ -420,7 +377,7 @@ class HydraZenRegistry:
     def register_slot(
         self,
         path: str,
-        options: Mapping[str, str | SlotOption[Any]],
+        options: Mapping[str, str | SlotOption[None]],
         *,
         default: str | None = None,
         name: str | None = None,
@@ -446,7 +403,7 @@ class HydraZenRegistry:
             path: Dotted path of the slot in the model, the key in ``class_choices``,
                 or a :class:`SlotRef` binding the path to its parameter dataclass.
             options: Mapping of option name to the fully qualified class name or to a
-                :class:`SlotOption` (class name and parameters).
+                :class:`SlotOption`. Options with parameters require a :class:`SlotRef`.
             default: Name of the option selected by default; ``None`` selects none.
             name: Group name of the slot. Defaults to the lower-cased last
                 segment of ``path``. An explicit name is used verbatim; only a
@@ -461,8 +418,8 @@ class HydraZenRegistry:
                 (letters, digits and underscores, not starting with a digit),
                 the group is already registered, ``default`` is not one of
                 the ``options``, or the ``parameters`` of an option are not a dataclass
-                instance (nor ``None``). A typed reference also requires a dataclass type
-                and payloads in that type's family. Nothing is registered then.
+                instance (nor ``None``). Options with parameters require a typed reference
+                and a payload in the referenced dataclass family. Nothing is registered then.
         """
         ref = path if isinstance(path, SlotRef) else None
         path = (path.dotted_path if isinstance(path, SlotRef) else path).strip()
@@ -495,18 +452,20 @@ class HydraZenRegistry:
             parameters = option.parameters
             if parameters is None:
                 continue
-            is_instance = dataclasses.is_dataclass(parameters) and not isinstance(parameters, type)
-            if expected is not None:
-                if not is_instance or not isinstance(parameters, expected):
-                    raise ValueError(
-                        f"{group}: option {option_name!r} at settings.parameters.{path} "
-                        f"must provide a {expected.__qualname__} dataclass instance or None, "
-                        f"got {parameters!r}"
-                    )
-            elif not is_instance:
+            if expected is None:
                 raise ValueError(
-                    f"parameters of slot option {option_name!r} must be a dataclass instance "
-                    f"or None, got {parameters!r}"
+                    f"{group}: option {option_name!r} at settings.parameters.{path} has parameters; "
+                    "register it with a SlotRef"
+                )
+            if (
+                not dataclasses.is_dataclass(parameters)
+                or isinstance(parameters, type)
+                or not isinstance(parameters, expected)
+            ):
+                raise ValueError(
+                    f"{group}: option {option_name!r} at settings.parameters.{path} "
+                    f"must provide a {expected.__qualname__} dataclass instance or None, "
+                    f"got {parameters!r}"
                 )
 
         group_store = self._store(group=group, package="build.class_choices")
@@ -532,30 +491,6 @@ class HydraZenRegistry:
         self._hydra_defaults[group] = default
         return group
 
-    def _parameter_types(self) -> list[type]:
-        """Return the dataclass types of every parameters value the registry holds.
-
-        Sources are the options of the ``settings/parameters`` group, the ``parameters`` of
-        the options of the ``settings`` group and the ``parameters`` of the registered run
-        configs' settings. Values that are not dataclass types or instances are skipped.
-        """
-        values: list[Any] = list(self._group_configs.get("settings.parameters", {}).values())
-        values += [
-            _parameters_of(config) for config in self._group_configs.get("settings", {}).values()
-        ]
-        for run_config in self._run_configs.values():
-            settings_field = getattr(run_config, "__dataclass_fields__", {}).get("settings")
-            default = getattr(settings_field, "default", None)
-            if dataclasses.is_dataclass(default):
-                values.append(_parameters_of(default))
-            factory = getattr(settings_field, "default_factory", None)
-            if callable(factory):
-                try:
-                    values.append(_parameters_of(factory()))
-                except Exception:  # a source whose factory fails can't be inspected: skip it
-                    continue
-        return [type_ for type_ in map(_dataclass_type, values) if type_ is not None]
-
     def _typed_slot_runs(
         self, run_config: RunConfig | None
     ) -> Iterator[tuple[str, RunConfig | None, dict[str, GroupSelection]]]:
@@ -580,7 +515,7 @@ class HydraZenRegistry:
                         for group, selection in selections.items()
                     }
 
-    def _check_typed_slot_parameters(self, run_config: RunConfig | None) -> None:
+    def _check_typed_slot_parameters(self, run_config: RunConfig | None = None) -> None:
         if not self._typed_slots:
             return
         for source, run, selections in self._typed_slot_runs(run_config):
@@ -704,57 +639,6 @@ class HydraZenRegistry:
             if selection.has_default(receivers) and receivers == options.keys():
                 covered = True
         return covered
-
-    def _check_slot_parameters(self, run_config: RunConfig | None = None) -> None:
-        """Check the receiving fields for typed and string slot registrations.
-
-        String registrations can use an ``Any`` field in a registered parameter type
-        or a parent slot option. Typed registrations check each eligible receiver.
-
-        Raises:
-            ValueError: If a receiver does not satisfy its registration's contract.
-        """
-        self._check_typed_slot_parameters(run_config)
-        if not any(
-            option.parameters is not None
-            for group, options in self._slot_options.items()
-            if group not in self._typed_slots
-            for option in options.values()
-        ):
-            return
-        slot_by_path = {path: group for group, path in self._slots.items()}
-        registry_types = self._parameter_types()
-        lines: list[str] = []
-        for group, path in self._slots.items():
-            if group in self._typed_slots:
-                continue
-            segments = path.split(".")
-            candidates: list[tuple[list[str], list[type]]] = [(segments, registry_types)]
-            for index in range(1, len(segments)):
-                parent = slot_by_path.get(".".join(segments[:index]))
-                if parent is None:
-                    continue
-                types = [
-                    type_
-                    for option in self._slot_options[parent].values()
-                    if (type_ := _dataclass_type(option.parameters)) is not None
-                ]
-                candidates.append((segments[index:], types))
-            if any(_declares_any(type_, rest) for rest, types in candidates for type_ in types):
-                continue
-            lines += [
-                f"{group}: option {name!r} has parameters but no dataclass declares "
-                f"settings.parameters.{path} as Any"
-                for name, option in self._slot_options[group].items()
-                if option.parameters is not None
-            ]
-        if lines:
-            raise ValueError(
-                "\n".join(lines)
-                + "\nDeclare the field as `Any` with the default `{}` or with the model's own "
-                "class's parameters in the parameters dataclass; register a `settings/parameters` "
-                "group with it when the registry has none."
-            )
 
     def _build_hydra_defaults(
         self, selections: Mapping[str, str | None] | None = None, include_self: bool = True, override: bool = False
@@ -1289,7 +1173,7 @@ class HydraZenRegistry:
             overwrite_ok: If True, existing entries in Hydra's config store
                 may be overwritten. Defaults to the store's setting.
         """
-        self._check_slot_parameters()
+        self._check_typed_slot_parameters()
         if overwrite_ok:
             self._store.enqueue_all()
         self._store.add_to_hydra_store(overwrite_ok=overwrite_ok)
@@ -1307,10 +1191,9 @@ class HydraZenRegistry:
                 slot check even if it has no registered name.
 
         Raises:
-            ValueError: If the registry's slot parameters fail their receiving field
-                checks; see :meth:`_check_slot_parameters`.
+            ValueError: If the registry's typed slots fail their receiving field checks.
         """
-        self._check_slot_parameters(run_config)
+        self._check_typed_slot_parameters(run_config)
         with hydra_state.store_scope(self._store):
             yield
 

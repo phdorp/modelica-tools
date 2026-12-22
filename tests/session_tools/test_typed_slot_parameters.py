@@ -42,7 +42,12 @@ class UnrelatedParameters:
 
 
 @dataclass
-class Wrapper:
+class UnitParameters:
+    pass
+
+
+@dataclass
+class Wrapper(UnitParameters):
     vehicle: VehicleParameters = field(default_factory=VehicleParameters)
 
 
@@ -71,7 +76,8 @@ if TYPE_CHECKING:
             "base": SlotOption("Lib.Base", VehicleParameters()),
             "empty": SlotOption("Lib.Plain"),
         })
-        registry.register_slot("vehicle", {"unrelated": SlotOption("Lib.Other", UnrelatedParameters())})
+        registry.register_slot("vehicle", {"string": "Lib.Plain", "plain": plain, "plain_none": plain_none})
+        registry.register_slot("vehicle", {"lag": lag})  # type: ignore[dict-item]
         registry.register_slot(ref, {"bad": SlotOption("Lib.Other", UnrelatedParameters())})  # type: ignore[misc]
         registry.register_slot(  # type: ignore[misc]
             SlotRef("vehicle", VehicleParameters),
@@ -88,6 +94,17 @@ def test_typed_slot_checks_payloads_before_storing_options(payload: Any) -> None
     for detail in ("settings.parameters.vehicle", "lag", "VehicleParameters"):
         assert detail in str(error.value)
     assert registry.register_slot(ref, {"lag": SlotOption("Lib.Lag", LagParameters())}) == "build/slot/vehicle"
+
+
+def test_string_slot_requires_slot_ref_for_parameter_payloads() -> None:
+    registry = HydraZenRegistry(ZenStore())
+    options: Any = {"plain": "Lib.Plain", "lag": SlotOption("Lib.Lag", LagParameters())}
+    with pytest.raises(ValueError, match=r"lag.*settings\.parameters\.vehicle.*SlotRef"):
+        registry.register_slot("vehicle", options)
+
+    registry.register_slot("vehicle", {"plain": SlotOption("Lib.Plain")}, default="plain")
+    _run(registry, name="m")
+    assert dict(registry.compose("m").build.class_choices) == {"vehicle": "Lib.Plain"}
 
 
 @pytest.mark.parametrize("parameter_type", [VehicleParameters(), str])
@@ -304,13 +321,8 @@ def test_unrelated_run_does_not_supply_or_invalidate_the_receiver() -> None:
 
 
 @dataclass
-class WithUnit:
-    unit: Any = field(default_factory=Wrapper)
-
-
-@dataclass
 class WithoutFallback:
-    unit: Any = field(default_factory=dict)
+    unit: UnitParameters = field(default_factory=UnitParameters)
 
 
 @dataclass
@@ -322,23 +334,23 @@ class WithStructuredUnit:
 def test_nested_receiver_uses_a_parent_option_or_settings_fallback(parent: str) -> None:
     registry = HydraZenRegistry(ZenStore())
     _register_vehicle(registry, path="unit.vehicle")
-    registry.register_slot("unit", {
+    registry.register_slot(SlotRef("unit", Wrapper), {
         "payload": SlotOption("Lib.Unit", Wrapper()),
         "plain": "Lib.PlainUnit",
     }, default="payload")
-    _run(registry, name="m", settings=RunSettings(parameters=WithUnit()))
+    _run(registry, name="m", settings=RunSettings(parameters=WithStructuredUnit()))
     assert registry.compose("m", [f"build/slot/unit={parent}"]).settings.parameters.unit.vehicle.tau == 2.0
 
 
-@pytest.mark.parametrize("bad_parent", [UnrelatedParameters(), Wrapper(LagParameters())])
-def test_non_default_parent_payload_must_supply_a_valid_child_field(bad_parent: Any) -> None:
+@pytest.mark.parametrize("bad_parent", [UnitParameters(), Wrapper(LagParameters())])
+def test_non_default_parent_payload_must_supply_a_valid_child_field(bad_parent: UnitParameters) -> None:
     registry = HydraZenRegistry(ZenStore())
     _register_vehicle(registry, path="unit.vehicle")
-    registry.register_slot("unit", {
+    registry.register_slot(SlotRef("unit", UnitParameters), {
         "payload": SlotOption("Lib.Unit", Wrapper()),
         "invalid": SlotOption("Lib.Invalid", bad_parent),
     }, default="payload")
-    _run(registry, name="m", settings=RunSettings(parameters=WithUnit()))
+    _run(registry, name="m", settings=RunSettings(parameters=WithoutFallback()))
     with pytest.raises(ValueError, match=r"build/slot/unit.*invalid.*settings\.parameters\.unit\.vehicle"):
         registry.compose("m")
 
@@ -347,10 +359,10 @@ def test_non_default_parent_payload_must_supply_a_valid_child_field(bad_parent: 
 def test_nested_receiver_needs_fallback_when_a_parent_option_is_plain(plain_parent: bool) -> None:
     registry = HydraZenRegistry(ZenStore())
     _register_vehicle(registry, path="unit.vehicle")
-    options: dict[str, str | SlotOption] = {"payload": SlotOption("Lib.Unit", Wrapper())}
+    options: dict[str, str | SlotOption[UnitParameters]] = {"payload": SlotOption("Lib.Unit", Wrapper())}
     if plain_parent:
         options["plain"] = "Lib.PlainUnit"
-    registry.register_slot("unit", options, default="payload")
+    registry.register_slot(SlotRef("unit", UnitParameters), options, default="payload")
     _run(registry, name="m", settings=RunSettings(parameters=WithoutFallback()))
     if plain_parent:
         with pytest.raises(ValueError, match=r"build/slot/unit.*plain.*settings\.parameters\.unit\.vehicle"):

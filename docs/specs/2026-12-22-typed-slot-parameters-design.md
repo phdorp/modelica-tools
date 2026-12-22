@@ -6,7 +6,7 @@ The vehicle example in [PR #155](https://github.com/phdorp/modelica-tools/pull/1
 
 ## Scope and constraints
 
-This is an opt-in extension to [ADR 0006](../adr/0006-slot-options-carry-parameter-defaults.md). String-path registrations keep their current behavior. A typed reference uses the same Hydra group, defaults order, and override syntax. Dataclass unions and static analysis of CLI strings are outside the design. Authors should be able to register options inline without a separately annotated mapping or a schema per composition.
+This replaces the receiving field rule in [ADR 0006](../adr/0006-slot-options-carry-parameter-defaults.md). Options with parameter payloads require a typed reference. String paths register plain class choices. Both forms use the same Hydra group naming, defaults order and override syntax. Dataclass unions and static analysis of CLI strings are outside the design. Authors should be able to register options inline without a separately annotated mapping or a schema per composition.
 
 The locked stack is Hydra 1.3.8, hydra-zen 0.17.2, and OmegaConf 2.3.0. With only the existing `Any` guard bypassed in memory, registry composition switched between sibling subclasses over a base default, preserved the base for a plain option, and rejected invalid or unavailable `tau` overrides. A concrete subclass default blocked a sibling override. Nested composition worked when the selected parent declared the child field. OmegaConf rejected a union of dataclasses during schema creation.
 
@@ -51,6 +51,6 @@ Mypy checks Python option payloads against the reference type. The registry chec
 
 ## Left to the builder
 
-Choose how to resolve the receiving declaration and validate defaults across settings sources and parent slot options. A matching declaration in an unrelated schema must not excuse a mismatch in the receiving field. Preserve Hydra's merge order and narrow the design again if satisfying the contract would require changing that order or existing string registrations.
+Choose how to resolve the receiving declaration and validate defaults across settings sources and parent slot options. A matching declaration in an unrelated schema must not excuse a mismatch in the receiving field. Preserve Hydra's merge order and plain string registrations.
 
 The earlier mypy check used an explicitly annotated mapping. Verify the proposed reference API itself by checking that one inline registration accepts both a plain option and a subclass, and that another rejects an unrelated dataclass. Verify the registry contract and sibling overrides through normal composition on the locked stack.
