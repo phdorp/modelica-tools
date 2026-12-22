@@ -64,6 +64,8 @@ Project settings load the pinned skills submodule hooks in Claude Code (`.claude
 
 The review gate holds `gh pr create` and `gh pr ready` until a review is recorded. In Claude Code, the launch gate also denies an `Agent` call that names neither a role agent (`.claude/agents/`) nor a model.
 
+The user of this repository requests the review subagents that a skill directs.
+
 ### Issue tracker
 
 Issues live in GitHub Issues on `phdorp/modelica-tools`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
