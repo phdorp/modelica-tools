@@ -6,7 +6,7 @@ The vehicle example in [PR #155](https://github.com/phdorp/modelica-tools/pull/1
 
 ## Scope and constraints
 
-[Proposed ADR 0008](../adr/0008-typed-slot-parameters.md) records the change to the receiving-field rule in ADR 0006. Options with parameter payloads require a typed reference. String paths register plain class choices. Both forms use the same Hydra group naming, defaults order and override syntax. Dataclass unions and static analysis of CLI strings are outside the design. Authors should be able to register options inline without a separately annotated mapping or a schema per composition.
+[ADR 0008](../adr/0008-typed-slot-parameters.md) records the change to the receiving-field rule in ADR 0006. Options with parameter payloads require a typed reference. String paths register plain class choices. Both forms use the same Hydra group naming, defaults order and override syntax. Dataclass unions and static analysis of CLI strings are outside the design. Authors should be able to register options inline without a separately annotated mapping or a schema per composition.
 
 The locked stack is Hydra 1.3.8, hydra-zen 0.17.2, and OmegaConf 2.3.0. With only the existing `Any` guard bypassed in memory, registry composition switched between sibling subclasses over a base default, preserved the base for a plain option, and rejected invalid or unavailable `tau` overrides. A concrete subclass default blocked a sibling override. Nested composition worked when the selected parent declared the child field. OmegaConf rejected a union of dataclasses during schema creation.
 
