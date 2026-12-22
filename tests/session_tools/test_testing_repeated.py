@@ -17,7 +17,7 @@ from models.kinematic_vehicle import build_default, settings_default
 from mtools.hydra_registry import HydraZenRegistry
 from mtools.internal.omc.workdir import NO_CACHE_VARIABLE, WORK_DIR_VARIABLE
 from mtools.session_config import SimulationRun
-from mtools.testing import (Experiment, ExperimentSweep,
+from mtools.testing import (Experiment, ExperimentReference, ExperimentSweep,
                             ExperimentSweepReference, Repeated)
 
 
@@ -89,7 +89,7 @@ def test_results_keep_first_run():
 
 
 def test_results_kept_when_repeat_fails():
-    """A repeat that raises leaves ``results`` holding the first run."""
+    """A repeat that raises leaves ``results`` holding the first run and the cache variable unset."""
 
     class Failing(_stub()):  # type: ignore[misc]
         @classmethod
@@ -103,6 +103,7 @@ def test_results_kept_when_repeat_fails():
     with pytest.raises(RuntimeError, match="repeat failed"):
         Failing.fetch_repeat(None, None)
     assert Failing.results is first
+    assert NO_CACHE_VARIABLE not in os.environ
 
 
 def test_repeat_without_rebuild_keeps_cache():
@@ -168,6 +169,36 @@ class TestRepeatFixture(Repeated, Experiment):
     def test_repeat_results_hold_a_second_run(self):
         """``repeat_results`` is a second solution table, identical to ``results`` in every bit."""
         assert self.repeat_results is not self.results
+        self.assert_matches_repeat()
+
+
+class _RecordingRegistry(_Registry):
+    """Records the run config each composition asked for; ``None`` is the candidate's."""
+
+    def __init__(self):
+        self.composed = []
+
+    def compose_experiment(self, name, run_config=None, overrides=None):
+        self.composed.append(run_config)
+        return super().compose_experiment(name, run_config, overrides)
+
+
+class TestRepeatReferenceFixture(Repeated, ExperimentReference):
+    """With a reference base, ``run_repeat`` runs after both models and repeats only the candidate."""
+
+    name = "default"
+
+    @pytest.fixture(scope="class")
+    def registry(self):
+        return _RecordingRegistry()
+
+    @pytest.fixture(scope="class")
+    def reference_run_config(self):
+        return "reference"
+
+    def test_only_the_candidate_runs_again(self, registry):
+        """The candidate runs, then the reference, then the candidate again."""
+        assert registry.composed == [None, "reference", None]
         self.assert_matches_repeat()
 
 
