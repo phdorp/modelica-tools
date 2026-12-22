@@ -230,6 +230,10 @@ See `tests/test_reference_comparison.py` for the complete example.
 
 `tests/test_fmu_reference_comparison.py` runs the same comparison with both sides exported as Model Exchange FMUs from the C target. `tests/fmu_registry.py` holds its own registry with the two FMU run configs (`fmu=FmuExport()`) and the `turn_left` experiment, and the test class sets `rtol = 1e-6` because the two sides run CVODE on different model structures.
 
+## Reproducibility
+
+`TestTurnLeftRepeat` in `tests/test_kinematic_vehicle.py` lists `Repeated` before `Experiment`. It runs `turn_left` twice, the second time with a fresh build, and `assert_matches_repeat()` compares both results bit for bit.
+
 ## Results
 
 Simulation results are saved in Hydra's run output directory (printed to the console during execution), as `.mat` unless `output_format=csv` is given. Visualize `.mat` and `.csv` results with:
