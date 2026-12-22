@@ -384,11 +384,14 @@ def assert_solutions_identical(actual: Solution, reference: Solution, *, context
 
     The exact counterpart of :func:`assert_solutions_match`, for checks such
     as "two runs of the same config give identical results". Data frames must
-    have the same columns in the same order, the same row count and, per
-    column, the same dtype and values. Float and complex columns are also
-    compared by their raw bytes, so NaN equals NaN only with the same payload
-    and ``0.0`` differs from ``-0.0``. Dict solutions require the same key set
-    and are compared recursively; ``context`` is extended with each key.
+    have the same columns in the same order, the same row count and, for the
+    row index and each column, the same dtype and values. Floats and complex
+    numbers are also compared by their raw bytes, so NaN equals NaN only with
+    the same payload and ``0.0`` differs from ``-0.0``. In columns of Python
+    objects such as text, each pair of values must have the same type, and a
+    missing value equals only the same kind of missing value. Dict solutions
+    require the same key set and are compared recursively; ``context`` is
+    extended with each key.
 
     Args:
         actual: Candidate solution structure (data frame or dict of them).
@@ -412,24 +415,45 @@ def _assert_tables_identical(actual: pd.DataFrame, reference: pd.DataFrame, cont
         )
     if len(actual) != len(reference):
         raise AssertionError(f"{context}: solution length differs ({len(actual)} != {len(reference)})")
-    # Extension dtypes (e.g. ``Float64``) can convert to the same NumPy dtype, so compare them first.
-    dtypes = zip(reference.columns, actual.dtypes, reference.dtypes, strict=True)
-    for column, actual_dtype, reference_dtype in dtypes:
-        if actual_dtype != reference_dtype:
-            raise AssertionError(f"{context}: signal {column!r} dtype differs ({actual_dtype} != {reference_dtype})")
-    for column in reference.columns:
-        actual_values = actual[column].to_numpy()
-        reference_values = reference[column].to_numpy()
-        np.testing.assert_array_equal(
-            actual_values, reference_values, strict=True, err_msg=f"{context}: signal {column!r} differs"
+    _assert_values_identical(actual.index, reference.index, f"{context}: row index")
+    for position, column in enumerate(reference.columns):  # by position, since names can repeat
+        _assert_values_identical(
+            actual.iloc[:, position], reference.iloc[:, position], f"{context}: signal {column!r}"
         )
-        if reference_values.dtype.kind in "fc":
-            np.testing.assert_array_equal(
-                np.ascontiguousarray(actual_values).view(np.uint8),
-                np.ascontiguousarray(reference_values).view(np.uint8),
-                strict=True,
-                err_msg=f"{context}: signal {column!r} differs in its bit pattern",
-            )
+
+
+def _assert_values_identical(
+    actual: pd.Series | pd.Index, reference: pd.Series | pd.Index, label: str
+) -> None:
+    """Assert two equally long columns or indexes have the same dtype and are equal in every bit."""
+    # Extension dtypes (e.g. ``Float64``) can convert to the same NumPy dtype, so compare them first.
+    if actual.dtype != reference.dtype:
+        raise AssertionError(f"{label} dtype differs ({actual.dtype} != {reference.dtype})")
+    actual_values = actual.to_numpy()
+    reference_values = reference.to_numpy()
+    if reference_values.dtype.kind == "O":
+        for row, (value, expected) in enumerate(zip(actual_values, reference_values, strict=True)):
+            if not _is_same_object_value(value, expected):
+                raise AssertionError(f"{label} differs in row {row} ({value!r} != {expected!r})")
+        return
+    np.testing.assert_array_equal(actual_values, reference_values, strict=True, err_msg=f"{label} differs")
+    if reference_values.dtype.kind in "fc":
+        np.testing.assert_array_equal(
+            np.ascontiguousarray(actual_values).view(np.uint8),
+            np.ascontiguousarray(reference_values).view(np.uint8),
+            strict=True,
+            err_msg=f"{label} differs in its bit pattern",
+        )
+
+
+def _is_same_object_value(value: object, expected: object) -> bool:
+    """Return whether two values of an object column have the same type and are equal, floats bit for bit."""
+    if type(value) is not type(expected):
+        return False
+    if isinstance(value, (float, complex, np.generic)):
+        return np.asarray(value).tobytes() == np.asarray(expected).tobytes()
+    # Identity first: ``pd.NA`` and ``pd.NaT`` don't equal themselves.
+    return value is expected or bool(value == expected)
 
 
 _SLOT_GROUP_PREFIX = "build/slot/"
