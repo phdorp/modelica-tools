@@ -4,8 +4,6 @@
 
 accepted 2026-12-13
 
-The [typed slot parameters specification](../specs/2026-12-22-typed-slot-parameters-spec.md) supersedes this ADR's `Any` field rule. Parameter payloads require a typed `SlotRef`. String paths register plain class choices.
-
 ## Context
 
 ADR 0003 makes each slot a Hydra group whose options fill one entry of `build.class_choices`. A parameter that exists only in a chosen class has no field in the parameter dataclass, so it can be set only with `++` and has no typed default ([#127](https://github.com/phdorp/modelica-tools/issues/127)). In a sweep over slots, each job should show the chosen class's parameters and accept overrides without `++`. Hydra 1.3 merges a dataclass into a field typed `Any` and type-checks overrides against it, but rejects keys the parameter dataclass does not declare and fails to merge an unrelated dataclass onto a typed default. One parameter dataclass per composition was rejected: it grows with every combination and must be kept in step with the class choices by hand.
