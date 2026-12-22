@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 
 from mtools.errors import ConfigError
+from mtools.internal.omc.config import describe_model
 
 
 def flatten_parameters(parameters: Any) -> dict[str, Any]:
@@ -46,14 +47,14 @@ def expand_parameters(parameters: Mapping[str, Any]) -> dict[str, Any]:
     """
     expanded: dict[str, Any] = {}
     for name, value in parameters.items():
-        if _is_array_like(value):
+        if is_array_like(value):
             expanded.update(_expand_array(name, (), value))
         else:
             expanded[name] = value
     return expanded
 
 
-def _is_array_like(value: Any) -> bool:
+def is_array_like(value: Any) -> bool:
     return hasattr(value, "__iter__") and not isinstance(value, (str, bytes, Mapping))
 
 
@@ -63,20 +64,23 @@ def _expand_array(name: str, indices: tuple[int, ...], value: Any) -> dict[str, 
     expanded: dict[str, Any] = {}
     for index, element in enumerate(value, start=1):
         element_indices = (*indices, index)
-        if _is_array_like(element):
+        if is_array_like(element):
             expanded.update(_expand_array(name, element_indices, element))
         else:
             expanded[f"{name}[{','.join(map(str, element_indices))}]"] = element
     return expanded
 
 
-def resolve_parameters(parameters: Any, known: Collection[str], model_name: str) -> dict[str, Any]:
+def resolve_parameters(
+    parameters: Any, known: Collection[str], model_name: str, *, described: str | None = None
+) -> dict[str, Any]:
     """Flatten and expand ``parameters`` and check every name against the build.
 
     Args:
         parameters: The run settings' parameters (dataclass instance or mapping).
         known: The names a run of the build may set.
         model_name: The model, for the error message.
+        described: The model as the header names it; defaults to ``'model_name'``.
 
     Returns:
         Values by OMC variable name.
@@ -96,7 +100,9 @@ def resolve_parameters(parameters: Any, known: Collection[str], model_name: str)
         values.update(expanded)
     if problems:
         raise ConfigError(
-            f"Invalid run settings for '{model_name}':", model_name=model_name, diagnostics="\n".join(problems)
+            f"Invalid run settings for {described or describe_model(model_name, {})}:",
+            model_name=model_name,
+            diagnostics="\n".join(problems),
         )
     return values
 

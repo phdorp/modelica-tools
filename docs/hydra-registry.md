@@ -13,7 +13,8 @@ SimulationRun
 │   ├── target                   "C" (default) or "Cpp"
 │   ├── extra_sources            list of files
 │   ├── libraries                list of Library(name, version, directory)
-│   └── omc_flags                {"-d": "initialization", "--flag": None}
+│   ├── omc_flags                {"-d": "initialization", "--flag": None}
+│   └── class_choices            {"guidance": "Lib.PN"}, the class chosen for each slot
 ├── settings: RunSettings        how to run it
 │   ├── parameters               a (nested) parameter dataclass
 │   ├── start_time, stop_time, interval, tolerance, solver
@@ -26,9 +27,10 @@ SimulationRun
 | `build.model_path`, `build.model_name` | Source file and fully qualified model class. Results are keyed by the name. |
 | `build.target` | `C` (default) or `Cpp`; see [Targets](omc-backend.md#targets). |
 | `build.extra_sources`, `build.libraries`, `build.omc_flags` | Extra packages, libraries (`name`, `version`, `directory`) and OMC flags. `--simCodeTarget` is rejected; use `build.target`. |
+| `build.class_choices` | The class to use for each replaceable slot of the model, `{path: class}`; see [Slots](#slots). |
 | `settings.parameters.*` | Parameter values. The structure follows the parameter dataclass. |
 | `settings.start_time`, `stop_time`, `interval`, `tolerance`, `solver` | Values left unset come from the model's `experiment` annotation, or OMC's defaults (0 to 1 s) if it has none. The default solver comes from the `__OpenModelica_simulationFlags(s=...)` annotation, else `dassl`. |
-| `settings.variable_filter`, `emit_protected`, `timeout`, `abort_on_chattering` | Result columns (an OMC regular expression), protected variables, a time limit in seconds, and aborting a chattering run (C only). |
+| `settings.variable_filter`, `emit_protected`, `timeout`, `abort_on_chattering` | Result columns (an OMC regular expression; Python's `re` for FMU runs), protected variables, a time limit in seconds, and aborting a chattering run (C only). |
 | `output_format` | `mat` (default) or `csv`; see [Saving results](omc-backend.md#saving-results). |
 
 Parameters:
@@ -38,6 +40,8 @@ Parameters:
 - An unknown or protected parameter name raises `ConfigError`.
 
 `simulate` validates the whole run config before building anything, and reports every invalid value by its path in one `ConfigError`.
+
+Unknown keys are invalid too: `+build.nonsense=1`, `+settings.stoptime=2` or `+nonsense=1` raise `ConfigError` instead of being ignored. What is known is set by the config type of each node, so the helper fields of a `make_config` class are known, and a mapping such as `build.omc_flags` takes any key. A top-level config group of a hand-written run config's defaults list is known too (for example one that only serves as an interpolation source); it is recognised by its config type, so only a group option that is a dataclass (or a `hydra_zen.builds` node) qualifies; a plain dict option, like a top-level key that an override adds, is still unknown. The keys inside such a group are checked against its dataclass, but not those of a `builds` node, which nothing instantiates when it only serves as an interpolation source. This includes a parameter dataclass and the dataclasses nested in it; the names in mapping parameters are checked against the model when the run starts. A node with a `_target_` hands its keys to the target instead, and a key that the target does not take is a `ConfigError` as well.
 
 ## Creating a run config
 
@@ -85,12 +89,15 @@ run_default = registry.create_run(
 |---|---|
 | `model_name`, `model_path` | The model class and its source file. A model inside a package is loaded from the package's `package.mo`. |
 | `target`, `extra_sources`, `libraries`, `omc_flags` | The other `build` fields. |
+| `class_choices` | `{path: class}` for the slots of this run config. A path it fixes drops that slot's registry-wide default for this run config; a command-line override still wins. See [Slots](#slots). |
 | `settings` | A `RunSettings`. When it is omitted, the parameters come from the `settings/parameters` group and every other value comes from the model's annotation. A `settings` group default replaces it either way. |
-| `selections` | `{group: option}`, choosing a non-default option of a registered group for this run config. |
+| `selections` | `{group: option}`, choosing a non-default option of a registered group for this run config. `None` as the option drops the group's registry-wide default for this run config only. |
 | `include_experiment_group` | Whether experiments can be applied to this run config (`experiment=<name>`). |
 | `name` | The name to register the run config under. It becomes the `config_name` for `@hydra.main` and for `compose`. |
 
 For a different base class, call `build_run_config(base=..., build=session_config.Build(...), settings=...)` instead. `get_run_config(name)` returns a registered run config.
+
+To run an FMU instead of a native build, pass `fmu=FmuExport()` to `create_run`, or use `create_fmu_run(fmu_path=...)` for an FMU you supply; see [FMU runs](fmu-runs.md).
 
 ## Config groups
 
@@ -100,6 +107,77 @@ For a different base class, call `build_run_config(base=..., build=session_confi
 - **`settings`** holds `RunSettings` instances. Their `parameters` are merged with the `settings/parameters` group, so leave them `MISSING`.
 
 Group options are shared by every run config in the registry.
+
+## Slots
+
+A slot is a place in the model where one of several classes can be plugged in, for example a replaceable guidance law. `register_slot(path, options, default=None, name=None)` registers the choices and returns the config group `build/slot/<name>`:
+
+```python
+registry.register_slot("guidance", {"pn": "Lib.PN", "pp": "Lib.PP"}, default="pn")  # "build/slot/guidance"
+```
+
+- `path` is the slot's dotted path in the model. Selecting an option sets `build.class_choices[path]` to its class name, so a slot is an ordinary group. `options` maps an option name to a class name or to a `SlotOption`. A class name `"Lib.PN"` is equivalent to `SlotOption("Lib.PN")`. A string path registers class choices only. Use `SlotRef` for [slot options with parameters](#slot-options-with-parameters).
+- `name` defaults to the lower-cased last segment of `path`; an explicit `name` is used verbatim, so `name="Law"` and a slot `law` are distinct groups. It must be a Hydra group name (letters, digits and underscores, not starting with a digit); otherwise pass one as `name=`. `register_slot` raises a `ValueError`, and registers nothing, for an empty `path`, empty `options`, a name that is not a group name, a name that is already registered (also as a package group), or a `default` that is not one of the options.
+- Every slot is in the defaults list of a run config, `null` when it has no `default`. The defaults lists are built in `build_run_config`, so register slots before creating run configs: a run config created earlier has no `build/slot/<name>` default, and `build/slot/<name>=opt` fails with "No match in the defaults list".
+
+```bash
+uv run python -m my_simulation build/slot/guidance=pp                 # choose an option
+uv run python -m my_simulation '~build/slot/guidance'                 # drop the default: no class is chosen
+uv run python -m my_simulation -m build/slot/guidance=pn,pp build/slot/sensor=a,b   # sweep two slots (`sensor` is a second registered slot): four runs
+```
+
+In an experiment, `selections={"build/slot/guidance": "pp"}` chooses an option, and `None` drops the default.
+
+`create_run(class_choices={"guidance": "Lib.Mine"})` fixes a slot for one run config without registering it. It beats a slot default (which it drops for that run config only) and loses to a command-line override. An explicit `selections` entry for the slot group wins over that drop.
+
+For a slot that is not registered, set the entry directly with `++`:
+
+```bash
+uv run python -m my_simulation '++build.class_choices={guidance:Lib.PN}'
+```
+
+Two dict sweeps of `build.class_choices` in one multirun collapse into one dimension, because Hydra cannot tell them apart. Register the slots to sweep several of them.
+
+When several models share a registry, register a slot without a `default`. A slot default reaches every run config, including one from `create_fmu_run`, and so a run config whose model has no such slot. Drop it there with `selections={"build/slot/<name>": None}`. When the default option has parameters, they reach those run configs too; dropping the slot drops them, except any default values the parameter dataclass itself declares (see the `~build/slot/vehicle` note below).
+
+### Slot options with parameters
+
+Options with parameter payloads require `SlotRef(path, parameter_dataclass_type)`. The reference lets mypy check each payload in the registration call.
+
+```python
+from dataclasses import dataclass, field
+
+from mtools.hydra_registry import SlotOption, SlotRef
+
+@dataclass
+class VehicleParameters:
+    pass
+
+@dataclass
+class LagParameters(VehicleParameters):
+    tau: float = 1.0
+
+@dataclass
+class Params:
+    vehicle: VehicleParameters = field(default_factory=VehicleParameters)
+
+registry.register_group_option("settings/parameters", "base", Params(), default=True)
+registry.register_slot(
+    SlotRef("vehicle", VehicleParameters),
+    {"kin": "Lib.Kin", "lag": SlotOption("Lib.Lag", LagParameters())},
+    default="kin",
+)
+```
+
+The receiving field's annotation and its default value must have the exact type in the reference. An option can supply that type or a subclass. A plain option leaves the receiving value in place. `register_slot` raises `ValueError` for an invalid payload or for a payload passed with a string path.
+
+Before exposing the registry to Hydra, `activated()` and `add_to_hydra_store()` check eligible run settings, registered settings choices and experiments. For a nested path such as `unit.vehicle`, a selected parent option can supply the receiving field. A plain parent falls back to the earlier settings or ancestor payload. Each eligible parent choice needs a valid receiver, and each typed path and ancestor path can have one participating slot group.
+
+A settings group that writes directly to a typed slot's parameter value must supply an exact base instance. A group that writes to an enclosing field must preserve the receiving declaration and default.
+
+Sweeps also check the run config passed to `simulate`. If you activate a registry for a Hydra run config without a registered name, pass it as `activated(run_config=config)`.
+
+Selecting `lag` fills `build.class_choices["vehicle"]` and `settings.parameters.vehicle`. Slot options merge after the settings groups, with parent slots before their children. Use `build/slot/vehicle=lag settings.parameters.vehicle.tau=2.0` to select the lag option and override `tau`. `~build/slot/vehicle` drops the choice and its payload, leaving the receiving default in place. A raw `++build.class_choices` override supplies a class choice alone. Hydra checks composition and override values. The preflight covers registry-owned receiving schemas.
 
 ## Experiments
 
@@ -118,10 +196,10 @@ registry.register_experiment(
 )
 ```
 
-- `overrides` maps a group to a config instance that replaces that group's default. `selections` maps a group to the name of a registered option.
+- `overrides` maps a group to a config instance that replaces that group's default. `selections` maps a group to the name of a registered option, or to `None` to drop that group's default for this experiment only.
 - Each experiment is bound to every run config whose defaults include the `experiment` group, both the ones registered now and the ones registered later. A reference model's run config therefore gets the same experiments.
 - `ExperimentSpec(name, overrides, selections)` with `register_experiments(specs, base_run_config=...)` replays one set of experiments in several registries.
-- `compose_experiment(name, run_config=...)` returns the composed config, and `get_experiment_run_config` returns the run config it uses. The `mtools.testing` base classes run experiments in pytest.
+- `compose_experiment(name, run_config=...)` returns the composed config, and `get_experiment_run_config` returns the run config it uses. The `mtools.testing` base classes run experiments in pytest, and their sweep bases sweep slot options with `sweep_slots` (slot group name to option names, swept as `build/slot/<name>=a,b`).
 
 ## Running from the command line
 
@@ -158,7 +236,7 @@ uv run python -m my_simulation '+build.omc_flags={-d:initialization,--maxSizeLin
 
 `build.omc_flags` needs the leading `+`; without it, Hydra rejects the override with `Key ... is not in struct`. The given flags are added to the configured ones, and `null` gives a flag without a value (`{--showErrorMessages:null}`).
 
-From Python, `simulate(run_default, overrides=["settings.parameters.k=1,10"], multirun=True, registry=registry)` runs a sweep and returns one `SweepResult(config, solutions)` per point. No `add_to_hydra_store()` call is needed.
+From Python, `simulate(run_default, overrides=["settings.parameters.k=1,10"], multirun=True, registry=registry)` runs a sweep and returns one `SweepResult(config, solutions, choices)` per point, where `choices` maps each Hydra group to the option the job chose (e.g. `build/slot/guidance` to `pn`). No `add_to_hydra_store()` call is needed.
 
 A sweep from Python runs inside your process and leaves it as it found it: Hydra's config store is restored, and Hydra changes no log levels or handlers. So Hydra writes no per-job `.log` files; to get them, pass a logging option yourself, e.g. `hydra/job_logging=default`, and Hydra configures logging for your process as it does for a command-line run.
 

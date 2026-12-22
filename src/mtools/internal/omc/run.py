@@ -32,7 +32,9 @@ OVERRIDE_FILE_NAME = "overrides.txt"
 def simulate(build: Build, settings: RunSettings) -> pd.DataFrame:
     """Run ``build`` once with ``settings`` and return the result."""
     run_cpp.validate_build(build, settings)
-    overrides = resolve_parameters(settings.parameters, build.parameters, build.model_name)
+    overrides = resolve_parameters(
+        settings.parameters, build.parameters, build.model_name, described=build.described
+    )
     if build.target == "Cpp":
         run_cpp.warn_if_grid_is_ignored(build, settings)
 
@@ -57,7 +59,7 @@ def simulate(build: Build, settings: RunSettings) -> pd.DataFrame:
         if not result_file.exists():
             raise _simulation_error(build, settings, result, None, directory, missing=result_file.name)
         if build.target == "C" and (warnings := notable_entries(result.output)):
-            logger.warning("Simulation of '%s' reported warnings:\n%s", build.model_name, "\n".join(warnings))
+            logger.warning("Simulation of %s reported warnings:\n%s", build.described, "\n".join(warnings))
         data = read_result(result_file, types)
         return run_cpp.match_c_result(data, settings, build) if build.target == "Cpp" else data
 
@@ -75,6 +77,7 @@ def _simulation_error(
     The one place where run diagnostics are assembled.
     """
     name = build.model_name
+    described = build.described
     signal_name = result.signal.name if result.signal and not result.timed_out else None
     if build.target == "Cpp":
         diagnostics = "\n".join(run_cpp.error_lines(result.output)) or failure_diagnostics(result.output)
@@ -87,12 +90,12 @@ def _simulation_error(
     diagnostics = workdir.with_run_directory(diagnostics, directory)
     if result.timed_out:
         return SimulationTimeout(
-            f"Simulation of '{name}' timed out after {settings.timeout:g} s:",
+            f"Simulation of {described} timed out after {settings.timeout:g} s:",
             model_name=name,
             diagnostics=diagnostics,
             partial_result=partial_result,
         )
-    header = f"Simulation of '{name}' crashed with {crashed}:" if crashed else f"Simulation of '{name}' failed:"
+    header = f"Simulation of {described} crashed with {crashed}:" if crashed else f"Simulation of {described} failed:"
     return SimulationError(header, model_name=name, diagnostics=diagnostics, partial_result=partial_result)
 
 

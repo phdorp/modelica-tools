@@ -142,10 +142,12 @@ def test_example_builds_and_solves_with_cpp_target():
     assert config.settings.stop_time == 10.0
 
 
-def test_protected_output_experiment_keeps_cpp_solver():
+def test_protected_output_experiment_leaves_the_solver_to_the_run():
+    # Unset, so the native run takes its dassl default (the model has no solver annotation)
+    # and an FMU run takes CVode.
     config = kinematic_registry.compose_experiment("protected_output")
 
-    assert config.settings.solver == "dassl"
+    assert config.settings.solver is None
     assert config.settings.emit_protected is True
     assert config.settings.parameters.v_norm == 10.0
 
@@ -155,3 +157,24 @@ def test_parameter_override_path():
 
     assert config.settings.parameters.phi == 0.1
     assert config.settings.stop_time == 2.0
+
+
+class TestVehicleSlotSweep(ExperimentSweep):
+    name = "turn_left"
+    sweep_slots: ClassVar[dict[str, list[str]]] = {"vehicle": ["kinematic", "steering_lag"]}
+
+    def test_steering_lag_delays_heading(self):
+        instant = self.results[("kinematic",)]["vehicle.theta"].iloc[-1]
+        lagged = self.results[("steering_lag",)]["vehicle.theta"].iloc[-1]
+        assert 0 < lagged < instant
+
+
+class TestSteeringLagParameterSweep(ExperimentSweep):
+    name = "turn_left"
+    sweep_slots: ClassVar[dict[str, list[str]]] = {"vehicle": ["steering_lag"]}
+    sweep_params: ClassVar[dict[str, list[SweepValue]]] = {"vehicle.tau": [0.5, 2.0]}
+
+    def test_longer_lag_turns_more_slowly(self):
+        fast = self.results[("steering_lag", 0.5)]["vehicle.theta"].iloc[-1]
+        slow = self.results[("steering_lag", 2.0)]["vehicle.theta"].iloc[-1]
+        assert 0 < slow < fast

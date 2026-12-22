@@ -2,7 +2,6 @@ within kinematic_vehicle;
 
 model KinematicVehicle
   extends IKinematicVehicle;
-  parameter Real wheelbase = 2 "wheelbase";
 
 protected
   Real px_dot = der(px);

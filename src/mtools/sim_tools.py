@@ -23,6 +23,9 @@ class SweepResult:
     config: DictConfig
     #: Simulation solutions for this sweep point.
     solutions: dict[str, pandas.DataFrame]
+    #: Hydra group choices of this sweep point, e.g. ``{"build/slot/c": "one"}``.
+    #: Hydra's own ``hydra/`` groups are left out.
+    choices: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 @overload
@@ -52,7 +55,8 @@ def simulate(
 
     Single-run: ``simulate(config)`` validates the run config, builds the model
     (or reuses a cached build), runs it and returns the result keyed by
-    ``build.model_name``.
+    ``build.model_name``. A given FMU (``FmuFile``) needs no build; its result is
+    keyed by ``build.model_name``, or by the FMU's ``modelName`` when that is unset.
 
     Multirun: ``simulate(run_config_type, overrides=[...], multirun=True,
     registry=registry)`` fans out via ``hydra_zen.launch``; each job runs the
@@ -72,6 +76,10 @@ def simulate(
 
     Returns:
         Single-run solution mapping, or a list of per-job sweep results.
+
+    Raises:
+        ImportError: The run is an FMU run (a given or exported FMU) and FMPy isn't
+            installed (``modelica-tools[fmu]``).
     """
     if not multirun:
         return _internal.simulate_run(config)  # type: ignore[arg-type]
@@ -84,7 +92,7 @@ def simulate(
         # A multirun job always carries its composed config; hydra-zen types it
         # as optional because single-run returns may omit it.
         assert job.cfg is not None
-        results.append(SweepResult(config=job.cfg, solutions=job.return_value))
+        results.append(SweepResult(config=job.cfg, solutions=job.return_value, choices=_internal.job_choices(job)))
     return results
 
 

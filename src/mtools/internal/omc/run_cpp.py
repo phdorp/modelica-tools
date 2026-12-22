@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from mtools.errors import ConfigError
-from mtools.internal.omc.config import BuildConfig, RunSettings
+from mtools.internal.omc.config import BuildConfig, RunSettings, describe_model
 from mtools.internal.omc.parameters import format_value
 
 if TYPE_CHECKING:
@@ -44,7 +44,7 @@ def validate_settings(config: BuildConfig, settings: RunSettings) -> None:
             ``dassl``, ``cvode`` and ``ida``.
     """
     if config.target == "Cpp" and settings.solver is not None:
-        _check_solver(settings.solver, config.model_name, "settings.solver")
+        _check_solver(settings.solver, config.model_name, "settings.solver", config.described)
 
 
 def validate_build(build: Build, settings: RunSettings) -> None:
@@ -56,15 +56,20 @@ def validate_build(build: Build, settings: RunSettings) -> None:
     """
     if build.target == "Cpp":
         if settings.solver is None:
-            _check_solver(build.experiment.solver, build.model_name, "the model's __OpenModelica_simulationFlags annotation")
+            _check_solver(
+                build.experiment.solver,
+                build.model_name,
+                "the model's __OpenModelica_simulationFlags annotation",
+                build.described,
+            )
         else:  # also caught by validate_settings; kept for callers that skip it
-            _check_solver(settings.solver, build.model_name, "settings.solver")
+            _check_solver(settings.solver, build.model_name, "settings.solver", build.described)
 
 
-def _check_solver(solver: str, model_name: str, origin: str) -> None:
+def _check_solver(solver: str, model_name: str, origin: str, described: str | None = None) -> None:
     if solver not in CPP_SOLVERS:
         raise ConfigError(
-            f"Invalid run settings for '{model_name}':",
+            f"Invalid run settings for {described or describe_model(model_name, {})}:",
             model_name=model_name,
             diagnostics=f"{origin}: the Cpp target runs only {', '.join(CPP_SOLVERS)}, not '{solver}'",
         )
@@ -75,8 +80,8 @@ def warn_if_grid_is_ignored(build: Build, settings: RunSettings) -> None:
     solver = settings.solver or build.experiment.solver
     if solver == "dassl" and settings.interval is not None:
         logger.warning(
-            "Simulation of '%s': the Cpp solver dassl ignores the output interval and writes every internal step",
-            build.model_name,
+            "Simulation of %s: the Cpp solver dassl ignores the output interval and writes every internal step",
+            build.described,
         )
 
 

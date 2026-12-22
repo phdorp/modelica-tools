@@ -1,5 +1,7 @@
 # modelica-tools
 
+For Codex project skills, initialize the skills submodule with `git submodule update --init` and restart Codex. The project exposes those skills through `.agents/skills`.
+
 A Python toolkit for configuring and running [Modelica](https://modelica.org/) simulations with [OpenModelica](https://openmodelica.org/) from Python.
 
 `modelica-tools` drives the `omc` compiler directly: it builds a model once, caches the build by content, runs it with per-run parameters and settings, and returns typed [pandas](https://pandas.pydata.org/) DataFrames. Typed configuration dataclasses and a registry system powered by [Hydra](https://hydra.cc) / [hydra-zen](https://github.com/mit-ll/hydra-zen) let you define a simulation setup once in Python, then override, compose and sweep it from the command line.
@@ -11,6 +13,7 @@ A Python toolkit for configuring and running [Modelica](https://modelica.org/) s
 - **Hierarchical configuration** with [Hydra](https://hydra.cc) / [hydra-zen](https://github.com/mit-ll/hydra-zen) — Compose, override, and reuse configs across runs.
 - **Parameter sweeps** — Launch multirun sweeps over any simulation parameter from the command line.
 - **Reference-model comparison** — Test a model against a reference implementation from a run config in a shared Hydra registry, comparing output signals and values.
+- **FMU runs** — Run the same experiments against a given FMU or a Modelica model exported as an FMU, through [FMPy](https://github.com/CATIA-Systems/FMPy).
 - **Configuration groups and experiments** — Register reusable config groups (e.g., initial states) and named experiment overrides.
 - **Result visualization** — Interactive [Dash](https://dash.plotly.com/) web app for browsing simulation results (`.mat` and `.csv`) with a grid of time-series plots.
 - **Unit-testable** — Simulations are driven by config objects that can be instantiated and verified in isolation.
@@ -45,6 +48,12 @@ The `modelica-tools` package is not yet published on PyPI. Install directly from
 uv init my_simulation
 cd my_simulation
 uv add git+https://github.com/phdorp/modelica-tools.git
+```
+
+To run FMUs, install the optional FMPy dependency with the `fmu` extra:
+
+```bash
+uv add "modelica-tools[fmu] @ git+https://github.com/phdorp/modelica-tools.git"
 ```
 
 For development, clone the repository and install with dev dependencies:
@@ -190,6 +199,17 @@ Every override path, the parameter naming rules and experiments are described in
 
 Refer to the [`kinematic_vehicle` examples](examples/) for a complete working setup.
 
+### FMU runs
+
+The same experiments and test classes run against an FMU through FMPy; install the `[fmu]` extra as described under [Install the package](#install-the-package).
+
+- `create_run(..., fmu=FmuExport())` exports a Modelica model as an FMU and runs it; exports are cached.
+- `create_fmu_run(fmu_path=..., name_map={...})` runs an FMU you supply, translating names between the experiment and the FMU.
+- Each run is isolated in a child process, so a crashing FMU raises `SimulationError`; `settings.timeout` stops a hung one.
+- The class variables `rtol` and `interpolate` on the reference test classes compare results on different time grids.
+
+See [FMU runs](docs/fmu-runs.md) for settings, caching and known limits.
+
 ### OMC backend
 
 mtools builds and runs models with OpenModelica's `omc` and caches builds across runs and sweeps. [The OMC backend](docs/omc-backend.md) describes:
@@ -201,13 +221,42 @@ mtools builds and runs models with OpenModelica's `omc` and caches builds across
 - [the build cache](docs/omc-backend.md#build-cache);
 - [errors and logging](docs/omc-backend.md#errors-and-logging).
 
+### Assert a sampled signal
+
+Install the `testing` extra to use `mtools.testing` in your tests. Given a
+simulation result DataFrame, check equality with `expected` or set either or
+both of `lower` and `upper`.
+
+```python
+from mtools.testing import assert_signal
+
+assert_signal(
+    "position", result["position"], result["time"],
+    expected=0.0, atol=1e-6, rtol=0.0, tolerance_level="solver-limited",
+    unit="m", frame="world",
+)
+assert_signal(
+    "speed", result["speed"], result["time"],
+    lower=0.0, upper=15.0, atol=0.05, rtol=0.01,
+    tolerance_level="source-limited", unit="m/s",
+)
+```
+
+Each target can be a constant or a one-dimensional array aligned by position
+with the supplied time points. At each sample the margin is
+`atol + rtol * abs(target)`. Equality passes within that margin, and each
+inclusive bound expands outward by its own margin. Choose `tolerance_level`
+from `"exact"`, `"solver-limited"`, or `"source-limited"` to describe the
+basis of the tolerance. A failed assertion reports the first violating sample
+and includes `unit` and `frame` when supplied.
+
 ### Breaking changes
 
 Replacing Pydelica with the in-repo OMC backend changed the following:
 
 - Override paths are `build.*` and `settings.*`, not `session.*`. Parameters are `settings.parameters.*`, and the config groups are `settings` and `settings/parameters`.
 - `Session`, `Model`, `Simulation`, `TimeRange`, `Tolerance`, `VariableFilter`, `SessionBuilder`, `SessionDirector` and the Pydelica exception types are removed. Use the dataclasses `Build`, `Library`, `RunSettings` and `SimulationRun` in `mtools.session_config` and the exceptions in `mtools.errors`.
-- `create_run` takes `model_name`, `model_path`, `target`, `extra_sources`, `libraries`, `omc_flags` and `settings`.
+- `create_run` takes `model_name`, `model_path`, `target`, `extra_sources`, `libraries`, `omc_flags`, `class_choices` and `settings`.
 - Models without an `experiment` annotation run from 0 to 1 s (OMC's defaults) instead of 0 to 10 s with tolerance 1e-9.
 - `save_solutions` writes `.mat` by default; pass `output_format="csv"` (or set `output_format=csv` on the command line) for CSV.
 - Boolean columns are `bool` instead of 0/1 integers, so a CSV has `True`/`False` instead of `0`/`1`. The plotting tool still shows them as 0/1.

@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import dataclasses
+import logging
 import os
 import subprocess
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from mtools.internal.omc import cache, workdir
-from mtools.internal.omc.config import BuildConfig, Library
+from mtools.internal.omc import cache, composition, workdir
+from mtools.internal.omc.build import build
+from mtools.internal.omc.config import BuildConfig, FmuExportConfig, Library
 from mtools.internal.omc.packages import package_root
 from mtools.internal.omc.script import Experiment, LoadedLibrary
 
@@ -155,7 +159,8 @@ def uncached_tools(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[list[str]]]
     """Run the real tool lookups against a fake ``subprocess.run``; return the commands it saw."""
     monkeypatch.undo()  # drop fixed_tools
     commands: list[list[str]] = []
-    outputs = {"omc": '"OpenModelica 9"\n"clang"\n"clang++ -std=c++17"\n', "clang": "clang 9", "clang++": "clang++ 9"}
+    omc = '"OpenModelica 9"\n"clang"\n"clang++ -std=c++17"\n"/opt/om"\n"/home/me"\n'
+    outputs = {"omc": omc, "clang": "clang 9", "clang++": "clang++ 9"}
 
     def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         commands.append(list(command))
@@ -177,7 +182,8 @@ def test_tools_are_queried_once_per_process(tmp_path: Path, uncached_tools: list
 
     assert [command[0] for command in uncached_tools] == ["omc", "clang", "clang++"]
     assert uncached_tools[2] == ["clang++", "-std=c++17", "--version"]
-    assert cache.omc_info() == cache.OmcInfo("OpenModelica 9", "clang", "clang++ -std=c++17")
+    directories = (Path("/opt/om/lib/omlibrary"), Path("/home/me/.openmodelica/libraries"))
+    assert cache.omc_info() == cache.OmcInfo("OpenModelica 9", "clang", "clang++ -std=c++17", directories)
 
 
 def test_backend_version_changes_the_key_and_follows_the_script_template(
@@ -196,7 +202,38 @@ def test_backend_version_changes_the_key_and_follows_the_script_template(
     original = cache.build_script
     cache.backend_version.cache_clear()
     try:
-        monkeypatch.setattr(cache, "build_script", lambda *args: original(*args) + "// changed\n")
+        monkeypatch.setattr(cache, "build_script", lambda *args, **kwargs: original(*args, **kwargs) + "// changed\n")
+        assert cache.backend_version() != version
+    finally:
+        monkeypatch.undo()
+        cache.backend_version.cache_clear()
+
+
+@pytest.mark.parametrize("name", ["backend_version", "fmu_script_version"])
+def test_script_versions_follow_the_redeclare_modifiers(monkeypatch: pytest.MonkeyPatch, name: str):
+    script_version = getattr(cache, name)
+    script_version.cache_clear()
+    try:
+        version = script_version()
+        script_version.cache_clear()
+        monkeypatch.setattr(composition, "redeclare_modifier", lambda slots: "changed")
+        assert script_version() != version
+    finally:
+        monkeypatch.undo()
+        script_version.cache_clear()
+
+
+def test_backend_version_follows_the_plain_variant_script(monkeypatch: pytest.MonkeyPatch):
+    version = cache.backend_version()
+    original = cache.build_script
+
+    def changed(config, prefix, build_values=None, slots=None, command_line_options=None, *rest):
+        script = original(config, prefix, build_values, slots, command_line_options, *rest)
+        return script + "// changed\n" if build_values and not slots else script
+
+    cache.backend_version.cache_clear()
+    try:
+        monkeypatch.setattr(cache, "build_script", changed)
         assert cache.backend_version() != version
     finally:
         monkeypatch.undo()
@@ -211,6 +248,57 @@ def test_build_time_values_extend_the_key(tmp_path: Path):
     assert cache.cache_key(config, {"n": "3"}) != cache.cache_key(config)
     assert cache.cache_key(config, {"n": "3"}) != cache.cache_key(config, {"n": "4"})
     assert cache.cache_key(config, {"a": "1", "b": "2"}) == cache.cache_key(config, {"b": "2", "a": "1"})
+
+
+@pytest.mark.parametrize("fmu", [None, FmuExportConfig()], ids=["native", "fmu"])
+def test_class_choices_extend_the_key(tmp_path: Path, fmu: FmuExportConfig | None):
+    model = tmp_path / "A.mo"
+    model.write_text("model A end A;")
+    plain = BuildConfig(model_path=model, model_name="A", fmu=fmu)
+    one = dataclasses.replace(plain, class_choices={"c": "Lib.X"})
+
+    assert cache.cache_key(one) != cache.cache_key(plain)
+    assert cache.cache_key(one) != cache.cache_key(dataclasses.replace(plain, class_choices={"c": "Lib.Y"}))
+    nested_first = dataclasses.replace(plain, class_choices={"c.f": "Lib.F", "c": "Lib.X"})
+    parent_first = dataclasses.replace(plain, class_choices={"c": "Lib.X", "c.f": "Lib.F"})
+    assert cache.cache_key(nested_first) == cache.cache_key(parent_first)
+
+
+def config(tmp_path: Path) -> BuildConfig:
+    """A native build config of a one-line model in ``tmp_path``."""
+    model = tmp_path / "A.mo"
+    model.write_text("model A end A;")
+    return BuildConfig(model_path=model, model_name="A")
+
+
+def test_fmu_fields_extend_the_key_and_leave_native_keys_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(cache, "cmake_version", lambda: "cmake 1")
+    native = config(tmp_path)
+    before = cache.cache_key(native)
+    me = cache.cache_key(replace(native, fmu=FmuExportConfig("me")))
+
+    assert len({before, me, cache.cache_key(replace(native, fmu=FmuExportConfig("cs")))}) == 3
+    monkeypatch.setattr(cache, "cmake_version", lambda: "cmake 2")
+    assert cache.cache_key(native) == before and cache.cache_key(replace(native, fmu=FmuExportConfig("me"))) != me
+
+
+def test_cmake_version_is_the_version_output_alone(monkeypatch: pytest.MonkeyPatch):
+    commands: list[list[str]] = []
+
+    def output(command: list[str], cwd: str | None = None) -> str:
+        commands.append(command)
+        return "cmake version 3.28.3"
+
+    monkeypatch.setattr(cache, "_tool_output", output)
+    versions = []
+    for path in ("/usr/bin/cmake", "/opt/cmake/bin/cmake"):
+        monkeypatch.setattr(cache.shutil, "which", lambda name, path=path: path)
+        cache.cmake_version.cache_clear()
+        versions.append(cache.cmake_version())
+    cache.cmake_version.cache_clear()
+
+    assert versions == ["cmake version 3.28.3"] * 2  # the same CMake elsewhere on PATH keeps the key
+    assert commands == [["/usr/bin/cmake", "--version"], ["/opt/cmake/bin/cmake", "--version"]]
 
 
 def test_work_directory_defaults_to_the_temp_directory_and_can_be_set(
@@ -261,7 +349,11 @@ def test_a_hit_is_rejected_when_a_listed_source_package_changed_since_the_build(
     assert not (workdir.builds_dir() / key).exists()
 
 
-def test_a_hit_is_rejected_when_an_installed_library_changed_version(tmp_path: Path, _work: None):
+def test_a_hit_is_rejected_when_an_installed_library_changed_version(
+    tmp_path: Path, _work: None, monkeypatch: pytest.MonkeyPatch
+):
+    info = cache.OmcInfo("omc 1", "clang", "clang++ -std=c++17", (tmp_path / "installed",))
+    monkeypatch.setattr(cache, "omc_info", lambda: info)
     model = tmp_path / "A.mo"
     model.write_text("model A end A;")
     config = BuildConfig(model_path=model, model_name="A")
@@ -276,13 +368,46 @@ def test_a_hit_is_rejected_when_an_installed_library_changed_version(tmp_path: P
     assert cache.lookup(key, config) is None
 
 
+@pytest.mark.parametrize("directory", ["prefix/lib/omlibrary", "home/.openmodelica/libraries", "elsewhere"])
+def test_only_installed_libraries_are_identified_by_name_and_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: str
+):
+    installed = (tmp_path / "prefix/lib/omlibrary", tmp_path / "home/.openmodelica/libraries")
+    info = cache.OmcInfo("omc 1", "clang", "clang++ -std=c++17", installed)
+    monkeypatch.setattr(cache, "omc_info", lambda: info)
+    package = tmp_path / directory / "Lib 1.0"
+    package.mkdir(parents=True)
+    (package / "package.mo").write_text("package Lib end Lib;")
+    loaded = (LoadedLibrary("Lib", package),)
+    before = cache.library_hashes(config(tmp_path), loaded)
+
+    (package / "package.mo").write_text("package Lib constant Real c = 1; end Lib;")
+
+    assert (cache.library_hashes(config(tmp_path), loaded) == before) is (directory != "elsewhere")
+
+
+def test_a_library_of_one_file_is_hashed_without_the_files_around_it(tmp_path: Path):
+    libraries = tmp_path / "libs"
+    libraries.mkdir()
+    (libraries / "Lib.mo").write_text("package Lib end Lib;")
+    loaded = (LoadedLibrary("Lib", libraries, libraries / "Lib.mo"),)
+    before = cache.library_hashes(config(tmp_path), loaded)
+
+    (libraries / "Lib 1.0.mo").write_text("package Lib end Lib;")  # another version, not loaded
+    (libraries / "data.txt").write_text("unrelated")
+    assert cache.library_hashes(config(tmp_path), loaded) == before
+
+    (libraries / "Lib.mo").write_text("package Lib constant Real c = 1; end Lib;")
+    assert cache.library_hashes(config(tmp_path), loaded) != before
+
+
 def _checkout(root: Path, in_package: bool) -> tuple[BuildConfig, LoadedLibrary]:
     """A model as OMC loads it: a package by its directory, a single file by the file's directory."""
     if in_package:
         return BuildConfig(model_path=_package(root), model_name="Pkg.M"), LoadedLibrary("Pkg", root / "Pkg")
     root.mkdir(parents=True)
     (root / "A.mo").write_text("model A end A;")
-    return BuildConfig(model_path=root / "A.mo", model_name="A"), LoadedLibrary("A", root)
+    return BuildConfig(model_path=root / "A.mo", model_name="A"), LoadedLibrary("A", root, root / "A.mo")
 
 
 @pytest.mark.parametrize("in_package", [False, True], ids=["single-file", "package"])
@@ -304,3 +429,20 @@ def test_a_hit_from_another_path_is_rejected_when_the_package_there_changed(tmp_
     (tmp_path / "b" / "Pkg" / "Resources" / "data.txt").write_text("changed")
 
     assert cache.lookup(key, other) is None
+
+
+def test_the_slot_group_mapping_is_not_part_of_the_cache_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("MTOOLS_WORK_DIR", str(tmp_path))
+    monkeypatch.delenv("MTOOLS_NO_CACHE", raising=False)
+    model = Path(__file__).parent / "models" / "Composition.mo"
+    config = BuildConfig(model_path=model, model_name="Composition.Top", class_choices={"h.c": "Composition.Two"})
+    first = build(config)
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG):
+        second = build(config, slot_groups={"h.c": "build/slot/c"})
+    assert first.directory == second.directory
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(message.startswith("Reused cached build") for message in messages)
+    assert not any(message.startswith(("Inspecting ", "Built ")) for message in messages)

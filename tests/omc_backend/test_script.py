@@ -37,9 +37,9 @@ def test_stages_run_in_spec_order():
         _position(script, "loadModel(MyLib"),
         _position(script, 'loadFile("/src/Base/package.mo")'),
         _position(script, 'loadFile("/src/Pkg/package.mo")'),
-        _position(script, "getLoadedLibraries()"),
         _position(script, "getSimulationOptions(Pkg.M)"),
         _position(script, "buildModel(Pkg.M"),
+        _position(script, "getLoadedLibraries()"),  # after translating, which may load more
     ]
     assert positions == sorted(positions)
 
@@ -110,6 +110,11 @@ true
 @@mtools:begin data loaded_libraries
 {{"Modelica", "/root/.openmodelica/libraries/Modelica 4.1.0"}, {"M", "/tmp/src"}}
 @@mtools:end
+@@mtools:begin data library_files
+Modelica	/root/.openmodelica/libraries/Modelica 4.1.0/package.mo
+M	/tmp/src/models.mo
+
+@@mtools:end
 @@mtools:begin errors 15
 
 @@mtools:end
@@ -155,7 +160,29 @@ def test_parse_reads_the_loaded_libraries():
 
     assert output.loaded_libraries == (
         LoadedLibrary("Modelica", Path("/root/.openmodelica/libraries/Modelica 4.1.0")),
-        LoadedLibrary("M", Path("/tmp/src")),
+        LoadedLibrary("M", Path("/tmp/src"), Path("/tmp/src/models.mo")),
+    )
+
+
+def test_parse_pairs_each_source_file_with_its_own_library():
+    # OMC gave no source file for the first library: the second one's must not move up to it.
+    stdout = CAPTURED_SUCCESS.replace("Modelica\t/root/.openmodelica/libraries/Modelica 4.1.0/package.mo", "Modelica\t")
+
+    assert parse_output(stdout).loaded_libraries == (
+        LoadedLibrary("Modelica", Path("/root/.openmodelica/libraries/Modelica 4.1.0")),
+        LoadedLibrary("M", Path("/tmp/src"), Path("/tmp/src/models.mo")),
+    )
+
+
+def test_parse_pairs_source_files_by_library_name_not_by_position():
+    stdout = CAPTURED_SUCCESS.replace(
+        "Modelica\t/root/.openmodelica/libraries/Modelica 4.1.0/package.mo\nM\t/tmp/src/models.mo",
+        "M\t/tmp/src/models.mo",
+    )
+
+    assert parse_output(stdout).loaded_libraries == (
+        LoadedLibrary("Modelica", Path("/root/.openmodelica/libraries/Modelica 4.1.0")),
+        LoadedLibrary("M", Path("/tmp/src"), Path("/tmp/src/models.mo")),
     )
 
 
