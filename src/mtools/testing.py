@@ -129,6 +129,10 @@ def _real_signal_array(label: str, values: _SignalTarget) -> tuple[NDArray[Any],
 def _signal_comparisons(
     samples: NDArray[Any], target: NDArray[Any], name: str, atol: float, rtol: float
 ) -> NDArray[np.bool_]:
+    """Mark the samples that satisfy the ``name`` check (``expected``, ``lower``, or ``upper``).
+
+    Object arrays and floats wider than 64 bits skip the float filter and take the fraction path.
+    """
     # Object arrays can contain Python integers of arbitrary size. Extended
     # precision floats exceed the float64 filter's error model.
     if any(values.dtype.kind == "O" or (values.dtype.kind == "f" and values.dtype.itemsize > 8)
@@ -324,10 +328,10 @@ def _expansion_sign(expansion: list[NDArray[np.float64]], shape: tuple[int, ...]
 def _signal_terms(values: NDArray[Any]) -> list[NDArray[np.float64]]:
     """Return float64 terms that sum exactly to each value.
 
-    Floats, booleans, and integers of up to 32 bits convert exactly. A 64-bit
-    integer splits into a float ``high`` part, kept below ``2**63`` (int64)
-    or ``2**64`` (uint64) so that it converts back without overflow, and the
-    remainder, which has at most 11 bits.
+    Floats of up to 64 bits, booleans, and integers of up to 32 bits convert
+    exactly. A 64-bit integer splits into a float ``high`` part, kept below
+    ``2**63`` (int64) or ``2**64`` (uint64) so that it converts back without
+    overflow, and the remainder, which has at most 11 bits.
     """
     kind = values.dtype.kind
     if kind not in "iu" or values.dtype.itemsize < 8:
@@ -394,6 +398,7 @@ def _expansion_signal_comparisons(
 
 
 def _signal_fraction(value: int | float | np.generic) -> Fraction:
+    """Return ``value`` as an exact ``Fraction``; infinity and NaN raise instead."""
     scalar = value.item() if isinstance(value, np.generic) else value
     return Fraction(*scalar.as_integer_ratio())
 
@@ -494,8 +499,8 @@ def assert_signal(
     ``unit`` and ``frame`` appear in the diagnostic when supplied.
     Missing samples and nonfinite signal or target values fail the check.
     Raises ``AssertionError`` at the first violating sample in input order,
-    or ``ValueError`` for invalid target combinations, shapes, tolerances, or
-    complex values.
+    or ``ValueError`` for invalid target combinations, shapes, tolerances,
+    tolerance levels, or complex values.
     """
     if expected is not None and (lower is not None or upper is not None):
         raise ValueError("expected cannot be combined with lower or upper")
@@ -541,6 +546,7 @@ def assert_signal(
         first = violations[0]
 
         def show(label: str, values: NDArray[Any]) -> str:
+            """Format ``label=value`` for the first violating sample; masked reads ``nan``."""
             value = np.nan if masked[label][first] else values[first]
             # str() keeps extended precision that format() would round away;
             # format() shows narrower floats as the float64 value they equal.
