@@ -1,5 +1,4 @@
 import dataclasses
-import sys
 from functools import partial
 from pathlib import Path
 from typing import Any, Sequence
@@ -7,7 +6,6 @@ from typing import Any, Sequence
 import hydra_zen
 import pytest
 from hydra import compose, initialize
-from hydra.core.config_store import ConfigStore
 from hydra.core.global_hydra import GlobalHydra
 from hydra.errors import ConfigCompositionException
 from hydra_zen import MISSING
@@ -15,7 +13,7 @@ from omegaconf import OmegaConf
 
 import mtools.session_config as session_config
 from mtools.hydra_registry import (ExperimentSpec, HydraZenRegistry, RunConfig,
-                                   SlotOption, _run_config_defaults)
+                                   SlotOption, SlotRef, _run_config_defaults)
 
 
 @dataclasses.dataclass
@@ -1060,21 +1058,30 @@ class TestCreateRunClassChoices:
 
 
 @dataclasses.dataclass
-class Params:
-    k: float = 1.0
-    vehicle: Any = dataclasses.field(default_factory=dict)
-    unit: Any = dataclasses.field(default_factory=dict)
+class VehicleParams:
+    pass
 
 
 @dataclasses.dataclass
-class LagParams:
+class LagParams(VehicleParams):
     tau: float = 0.5
 
 
 @dataclasses.dataclass
 class UnitParams:
-    guidance: Any = dataclasses.field(default_factory=dict)
+    guidance: VehicleParams = dataclasses.field(default_factory=VehicleParams)
+
+
+@dataclasses.dataclass
+class PoweredUnitParams(UnitParams):
     gain: float = 1.0
+
+
+@dataclasses.dataclass
+class Params:
+    k: float = 1.0
+    vehicle: VehicleParams = dataclasses.field(default_factory=VehicleParams)
+    unit: UnitParams = dataclasses.field(default_factory=UnitParams)
 
 
 class TestSlotOptionParameters:
@@ -1099,7 +1106,9 @@ class TestSlotOptionParameters:
     @staticmethod
     def _vehicle(registry: HydraZenRegistry, default: str | None = None) -> None:
         registry.register_slot(
-            "vehicle", {"kin": "Lib.Kin", "lag": SlotOption("Lib.Lag", LagParams())}, default=default
+            SlotRef("vehicle", VehicleParams),
+            {"kin": "Lib.Kin", "lag": SlotOption("Lib.Lag", LagParams())},
+            default=default,
         )
 
     def test_a_plain_option_leaves_the_parameters_alone(self):
@@ -1163,10 +1172,12 @@ class TestSlotOptionParameters:
         registry = self._registry()
 
         def parent() -> None:
-            registry.register_slot("unit", {"u": SlotOption("Lib.U", UnitParams())})
+            registry.register_slot(SlotRef("unit", UnitParams), {"u": SlotOption("Lib.U", PoweredUnitParams())})
 
         def nested() -> None:
-            registry.register_slot("unit.guidance", {"l": SlotOption("Lib.L", LagParams())}, name="guidance")
+            registry.register_slot(
+                SlotRef("unit.guidance", VehicleParams), {"l": SlotOption("Lib.L", LagParams())}, name="guidance"
+            )
 
         for register in (nested, parent) if nested_first else (parent, nested):
             register()
@@ -1221,255 +1232,6 @@ class TestSlotOptionParameters:
         registry = self._registry()
 
         with pytest.raises(ValueError, match="lag"):
-            registry.register_slot("vehicle", {"lag": SlotOption("Lib.Lag", parameters)})
+            registry.register_slot(SlotRef("vehicle", VehicleParams), {"lag": SlotOption("Lib.Lag", parameters)})
 
-        registry.register_slot("vehicle", {"lag": SlotOption("Lib.Lag", LagParams())})
-
-
-@dataclasses.dataclass
-class _NoVehicle:
-    k: float = 1.0
-
-
-@dataclasses.dataclass
-class TypedParams:
-    vehicle: float = 0.0
-
-
-@dataclasses.dataclass
-class NoGuidanceUnit:
-    gain: float = 1.0
-
-
-def _enter(registry: HydraZenRegistry, entry: str) -> None:
-    if entry == "activated":
-        with registry.activated():
-            pass
-    else:
-        registry.add_to_hydra_store(overwrite_ok=True)
-
-
-@pytest.mark.parametrize("entry", ["activated", "add_to_hydra_store"])
-class TestSlotParameterCheck:
-    @pytest.fixture(autouse=True)
-    def _reset_global_hydra(self):
-        GlobalHydra.instance().clear()
-        yield
-        GlobalHydra.instance().clear()
-
-    @staticmethod
-    def _registry() -> HydraZenRegistry:
-        return HydraZenRegistry(store=hydra_zen.ZenStore())
-
-    @staticmethod
-    def _slot(registry: HydraZenRegistry, path: str = "vehicle", **kwargs: Any) -> None:
-        registry.register_slot(path, {"lag": SlotOption("Lib.Lag", LagParams())}, **kwargs)
-
-    @staticmethod
-    def _run(registry: HydraZenRegistry, settings: Any = None) -> None:
-        registry.create_run(
-            model_name="M", model_path=Path("M.mo"), include_experiment_group=True, name="m", settings=settings
-        )
-
-    @pytest.mark.parametrize("parameters", [_NoVehicle, TypedParams, None])
-    def test_no_parameter_dataclass_declares_the_field(self, entry: str, parameters: Any):
-        registry = self._registry()
-        if parameters is not None:
-            registry.register_group_options("settings/parameters", {"default": parameters()})
-        self._slot(registry)
-
-        with pytest.raises(ValueError, match=r"build/slot/vehicle.*lag.*settings\.parameters\.vehicle"):
-            _enter(registry, entry)
-
-    def test_any_field_in_a_settings_parameters_option_passes(self, entry: str):
-        registry = self._registry()
-        registry.register_group_options("settings/parameters", {"default": Params()})
-        self._slot(registry)
-        _enter(registry, entry)
-
-        registry = self._registry()
-        registry.register_group_options("settings/parameters", {"a": TypedParams(), "b": Params()})
-        self._slot(registry)
-        _enter(registry, entry)
-
-    def test_any_field_in_the_parameters_of_a_settings_option_passes(self, entry: str):
-        registry = self._registry()
-        registry.register_group_options(
-            "settings", {"default": session_config.RunSettings(parameters=Params())}
-        )
-        self._slot(registry)
-        _enter(registry, entry)
-
-        registry = self._registry()
-        registry.register_group_options(
-            "settings", {"default": session_config.RunSettings(parameters=MISSING)}
-        )
-        self._slot(registry)
-        with pytest.raises(ValueError, match="vehicle"):
-            _enter(registry, entry)
-
-    def test_any_field_in_the_parameters_of_a_run_config_passes(self, entry: str):
-        registry = self._registry()
-        self._slot(registry)
-        self._run(registry, session_config.RunSettings(parameters=Params()))
-        _enter(registry, entry)
-
-    @pytest.mark.parametrize("parameters, raises", [(Params, False), (TypedParams, True)])
-    def test_a_run_config_with_a_settings_type_counts(self, entry: str, parameters: Any, raises: bool):
-        factory = parameters
-
-        @dataclasses.dataclass
-        class TypeSettings(session_config.RunSettings):
-            parameters: Any = dataclasses.field(default_factory=factory)
-
-        registry = self._registry()
-        self._slot(registry)
-        registry.build_run_config(
-            base=session_config.SimulationRun,
-            build=session_config.Build(model_path=Path("M.mo"), model_name="M"),
-            settings=TypeSettings,
-            name="m",
-        )
-        if raises:
-            with pytest.raises(ValueError, match="vehicle"):
-                _enter(registry, entry)
-        else:
-            _enter(registry, entry)
-
-    @pytest.mark.parametrize("parameters, raises", [(Params(), False), (TypedParams(), True)])
-    def test_the_check_does_not_depend_on_the_registration_order(
-        self, entry: str, parameters: Any, raises: bool
-    ):
-        def build(order: str) -> HydraZenRegistry:
-            registry = self._registry()
-            steps = {
-                "slot": lambda: self._slot(registry),
-                "group": lambda: registry.register_group_options("settings/parameters", {"d": parameters}),
-                "run": lambda: self._run(registry, session_config.RunSettings(parameters=parameters)),
-            }
-            for step in order.split(","):
-                steps[step]()
-            return registry
-
-        for order in ("slot,group", "group,slot"):
-            registry = build(order)
-            if raises:
-                with pytest.raises(ValueError, match="vehicle"):
-                    _enter(registry, entry)
-            else:
-                _enter(registry, entry)
-            GlobalHydra.instance().clear()
-
-        for order in ("run,slot", "slot,run"):
-            registry = self._registry()
-            if order == "run,slot":
-                self._run(registry, session_config.RunSettings(parameters=parameters))
-                self._slot(registry)
-            else:
-                self._slot(registry)
-                self._run(registry, session_config.RunSettings(parameters=parameters))
-            if raises:
-                with pytest.raises(ValueError, match="vehicle"):
-                    _enter(registry, entry)
-            else:
-                _enter(registry, entry)
-            GlobalHydra.instance().clear()
-
-    def test_an_any_field_behind_typed_nested_dataclasses_passes(self, entry: str):
-        registry = self._registry()
-        registry.register_group_options("settings/parameters", {"default": _TypedUnitParams()})
-        self._slot(registry, "unit.guidance")
-        _enter(registry, entry)
-
-    def test_a_nested_slot_needs_the_parent_option_to_declare_its_field(self, entry: str):
-        def build(unit: str | SlotOption) -> HydraZenRegistry:
-            registry = self._registry()
-            registry.register_group_options("settings/parameters", {"default": Params()})
-            registry.register_slot("unit", {"u": unit})
-            registry.register_slot("unit.guidance", {"lag": SlotOption("Lib.L", LagParams())}, name="guidance")
-            return registry
-
-        _enter(build(SlotOption("Lib.U", UnitParams())), entry)
-        GlobalHydra.instance().clear()
-
-        for unit in ("Lib.U", SlotOption("Lib.U", NoGuidanceUnit())):
-            with pytest.raises(
-                ValueError, match=r"build/slot/guidance.*settings\.parameters\.unit\.guidance"
-            ):
-                _enter(build(unit), entry)
-
-    def test_plain_options_need_no_field(self, entry: str):
-        registry = self._registry()
-        registry.register_slot("vehicle", {"kin": "Lib.Kin", "lag": SlotOption("Lib.Lag")})
-        _enter(registry, entry)
-
-    def test_every_offending_option_is_reported(self, entry: str):
-        registry = self._registry()
-        registry.register_slot("vehicle", {"lag": SlotOption("Lib.Lag", LagParams())})
-        registry.register_slot("drive", {"gear": SlotOption("Lib.Gear", LagParams())})
-
-        with pytest.raises(ValueError) as error:
-            _enter(registry, entry)
-
-        message = str(error.value)
-        assert "build/slot/vehicle: option 'lag'" in message
-        assert "build/slot/drive: option 'gear'" in message
-
-    def test_an_experiment_override_of_the_parameters_counts_as_a_source(self, entry: str):
-        registry = self._registry()
-        self._slot(registry)
-        self._run(registry)
-        registry.register_experiment(
-            name="e", base_run_config=registry.get_run_config("m"), overrides={"settings/parameters": Params()}
-        )
-        _enter(registry, entry)
-
-    def test_a_registry_without_parameter_options_builds_no_parameter_types(
-        self, entry: str, monkeypatch: pytest.MonkeyPatch
-    ):
-        def fail(self: HydraZenRegistry) -> list[type]:
-            raise AssertionError("the parameter sources were evaluated")
-
-        monkeypatch.setattr(HydraZenRegistry, "_parameter_types", fail)
-        registry = self._registry()
-        registry.register_slot("vehicle", {"kin": "Lib.Kin", "lag": SlotOption("Lib.Lag")})
-        _enter(registry, entry)
-
-    def test_a_settings_option_whose_parameters_factory_fails_is_skipped(
-        self, entry: str, monkeypatch: pytest.MonkeyPatch
-    ):
-        registry = self._registry()
-        registry.register_group_options("settings/parameters", {"default": Params()})
-        registry.register_group_options("settings", {"broken": _BrokenSettings})
-        self._slot(registry)
-        monkeypatch.setattr(sys.modules[__name__], "_factory_fails", True)
-        registry._check_slot_parameters()
-
-    def test_a_failed_activation_changes_nothing(self, entry: str):
-        registry = self._registry()
-        self._slot(registry)
-        with pytest.raises(ValueError):
-            _enter(registry, entry)
-        assert "build" not in ConfigStore.instance().repo
-
-        registry.register_group_options("settings/parameters", {"default": Params()}, default="default")
-        _enter(registry, entry)
-
-
-_factory_fails = False
-
-
-def _fail() -> Any:
-    if _factory_fails:
-        raise RuntimeError("no parameters")
-    return {}
-
-
-@dataclasses.dataclass
-class _BrokenSettings(session_config.RunSettings):
-    parameters: Any = dataclasses.field(default_factory=_fail)
-
-
-@dataclasses.dataclass
-class _TypedUnitParams:
-    unit: UnitParams = dataclasses.field(default_factory=UnitParams)
+        registry.register_slot(SlotRef("vehicle", VehicleParams), {"lag": SlotOption("Lib.Lag", LagParams())})

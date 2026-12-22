@@ -12,7 +12,7 @@ import pytest
 from hydra.core.config_store import ConfigStore
 
 from mtools.errors import ConfigError
-from mtools.hydra_registry import HydraZenRegistry, SlotOption
+from mtools.hydra_registry import HydraZenRegistry, SlotOption, SlotRef
 from mtools.internal import hydra_state, sim_tools
 
 MODEL = Path(__file__).parents[1] / "omc_backend" / "models" / "Composition.mo"
@@ -101,10 +101,14 @@ def test_a_path_with_two_slot_groups_gets_the_plain_hint() -> None:
 
 
 def test_the_hint_map_finds_the_path_of_a_parameter_option() -> None:
+    @dataclasses.dataclass
+    class Params:
+        c: TwoParams = dataclasses.field(default_factory=TwoParams)
+
     registry = HydraZenRegistry(store=hydra_zen.ZenStore())
-    registry.register_group_options("settings/parameters", {"default": NoParameters()})
+    registry.register_group_options("settings/parameters", {"default": Params()}, default="default")
     registry.register_slot(
-        "c", {"two": SlotOption("Composition.Two", TwoParams()), "one": "Composition.One"}
+        SlotRef("c", TwoParams), {"two": SlotOption("Composition.Two", TwoParams()), "one": "Composition.One"}
     )
     with registry.activated():
         assert sim_tools._slot_groups() == {"c": "build/slot/c"}

@@ -3,11 +3,10 @@
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
-from typing import Any
 
 import hydra_zen
 
-from mtools.hydra_registry import HydraZenRegistry, SlotOption
+from mtools.hydra_registry import HydraZenRegistry, SlotOption, SlotRef
 from mtools.internal.sim_tools import simulate_run
 from mtools.session_config import SimulationRun
 from mtools.sim_tools import simulate
@@ -16,17 +15,20 @@ MODEL = Path(__file__).parents[1] / "omc_backend" / "models" / "Composition.mo"
 
 
 @dataclass
-class Params:
-    """Parameters with the Any field of slot ``c``."""
-
-    c: Any = field(default_factory=dict)
+class ComponentParams:
+    """Parameters shared by the options for slot ``c``."""
 
 
 @dataclass
-class TwoParams:
+class TwoParams(ComponentParams):
     """Parameters only ``Composition.Two`` has."""
 
     onlyTwo: float = 7.0
+
+
+@dataclass
+class Params:
+    c: ComponentParams = field(default_factory=ComponentParams)
 
 
 @cache
@@ -34,7 +36,7 @@ def _registry_and_run() -> tuple[HydraZenRegistry, type[SimulationRun]]:
     registry = HydraZenRegistry(store=hydra_zen.ZenStore())
     registry.register_group_options("settings/parameters", {"default": Params()}, default="default")
     registry.register_slot(
-        "c",
+        SlotRef("c", ComponentParams),
         {"one": "Composition.One", "two": SlotOption("Composition.Two", TwoParams())},
         default="two",
     )

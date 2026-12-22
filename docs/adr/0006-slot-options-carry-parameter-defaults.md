@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted 2026-12-13
+superseded by ADR-0008
 
 ## Context
 
@@ -24,3 +24,4 @@ We will let a slot option carry a parameter dataclass instance next to its class
 
 Extends ADR-0003
 Implemented by #136
+Partly superseded by ADR-0008: the slot parameter receiving-field rule

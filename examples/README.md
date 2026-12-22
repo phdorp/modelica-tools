@@ -241,11 +241,13 @@ uv run python -m mtools <output_directory>
 ### Choosing a vehicle implementation
 
 The `vehicle` slot registers an instantaneous kinematic model and a model with
-first-order steering lag. The lag option carries its own parameter defaults:
+first-order steering lag. The wrapper's `vehicle` field uses `VehicleParameters`
+as its annotation and default factory. `SteeringLagParameters` extends that base
+with `tau`, and the lag option supplies its default value.
 
 ```python
 registry.register_slot(
-    "vehicle",
+    hydra_registry.SlotRef("vehicle", VehicleParameters),
     {
         "kinematic": "kinematic_vehicle.KinematicVehicle",
         "steering_lag": hydra_registry.SlotOption(
