@@ -1,4 +1,4 @@
-"""Generic pytest base classes for Modelica experiment tests.
+"""Pytest base classes and signal assertions for Modelica experiment tests.
 
 Requires the ``testing`` extra (``pip install modelica-tools[testing]``)
 for the ``pytest``/``numpy`` imports used below.
@@ -64,15 +64,18 @@ distinct::
 from __future__ import annotations
 
 import dataclasses
+import math
 from abc import ABC
 from collections.abc import Hashable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from typing import (TYPE_CHECKING, Any, ClassVar, Generic, Protocol, TypeAlias,
-                    TypeVar, cast, runtime_checkable)
+from fractions import Fraction
+from typing import (TYPE_CHECKING, Any, ClassVar, Generic, Literal, Protocol,
+                    TypeAlias, TypeVar, cast, overload, runtime_checkable)
 
 import numpy as np
 import pandas as pd
 import pytest
+from numpy.typing import NDArray
 
 import mtools.internal.testing as _internal
 from mtools import sim_tools
@@ -96,7 +99,470 @@ __all__ = [
     "Registry",
     "SweepScalar",
     "SweepValue",
+    "assert_signal",
 ]
+
+_SignalSamples: TypeAlias = (
+    Sequence[float] | NDArray[np.bool_ | np.integer | np.floating] | pd.Series
+)
+_SignalTarget: TypeAlias = float | np.bool_ | np.integer | np.floating | _SignalSamples
+_ToleranceLevel: TypeAlias = Literal["exact", "solver-limited", "source-limited"]
+
+
+def _signal_array(values: _SignalTarget) -> tuple[NDArray[Any], NDArray[np.bool_]]:
+    """Return the samples with their dtype and a mask of masked (missing) samples."""
+    data = np.ma.getdata(values) if isinstance(values, np.ma.MaskedArray) else np.asarray(values)
+    mask = np.ma.getmaskarray(values) if isinstance(values, np.ma.MaskedArray) else np.zeros(data.shape, dtype=bool)
+    return data, mask
+
+
+def _real_signal_array(label: str, values: _SignalTarget) -> tuple[NDArray[Any], NDArray[np.bool_]]:
+    """Return :func:`_signal_array` of ``values``, rejecting complex values."""
+    data, mask = _signal_array(values)
+    if data.dtype.kind == "c" or (data.dtype.kind == "O" and any(
+        isinstance(value, (complex, np.complexfloating)) for value in data.flat
+    )):
+        raise ValueError(f"{label} must be real")
+    return data, mask
+
+
+def _signal_comparisons(
+    samples: NDArray[Any], target: NDArray[Any], name: str, atol: float, rtol: float
+) -> NDArray[np.bool_]:
+    """Mark the samples that satisfy the ``name`` check (``expected``, ``lower``, or ``upper``).
+
+    Object arrays and floats wider than 64 bits skip the float filter and take the fraction path.
+    """
+    # Object arrays can contain Python integers of arbitrary size. Extended
+    # precision floats exceed the float64 filter's error model.
+    if any(values.dtype.kind == "O" or (values.dtype.kind == "f" and values.dtype.itemsize > 8)
+           for values in (samples, target)):
+        return _precise_signal_comparisons(samples, target, name, atol, rtol)
+
+    dtype = np.result_type(samples.dtype, target.dtype, np.float64)
+    samples_float = samples.astype(dtype, copy=False)
+    target_float = target.astype(dtype, copy=False)
+    with np.errstate(over="ignore", invalid="ignore"):
+        # Extended-precision tolerances round to float64 like large integers do.
+        margin = float(atol) + float(rtol) * np.abs(target_float)
+        return _filtered_signal_comparisons(
+            samples, target, samples_float, target_float, margin, name, atol, rtol
+        )
+
+
+def _equal_signal_values(samples: NDArray[Any], target: NDArray[Any]) -> NDArray[np.bool_]:
+    """Mark samples that equal their target exactly; others may or may not."""
+    equal = samples == target
+    if np.result_type(samples.dtype, target.dtype).kind == "f":
+        # numpy compares in float64, which is inexact for integers of 2**53 or more.
+        for values in (samples, target):
+            if values.dtype.kind in "iu":
+                equal &= (values < 2**53) & (values > -(2**53))
+    return equal
+
+
+def _filtered_signal_comparisons(
+    samples: NDArray[Any],
+    target: NDArray[Any],
+    samples_float: NDArray[Any],
+    target_float: NDArray[Any],
+    margin: NDArray[Any],
+    name: str,
+    atol: float,
+    rtol: float,
+) -> NDArray[np.bool_]:
+    """Decide clear cases in float and only the ambiguous ones exactly.
+
+    The gap is positive when the sample satisfies the inequality and negative
+    when it does not. Floating-point operands are exact as given, and float16
+    and float32 promote exactly to float64; integers of 2**53 or more and
+    tolerances that are not float64 (large integers, extended precision)
+    carry at most half an ulp of conversion error. The difference,
+    ``rtol * |target|``, the margin sum, the gap, and the bound itself each add
+    one more rounding, relative to ``|sample|``, ``|target|``, or the margin.
+    Their total stays below about
+    ``4 * eps * (|sample| + |target| + margin)``, plus a few smallest
+    subnormals for underflow; the factor 8 is deliberately loose, so a gap
+    beyond the bound has the exact sign. Ambiguous finite samples, including
+    those whose margin, gap, or bound overflowed, go to the exact tiers with
+    the original values. Nonfinite samples and targets stay unmatched.
+    """
+    finite = np.isfinite(samples_float) & np.isfinite(target_float)
+    residual = samples_float - target_float
+    gap = margin - np.abs(residual) if name == "expected" else (
+        residual + margin if name == "lower" else margin - residual
+    )
+    info = np.finfo(gap.dtype)
+    bound = 8 * info.eps * (np.abs(samples_float) + np.abs(target_float) + margin)
+    bound += 8 * info.smallest_subnormal
+    matches = finite & (gap > bound)
+    ambiguous = finite & ~(np.abs(gap) > bound)
+    # Equal values have a zero difference, which every margin admits.
+    equal = finite & _equal_signal_values(samples, target)
+    matches |= equal
+    ambiguous &= ~equal
+    if np.any(ambiguous):
+        matches[ambiguous] = _exact_signal_comparisons(
+            samples[ambiguous], target[ambiguous], name, atol, rtol
+        )
+    return matches
+
+
+def _exact_signal_comparisons(
+    samples: NDArray[Any], target: NDArray[Any], name: str, atol: float, rtol: float
+) -> NDArray[np.bool_]:
+    """Decide finite samples exactly: vectorized where possible, else by fractions.
+
+    The expansion tier decides almost every sample with vectorized float64
+    error-free transformations. The per-sample fraction loop remains for
+    tolerances with bits below the subnormal range (an extended-precision
+    scalar) and for samples whose terms overflow or whose ``rtol`` products
+    could underflow, which only arise near the ends of the float range.
+    """
+    atol_terms, rtol_terms = _tolerance_terms(atol), _tolerance_terms(rtol)
+    if atol_terms is None or rtol_terms is None:
+        return _precise_signal_comparisons(samples, target, name, atol, rtol)
+    with np.errstate(over="ignore", invalid="ignore", under="ignore"):
+        matches, decided = _expansion_signal_comparisons(samples, target, name, atol_terms, rtol_terms)
+    if not np.all(decided):
+        matches[~decided] = _precise_signal_comparisons(
+            samples[~decided], target[~decided], name, atol, rtol
+        )
+    return matches
+
+
+# Error-free transformations (Knuth's TwoSum, Veltkamp's split, Dekker's
+# product) and Shewchuk's expansion arithmetic, vectorized over samples.
+# References: J. R. Shewchuk, "Adaptive Precision Floating-Point Arithmetic
+# and Fast Robust Geometric Predicates", 1997; T. J. Dekker, "A floating-point
+# technique for extending the available precision", 1971.
+_SPLITTER = 2.0**27 + 1
+# Above this magnitude ``_SPLITTER * value`` can overflow, so the split scales
+# first. Near the float maximum the high half can still round up to infinity;
+# the product's error term then is not finite, which marks it undecided.
+_SPLIT_LIMIT = 2.0**995
+_SPLIT_SCALE = 2.0**-53
+# Dekker's product is exact when no partial product underflows. For normal
+# factors with ``|a * b| >= 2**-900``, the exponents satisfy
+# ``e_a + e_b >= -902``, so every partial product lies on a grid of at least
+# ``2**(e_a + e_b - 104) >= 2**-1006``, far above the subnormal grid.
+_PRODUCT_FLOOR = 2.0**-900
+_NORMAL_FLOOR = 2.0**-1022
+
+
+def _two_sum(a: NDArray[np.float64], b: NDArray[np.float64]) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Return ``a + b`` rounded and its exact rounding error (exact barring overflow)."""
+    total = a + b
+    b_virtual = total - a
+    a_virtual = total - b_virtual
+    return total, (a - a_virtual) + (b - b_virtual)
+
+
+def _split(value: NDArray[np.float64]) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Split each value exactly into two halves of at most 26 significant bits.
+
+    Near the float maximum the high half can overflow to infinity;
+    :func:`_two_product` catches that through ``isfinite(error)``.
+    """
+    scale = np.where(np.abs(value) > _SPLIT_LIMIT, _SPLIT_SCALE, 1.0)
+    scaled = value * scale
+    spread = _SPLITTER * scaled
+    high = spread - (spread - scaled)
+    return high / scale, (scaled - high) / scale
+
+
+def _two_product(
+    factor: float, value: NDArray[np.float64]
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.bool_]]:
+    """Return ``factor * value`` rounded, its rounding error, and where both are exact."""
+    product = factor * value
+    factor_high, factor_low = _split(np.full(value.shape, factor))
+    value_high, value_low = _split(value)
+    error = (
+        ((factor_high * value_high - product) + factor_high * value_low + factor_low * value_high)
+        + factor_low * value_low
+    )
+    normal = (np.abs(value) >= _NORMAL_FLOOR) & (np.abs(product) >= _PRODUCT_FLOOR)
+    normal &= abs(factor) >= _NORMAL_FLOOR
+    exact = (value == 0) | (normal & np.isfinite(product) & np.isfinite(error))
+    return product, error, exact
+
+
+def _expansion(
+    terms: list[NDArray[np.float64]], shape: tuple[int, ...]
+) -> tuple[list[NDArray[np.float64]], NDArray[np.bool_]]:
+    """Sum the terms into a nonoverlapping expansion of increasing magnitude.
+
+    Each term grows the expansion as in Shewchuk's Grow-Expansion; components
+    that are zero for every sample are dropped, which keeps the expansion
+    valid. The sum is exact where every component is finite; an overflow
+    leaves a nonfinite component.
+    """
+    expansion: list[NDArray[np.float64]] = []
+    for term in terms:
+        if not term.any():
+            continue
+        grown = []
+        for component in expansion:
+            term, error = _two_sum(term, component)
+            grown.append(error)
+        expansion = [component for component in grown if component.any()] + [term]
+    finite = np.ones(shape, dtype=bool)
+    for component in expansion:
+        finite &= np.isfinite(component)
+    return expansion, finite
+
+
+def _expansion_sign(expansion: list[NDArray[np.float64]], shape: tuple[int, ...]) -> NDArray[np.float64]:
+    """Return the sign of each sum: the sign of its most significant nonzero component.
+
+    In a nonoverlapping expansion the components below the most significant
+    nonzero one sum to less than it in magnitude, so they cannot flip its sign.
+    """
+    sign = np.zeros(shape)
+    for component in expansion:
+        sign = np.where(component != 0, np.sign(component), sign)
+    return sign
+
+
+def _signal_terms(values: NDArray[Any]) -> list[NDArray[np.float64]]:
+    """Return float64 terms that sum exactly to each value.
+
+    Floats of up to 64 bits, booleans, and integers of up to 32 bits convert
+    exactly. A 64-bit integer splits into a float ``high`` part, kept below
+    ``2**63`` (int64) or ``2**64`` (uint64) so that it converts back without
+    overflow, and the remainder, which has at most 11 bits.
+    """
+    kind = values.dtype.kind
+    if kind not in "iu" or values.dtype.itemsize < 8:
+        return [values.astype(np.float64)]
+    limit = 2.0**63 - 1024 if kind == "i" else 2.0**64 - 2048
+    high = np.minimum(values.astype(np.float64), limit)
+    low = values - high.astype(values.dtype)
+    if kind == "u":
+        low = low.view(np.int64)  # The wrapped uint64 difference is the signed remainder.
+    return [high, low.astype(np.float64)]
+
+
+def _tolerance_terms(value: float) -> list[float] | None:
+    """Return floats that sum exactly to the tolerance, or ``None`` if none do."""
+    rest = _signal_fraction(value)
+    terms = []
+    while rest:
+        term = float(rest)
+        if not term:
+            return None  # Bits below the smallest subnormal, e.g. from a longdouble.
+        terms.append(term)
+        rest -= Fraction(term)
+    return terms
+
+
+def _expansion_signal_comparisons(
+    samples: NDArray[Any],
+    target: NDArray[Any],
+    name: str,
+    atol_terms: list[float],
+    rtol_terms: list[float],
+) -> tuple[NDArray[np.bool_], NDArray[np.bool_]]:
+    """Return the exact comparison result and where it was decided.
+
+    Every operand becomes a short sum of float64 terms with no rounding: the
+    sample, the target, the tolerances, and ``rtol * |target|`` as Dekker
+    products with their exact errors. The gap (``margin - |sample - target|``,
+    ``sample - target + margin``, or ``margin - (sample - target)``) is then
+    one exact expansion whose most significant component carries its sign;
+    the sign of ``sample - target`` for ``expected`` comes from an exact
+    expansion as well. A sample passes when its gap is at least zero, so the
+    bounds stay inclusive. Samples whose terms overflow or whose products
+    could underflow stay undecided for the fraction path.
+    """
+    target_terms = _signal_terms(target)
+    difference = _signal_terms(samples) + [-term for term in target_terms]
+    negative_target = target_terms[0] < 0  # The leading term carries the sign.
+    margin = [np.full(samples.shape, term) for term in atol_terms]
+    decided = np.ones(samples.shape, dtype=bool)
+    for factor in rtol_terms:
+        for term in target_terms:
+            product, error, exact = _two_product(factor, np.where(negative_target, -term, term))
+            margin += [product, error]
+            decided &= exact
+    if name == "expected":
+        difference, finite = _expansion(difference, samples.shape)
+        decided &= finite
+        negative = _expansion_sign(difference, samples.shape) < 0
+        gap = margin + [np.where(negative, term, -term) for term in difference]
+    else:
+        gap = margin + (difference if name == "lower" else [-term for term in difference])
+    expansion, finite = _expansion(gap, samples.shape)
+    return _expansion_sign(expansion, samples.shape) >= 0, decided & finite
+
+
+def _signal_fraction(value: int | float | np.generic) -> Fraction:
+    """Return ``value`` as an exact ``Fraction``; infinity and NaN raise instead."""
+    scalar = value.item() if isinstance(value, np.generic) else value
+    return Fraction(*scalar.as_integer_ratio())
+
+
+def _precise_signal_comparisons(
+    samples: NDArray[Any], target: NDArray[Any], name: str, atol: float, rtol: float
+) -> NDArray[np.bool_]:
+    """Evaluate margins without floating-point rounding or overflow."""
+    absolute, relative = _signal_fraction(atol), _signal_fraction(rtol)
+    matches = np.zeros(samples.shape, dtype=bool)
+    for index, (sample, value) in enumerate(zip(samples.tolist(), target.tolist(), strict=True)):
+        try:
+            sample_exact = _signal_fraction(sample)
+            target_exact = _signal_fraction(value)
+        except (OverflowError, ValueError):
+            continue  # Nonfinite samples or targets are violations.
+        margin = absolute + relative * abs(target_exact)
+        difference = sample_exact - target_exact
+        if name == "expected":
+            matches[index] = abs(difference) <= margin
+        elif name == "lower":
+            matches[index] = difference >= -margin
+        else:
+            matches[index] = difference <= margin
+    return matches
+
+
+@overload
+def assert_signal(
+    signal: str,
+    actual: _SignalSamples,
+    time: _SignalSamples,
+    *,
+    expected: _SignalTarget,
+    atol: float,
+    rtol: float,
+    tolerance_level: _ToleranceLevel,
+    unit: str | None = None,
+    frame: str | None = None,
+) -> None: ...
+
+
+@overload
+def assert_signal(
+    signal: str,
+    actual: _SignalSamples,
+    time: _SignalSamples,
+    *,
+    lower: _SignalTarget,
+    upper: _SignalTarget | None = None,
+    atol: float,
+    rtol: float,
+    tolerance_level: _ToleranceLevel,
+    unit: str | None = None,
+    frame: str | None = None,
+) -> None: ...
+
+
+@overload
+def assert_signal(
+    signal: str,
+    actual: _SignalSamples,
+    time: _SignalSamples,
+    *,
+    upper: _SignalTarget,
+    atol: float,
+    rtol: float,
+    tolerance_level: _ToleranceLevel,
+    unit: str | None = None,
+    frame: str | None = None,
+) -> None: ...
+
+
+def assert_signal(
+    signal: str,
+    actual: _SignalSamples,
+    time: _SignalSamples,
+    *,
+    expected: _SignalTarget | None = None,
+    lower: _SignalTarget | None = None,
+    upper: _SignalTarget | None = None,
+    atol: float,
+    rtol: float,
+    tolerance_level: _ToleranceLevel,
+    unit: str | None = None,
+    frame: str | None = None,
+) -> None:
+    """Check a signal against an expected value or inclusive bounds.
+
+    Pass ``expected`` for equality, or pass either or both of ``lower`` and
+    ``upper`` for a bounds check. Each target may be a scalar or a
+    one-dimensional sequence, array, or Series aligned by position with
+    ``actual`` and ``time``. Each target gets its own margin at each sample,
+    ``atol + rtol * abs(target)``. Tolerances must be finite, nonnegative, and
+    representable as a float.
+
+    Choose ``tolerance_level`` to describe the basis for the tolerance.
+    ``unit`` and ``frame`` appear in the diagnostic when supplied.
+    Missing samples and nonfinite signal or target values fail the check.
+    Raises ``AssertionError`` at the first violating sample in input order,
+    or ``ValueError`` for invalid target combinations, shapes, tolerances,
+    tolerance levels, or complex values.
+    """
+    if expected is not None and (lower is not None or upper is not None):
+        raise ValueError("expected cannot be combined with lower or upper")
+    if expected is None and lower is None and upper is None:
+        raise ValueError("supply expected, lower, or upper")
+    if tolerance_level not in ("exact", "solver-limited", "source-limited"):
+        raise ValueError("tolerance_level must be exact, solver-limited, or source-limited")
+    for name, tolerance in (("atol", atol), ("rtol", rtol)):
+        try:
+            valid = math.isfinite(tolerance) and tolerance >= 0
+        except OverflowError:  # An integer beyond the float range.
+            valid = False
+        if not valid:
+            raise ValueError(f"{name} must be finite, nonnegative, and representable as a float")
+
+    samples, samples_masked = _real_signal_array("actual", actual)
+    times, times_masked = _real_signal_array("time", time)
+    if samples.ndim != 1 or times.ndim != 1 or samples.shape != times.shape:
+        raise ValueError("actual and time must be one-dimensional and have the same shape")
+
+    targets = {}
+    missing = samples_masked | times_masked | pd.isna(samples) | pd.isna(times)
+    masked = {"actual": samples_masked, "time": times_masked}
+    for name, value in (("expected", expected), ("lower", lower), ("upper", upper)):
+        if value is None:
+            continue
+        target, target_masked = _real_signal_array(name, value)
+        if target.ndim == 0:
+            target = np.broadcast_to(target, samples.shape)
+            target_masked = np.broadcast_to(target_masked, samples.shape)
+        elif target.shape != samples.shape:
+            raise ValueError(f"{name} must be a scalar or have the same one-dimensional shape as time")
+        targets[name] = target
+        masked[name] = target_masked
+        missing = missing | target_masked | pd.isna(target)
+
+    matches = ~missing
+    for name, target in targets.items():
+        matches[matches] = _signal_comparisons(samples[matches], target[matches], name, atol, rtol)
+
+    violations = np.flatnonzero(~matches)
+    if violations.size:
+        first = violations[0]
+
+        def show(label: str, values: NDArray[Any]) -> str:
+            """Format ``label=value`` for the first violating sample; masked reads ``nan``."""
+            value = np.nan if masked[label][first] else values[first]
+            # str() keeps extended precision that format() would round away;
+            # format() shows narrower floats as the float64 value they equal.
+            if values.dtype.kind == "f" and values.dtype.itemsize > 8:
+                return f"{label}={value!s}"
+            return f"{label}={value}"
+
+        details = [show("time", times), show("actual", samples)]
+        details.extend(show(name, target) for name, target in targets.items())
+        details.append(f"tolerance_level={tolerance_level}")
+        if unit is not None:
+            details.append(f"unit={unit}")
+        if frame is not None:
+            details.append(f"frame={frame}")
+        raise AssertionError(f"{signal!r} failed at " + ", ".join(details))
+
 
 #: Scalar types expressible as Hydra override primitives.
 SweepScalar: TypeAlias = bool | int | float | str | None
