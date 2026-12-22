@@ -124,6 +124,15 @@ def test_assert_matches_repeat_fails_on_difference():
         stub().assert_matches_repeat()
 
 
+def test_assert_matches_repeat_reports_a_signal_the_repeat_lacks():
+    """The failure describes the repeat against the first run: a signal it lacks is missing."""
+    stub = _stub()
+    stub.results = _table(1.0)
+    stub.repeat_results = _table(1.0).drop(columns="x")
+    with pytest.raises(AssertionError, match=r"missing \['x'\], unexpected \[\]"):
+        stub().assert_matches_repeat()
+
+
 def test_assert_matches_repeat_names_differing_experiment():
     """For several experiments, the failure names the experiment whose repeat differs."""
     stub = _stub(name=["a", "b"])

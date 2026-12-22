@@ -126,6 +126,15 @@ class TestAssertSolutionsIdentical:
                 context=CONTEXT,
             )
 
+    def test_large_integer_beside_a_missing_value_fails(self):
+        """A nullable integer column with a missing value is compared as integers."""
+
+        def table(integer: int) -> pd.DataFrame:
+            return pd.DataFrame({"n": pd.array([integer, None], dtype="Int64")})
+
+        with pytest.raises(AssertionError, match="ctx: signal 'n' differs in row 0"):  # both are 2**53 as a float
+            assert_solutions_identical(table(2**53 + 1), table(2**53), context=CONTEXT)
+
     def test_large_integer_under_a_repeated_name_fails(self):
         """Columns that share a name are compared one by one, each in its own dtype."""
 

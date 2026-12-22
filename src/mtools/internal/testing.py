@@ -4,7 +4,8 @@ This module contains implementation details not intended for direct use:
 sweep-value serialization, result-key hashing, positional-to-field
 normalization, per-job config inspection, and the sweep planner. Public
 entry points (experiment base classes, aliases, sweep types) live in
-:mod:`mtools.testing` and delegate here.
+:mod:`mtools.testing` and delegate here, except
+:func:`assert_solutions_identical`, which that module re-exports.
 """
 
 from __future__ import annotations
@@ -429,8 +430,10 @@ def _assert_values_identical(
     # Extension dtypes (e.g. ``Float64``) can convert to the same NumPy dtype, so compare them first.
     if actual.dtype != reference.dtype:
         raise AssertionError(f"{label} dtype differs ({actual.dtype} != {reference.dtype})")
-    actual_values = actual.to_numpy()
-    reference_values = reference.to_numpy()
+    # A nullable integer column would convert to float, which rounds large integers.
+    as_dtype = object if isinstance(reference.dtype, pd.api.extensions.ExtensionDtype) else None
+    actual_values = actual.to_numpy(dtype=as_dtype)
+    reference_values = reference.to_numpy(dtype=as_dtype)
     if reference_values.dtype.kind == "O":
         for row, (value, expected) in enumerate(zip(actual_values, reference_values, strict=True)):
             if not _is_same_object_value(value, expected):

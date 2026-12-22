@@ -672,7 +672,7 @@ class ExperimentBase(ABC):
     @classmethod
     def _fetch_results(cls, registry: Registry, tmp_path_factory: pytest.TempPathFactory) -> None:
         """Fetch the candidate's results into ``cls.results`` (private, implemented by each base)."""
-        raise NotImplementedError(f"{cls.__name__} does not say how to fetch its results")
+        raise NotImplementedError
 
 
 def _describe_test(test: object, *details: str) -> str:
@@ -846,8 +846,8 @@ class Repeated(ExperimentBase):
     def assert_matches_repeat(self) -> None:
         """Assert the repeat run equals the first run in every bit (tolerance: none)."""
         assert_solutions_identical(
-            self.results,
             self.repeat_results,
+            self.results,
             context=_describe_test(self),
         )
 
