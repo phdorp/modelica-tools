@@ -72,6 +72,13 @@ def test_signal_values_takes_value_after_event():
     )
 
 
+def test_signal_values_keeps_an_event_a_step():
+    results = pd.DataFrame({"time": [0.0, 1.0, 1.0, 2.0], "x": [0.0, 0.0, 5.0, 5.0]})
+    np.testing.assert_array_equal(
+        testing.signal_values(results, "x", time=[0.5, 0.9, 1.0, 1.5]), [0.0, 0.0, 5.0, 5.0]
+    )
+
+
 @pytest.mark.parametrize("times", [[0.0, 2.0, 1.0], []])
 def test_signal_values_unusable_result_times_raise(times):
     results = pd.DataFrame({"time": times, "x": times}, dtype=float)

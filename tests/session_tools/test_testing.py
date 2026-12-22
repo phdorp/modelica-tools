@@ -1065,6 +1065,16 @@ def test_interpolate_is_linear_for_real_and_last_value_for_integer_and_boolean()
     T().assert_matches_reference()
 
 
+def test_interpolate_accepts_end_times_apart_by_rounding():
+    class T(testing.ExperimentReference):
+        name = "x"
+        interpolate = True
+        results = pd.DataFrame({"time": [0.0, 0.3], "y": [0.0, 1.0]})
+        reference_results = pd.DataFrame({"time": [0.0, 3 * 0.1], "y": [0.0, 1.0]})
+
+    T().assert_matches_reference()
+
+
 def test_interpolate_rejects_reference_times_outside_the_candidate_span():
     class T(testing.ExperimentReference):
         name = "x"

@@ -2,7 +2,7 @@
 
 **Goal:** `mtools.testing` offers the helpers that test definitions share, so a test module holds only its scenarios and acceptance conditions.
 
-**Architecture:** Four public functions at the end of `src/mtools/testing.py`: `signal_values` and `vector_values` read a signal of a result table, optionally resampled onto another time grid (floating-point signals only, value after an event, no extrapolation); `replace_parameters` returns a copy of a dataclass parameter tree with fields replaced by dotted parameter path; `experiment_parameters` returns the parameters an experiment's composed run config sets, cached per registry, name and run config; the cached instance is shared. No change to the experiment base classes.
+**Architecture:** Four public functions at the end of `src/mtools/testing.py`: `signal_values` and `vector_values` read a signal of a result table, optionally resampled onto another time grid (floating-point signals only, value after an event, no extrapolation); `replace_parameters` returns a copy of a dataclass parameter tree with fields replaced by dotted parameter path; `experiment_parameters` returns the parameters an experiment's composed run config sets, cached per registry, name, run config and slot options; the cached instance is shared. The reference comparison with `interpolate` shares its end-of-span rounding rule (`clamp_to_span` in `src/mtools/internal/testing.py`).
 
 **Tech Stack:** Python 3.11, numpy, pandas, omegaconf, pytest.
 

@@ -1191,9 +1191,9 @@ def signal_values(
         return values
     if not pd.api.types.is_float_dtype(values):
         raise TypeError(f"cannot resample {name!r}: {values.dtype} values are not floating-point")
-    last = ~results["time"].duplicated(keep="last").to_numpy()
-    times, values = results["time"].to_numpy(dtype=float)[last], values[last]
-    if not times.size or not np.all(np.diff(times) > 0):
+    # Both rows of an event stay, so it remains a step; np.interp takes the later one at its time.
+    times = results["time"].to_numpy(dtype=float)
+    if not times.size or not np.all(np.diff(times) >= 0):
         raise ValueError(f"cannot resample {name!r}: result times are empty or decrease")
     targets = np.atleast_1d(np.asarray(time, dtype=float))
     targets, outside = _internal.clamp_to_span(times, targets)
