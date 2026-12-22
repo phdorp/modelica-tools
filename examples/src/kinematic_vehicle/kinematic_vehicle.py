@@ -22,7 +22,7 @@ MODEL_NAME = "kinematic_vehicle.WrapperKinematicVehicle"
 MODEL_PATH = (Path(__file__).parent / "package.mo").resolve()
 
 #: Simulation target of every run config in this example: OpenModelica's C++ runtime.
-TARGET = "Cpp"
+TARGET: session_config.Target = "Cpp"
 
 #: Run settings shared by every run config; the parameters come from the
 #: ``settings/parameters`` group. The model has no experiment annotation, so the time
