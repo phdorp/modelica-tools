@@ -161,7 +161,7 @@ registry.register_slot("vehicle", {"kin": "Lib.Kin", "lag": SlotOption("Lib.Lag"
 - Slot options merge after `settings/parameters`, parents before nested slots, so the parameters of a nested slot's option land inside its parent option's. An experiment that overrides `settings/parameters` keeps them.
 - `parameters` must be a dataclass instance or `None`; otherwise `register_slot` raises a `ValueError` and registers nothing.
 
-The parameter dataclass must declare the slot's field typed `Any`, defaulting to `{}` or to the parameters of the model's own class, which each option's dataclass then subclasses:
+For a string-path registration, declare the slot's field as `Any`, defaulting to `{}` or to the parameters of the model's own class, which each option's dataclass then subclasses:
 
 ```python
 from dataclasses import dataclass, field
@@ -183,6 +183,41 @@ class LagParams(KinParams):  # subclass of KinParams only when that is the defau
 With the default `KinParams`, an option whose dataclass does not subclass it fails when the config is composed: `Merge error: LagParams is not a subclass of KinParams`.
 
 Without the field, `activated()` and `add_to_hydra_store()` raise a `ValueError` naming the slot group, the option and `settings.parameters.<path>`; register a `settings/parameters` group with the field when the registry has none. These dataclasses can declare it: an option of `settings/parameters`, the `parameters` of an option of `settings`, the `parameters` of a registered run config's `settings`, an override of `settings/parameters` in an experiment, and, for a nested slot, a parent slot option's parameters. The check looks at these sources only and does not compose anything, so an experiment's override can make it pass while composing the base run config, which lacks the field, still fails.
+
+### Typed slot parameters
+
+Pass `SlotRef(path, parameter_dataclass_type)` to let mypy check each option's payload in the registration call.
+
+```python
+from dataclasses import dataclass, field
+
+from mtools.hydra_registry import SlotOption, SlotRef
+
+@dataclass
+class VehicleParameters:
+    pass
+
+@dataclass
+class LagParameters(VehicleParameters):
+    tau: float = 1.0
+
+@dataclass
+class Params:
+    vehicle: VehicleParameters = field(default_factory=VehicleParameters)
+
+registry.register_group_option("settings/parameters", "base", Params(), default=True)
+registry.register_slot(
+    SlotRef("vehicle", VehicleParameters),
+    {"kin": "Lib.Kin", "lag": SlotOption("Lib.Lag", LagParameters())},
+    default="kin",
+)
+```
+
+The receiving field's annotation and its default value must have the exact type in the reference. An option can supply that type or a subclass. A plain option leaves the receiving value in place. `register_slot` raises `ValueError` for an invalid payload.
+
+Before exposing the registry to Hydra, `activated()` and `add_to_hydra_store()` check eligible run settings, registered settings choices and experiments. For a nested path such as `unit.vehicle`, a selected parent option can supply the receiving field. A plain parent falls back to the earlier settings or ancestor payload. Each eligible parent choice needs a valid receiver, and each typed path and ancestor path can have one participating slot group.
+
+Use the same overrides as for a string registration. For example, `build/slot/vehicle=lag settings.parameters.vehicle.tau=2.0` selects the lag option and overrides `tau`. Hydra checks the selected composition and the override values. The preflight covers registry-owned receiving schemas. Use registered settings choices to switch schemas.
 
 ## Experiments
 

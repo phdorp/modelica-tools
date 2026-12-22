@@ -24,3 +24,5 @@ We will let a slot option carry a parameter dataclass instance next to its class
 
 Extends ADR-0003
 Implemented by #136
+
+The [typed slot parameters specification](../specs/2026-12-22-typed-slot-parameters-spec.md) adds an opt-in `SlotRef` for slots with an exact base dataclass annotation and default.
