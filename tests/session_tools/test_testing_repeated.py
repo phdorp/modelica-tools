@@ -1,24 +1,25 @@
 """Unit tests of the ``mtools.testing.Repeated`` mixin: a second, freshly built run or sweep."""
 
-import dataclasses
 import itertools
 import logging
 import os
 import types
-from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
+from unittest import mock
 
-import hydra_zen
 import numpy as np
 import pandas as pd
 import pytest
+from hydra.core.plugins import Plugins
+from hydra.plugins.launcher import Launcher
+from models.composition import MODEL, composition_registry
 from models.kinematic_vehicle import build_default, settings_default
 
 from mtools.hydra_registry import HydraZenRegistry
 from mtools.internal.omc.workdir import NO_CACHE_VARIABLE, WORK_DIR_VARIABLE
 from mtools.session_config import SimulationRun
 from mtools.testing import (Experiment, ExperimentReference, ExperimentSweep,
-                            ExperimentSweepReference, Repeated)
+                            ExperimentSweepReference, Repeated, SweepValue)
 
 
 def _table(scale: float) -> pd.DataFrame:
@@ -202,14 +203,44 @@ class TestRepeatReferenceFixture(Repeated, ExperimentReference):
         self.assert_matches_repeat()
 
 
+def test_reference_base_uses_an_overridden_fetch_for_both_runs(tmp_path_factory):
+    """An overridden ``fetch_experiment`` provides the candidate's first run as well as its repeat."""
+
+    class Reference(Repeated, _StubBase, ExperimentReference):
+        name = "default"
+        seen = []
+        calls = 0
+
+    Reference.fetch_reference_experiment(_Registry(), "reference")
+    assert Reference.calls == 1
+    Reference.fetch_repeat(_Registry(), tmp_path_factory)
+    assert Reference.calls == 2
+
+
+def test_reference_sweep_base_uses_an_overridden_fetch_for_both_runs():
+    """An overridden ``fetch_sweep`` provides the candidate's first sweep as well as its repeat."""
+    tables = []
+
+    def fetch_sweep(cls, registry, tmp_path_factory):
+        cls.results = {(0.1,): _table(1.0)}
+        tables.append(cls.results)
+
+    stub = _sweep_stub(ExperimentSweepReference, fetch_sweep=classmethod(fetch_sweep))
+    stub.fetch_reference_sweep(None, "reference", None)
+    stub.fetch_repeat(None, None)
+    first, second = tables
+    assert stub.results is first
+    assert stub.repeat_results is second
+
+
 class _SweepStub:
     """Replaces the simulated sweep of a sweep base: one table per combination, no simulation.
 
     From the second candidate sweep of experiment ``"b"`` on, the table of ``phi = 0.2`` differs.
     """
 
-    name: ClassVar[str | list[str]] = "b"
-    sweep_params = {"phi": [0.1, 0.2]}
+    name: Any = "b"
+    sweep_params: ClassVar[dict[str, list[SweepValue]]] = {"phi": [0.1, 0.2]}
     seen: ClassVar[list[tuple[str, str | None, str | None]]]
 
     @classmethod
@@ -265,29 +296,41 @@ def test_reference_sweep_repeats_only_the_candidate():
     assert stub.reference_results is reference
 
 
-@dataclasses.dataclass
-class _NoParameters:
-    """Parameter dataclass without any parameter."""
-
-
 def _slot_registry() -> HydraZenRegistry:
     """Registry of a model whose slot ``c`` has two options, each its own build."""
-    registry = HydraZenRegistry(store=hydra_zen.ZenStore())
-    registry.register_group_options("settings/parameters", {"default": _NoParameters()}, default="default")
-    registry.register_slot("c", {"one": "Composition.One", "two": "Composition.Two"}, default="one")
+    registry = composition_registry("c")
     run = registry.create_run(
-        model_name="Composition.Holder",
-        model_path=Path(__file__).parents[1] / "omc_backend" / "models" / "Composition.mo",
-        name="holder",
-        include_experiment_group=True,
+        model_name="Composition.Holder", model_path=MODEL, name="holder", include_experiment_group=True
     )
     registry.register_experiment(name="default", base_run_config=run)
     return registry
 
 
-def test_sweep_repeat_rebuilds_every_slot_option(tmp_path, tmp_path_factory, monkeypatch, caplog):
-    """A real slot sweep builds each option's model again and reproduces the first sweep."""
+@pytest.fixture(params=["caller", "worker"])
+def job_environment(request, tmp_path, monkeypatch):
+    """The environment sweep jobs run in: the caller's, or that of a worker started earlier.
+
+    A parallel launcher can keep its worker processes between sweeps, so a job
+    sees the environment its worker started with. The ``worker`` case runs the
+    jobs in this process under such an earlier environment.
+    """
     monkeypatch.setenv(WORK_DIR_VARIABLE, str(tmp_path / "work"))
+    if request.param == "worker":
+        worker_environment = dict(os.environ)
+        # Hydra loads its plugin modules itself, so an imported launcher class is not the one it runs.
+        launcher = next(c for c in Plugins.instance().discover(Launcher) if c.__name__ == "BasicLauncher")
+        launch = launcher.launch
+
+        def launch_in_worker(self, *args, **kwargs):
+            with mock.patch.dict(os.environ, worker_environment, clear=True):
+                return launch(self, *args, **kwargs)
+
+        monkeypatch.setattr(launcher, "launch", launch_in_worker)
+
+
+@pytest.mark.usefixtures("job_environment")
+def test_sweep_repeat_rebuilds_every_slot_option(tmp_path_factory, caplog):
+    """A real slot sweep builds each option's model again and reproduces the first sweep."""
 
     class TestSlots(Repeated, ExperimentSweep):
         name = "default"
@@ -304,17 +347,14 @@ def test_sweep_repeat_rebuilds_every_slot_option(tmp_path, tmp_path_factory, mon
     TestSlots().assert_matches_repeat()
 
 
-class TestRepeatSweepFixture(Repeated, ExperimentSweep):
+class TestRepeatSweepFixture(Repeated, _SweepStub, ExperimentSweep):
     """The class-scoped ``run_repeat`` fixture fills ``repeat_results`` after ``run_sweep``."""
 
-    name = "default"
-    sweep_slots = {"c": ["one", "two"]}
-
-    @pytest.fixture(scope="class")
-    def registry(self):
-        return _slot_registry()
+    name = "a"
+    seen = []
 
     def test_repeat_results_hold_a_second_sweep(self):
-        """``repeat_results`` is a second sweep, identical to ``results`` in every bit."""
+        """The sweep runs with the build cache, then again without it into ``repeat_results``."""
+        assert self.seen == [("a", None, None), ("a", None, "1")]
         assert self.repeat_results is not self.results
         self.assert_matches_repeat()

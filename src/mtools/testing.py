@@ -666,6 +666,20 @@ class ExperimentBase(ABC):
     #: Reference times must lie within the candidate's time span.
     interpolate: ClassVar[bool] = False
 
+    #: Name of the fixture that populates ``results`` (private, set by each base).
+    _results_fixture: ClassVar[str]
+
+    @classmethod
+    def _fetch_results(cls, registry: Registry, tmp_path_factory: pytest.TempPathFactory) -> None:
+        """Fetch the candidate's results into ``cls.results`` (private, implemented by each base)."""
+        raise NotImplementedError(f"{cls.__name__} does not say how to fetch its results")
+
+
+def _describe_test(test: object, *details: str) -> str:
+    """Return the failure context naming the test class and its experiment, followed by ``details``."""
+    parts = [f"name={getattr(test, 'name', None)!r}", *details]
+    return f"{type(test).__name__}({', '.join(parts)})"
+
 
 class _ReferenceComparisonMixin(Generic[ResultType]):
     """Compare candidate results against reference results on demand."""
@@ -687,15 +701,13 @@ class _ReferenceComparisonMixin(Generic[ResultType]):
         direct calls that never ran a fetch fall back to the class and
         experiment name only.
         """
-        context = f"{type(self).__name__}(name={getattr(self, 'name', None)!r}"
         candidate = getattr(type(self), "_candidate_model_names", None)
         reference = getattr(type(self), "_reference_model_names", None)
-        if candidate and reference:
-            context += (
-                f", candidate={_format_model_names(candidate)}"
-                f" vs reference={_format_model_names(reference)}"
-            )
-        return f"{context})"
+        if not (candidate and reference):
+            return _describe_test(self)
+        return _describe_test(
+            self, f"candidate={_format_model_names(candidate)} vs reference={_format_model_names(reference)}"
+        )
 
     def assert_matches_reference(self) -> None:
         """Assert that every candidate solution matches its reference solution.
@@ -775,7 +787,7 @@ Experiment = ExperimentT[str, pd.DataFrame]
 Experiments = ExperimentT[list[str], dict[str, pd.DataFrame]]
 
 
-class Repeated:
+class Repeated(ExperimentBase):
     """Feature mixin: run an experiment or sweep twice and compare both runs bit for bit.
 
     List it before any experiment base of this module::
@@ -801,15 +813,8 @@ class Repeated:
     #: Build the model afresh for the repeat instead of reusing the cached build.
     rebuild_repeat: ClassVar[bool] = True
 
-    if TYPE_CHECKING:
-        name: Any
-        results: Any
-        # Each experiment base provides these two: the name of the fixture that
-        # populates ``results``, and the candidate's fetch behind it.
-        _results_fixture: ClassVar[str]
-
-        @classmethod
-        def _fetch_results(cls, registry: Registry, tmp_path_factory: pytest.TempPathFactory) -> None: ...
+    #: Solution table(s) of the first run, populated by the experiment base.
+    results: Any
 
     @classmethod
     def fetch_repeat(cls, registry: Registry, tmp_path_factory: pytest.TempPathFactory) -> None:
@@ -843,7 +848,7 @@ class Repeated:
         assert_solutions_identical(
             self.results,
             self.repeat_results,
-            context=f"{type(self).__name__}(name={self.name!r})",
+            context=_describe_test(self),
         )
 
 
@@ -876,7 +881,7 @@ class ExperimentReferenceT(
             registry: Hydra registry used to compose both run configs.
             reference_run_config: Run config composing the reference experiment.
         """
-        super().fetch_experiment(registry)
+        cls.fetch_experiment(registry)
         names = [cls.name] if isinstance(cls.name, str) else cls.name
         reference_results = {}
         reference_model_names = {}
@@ -1110,7 +1115,7 @@ class ExperimentSweepReferenceT(
                 experiment's base run config.
             tmp_path_factory: Pytest factory used for the sweep directories.
         """
-        super().fetch_sweep(registry, tmp_path_factory)
+        cls.fetch_sweep(registry, tmp_path_factory)
         names = [cls.name] if isinstance(cls.name, str) else cls.name
         reference_results = {
             name: cls.run_single_reference_sweep(name, registry, reference_run_config, tmp_path_factory)

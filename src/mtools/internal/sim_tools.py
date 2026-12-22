@@ -20,6 +20,7 @@ from omegaconf import DictConfig, OmegaConf
 import mtools.internal.fmu.runner as fmu_runner
 import mtools.internal.hydra_state as hydra_state
 import mtools.internal.omc.build as omc_build
+import mtools.internal.omc.workdir as workdir
 import mtools.internal.run_config as run_config
 import mtools.session_config as session_config
 from mtools.hydra_registry import HydraZenRegistry
@@ -113,13 +114,17 @@ def build_multirun_overrides(overrides: list[str], sweep_dir: str | Path | None)
         sweep_dir: Optional ``hydra.sweep.dir`` value to append.
 
     Returns:
-        A new override list with the sweep directory (when given) and
-        ``hydra.job.chdir=False`` appended.
+        A new override list with the sweep directory (when given),
+        ``hydra.job.chdir=False`` and, when this process disables the build
+        cache, the same switch for each job appended. A job may run in a
+        worker process that started before the switch was set.
     """
     full_overrides = list(overrides)
     if sweep_dir is not None:
         full_overrides.append(f"hydra.sweep.dir={sweep_dir}")
     full_overrides.append("hydra.job.chdir=False")
+    if workdir.no_cache():
+        full_overrides.append(f"++hydra.job.env_set.{workdir.NO_CACHE_VARIABLE}=1")
     return full_overrides
 
 
