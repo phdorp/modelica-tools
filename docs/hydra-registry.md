@@ -217,6 +217,10 @@ The receiving field's annotation and its default value must have the exact type 
 
 Before exposing the registry to Hydra, `activated()` and `add_to_hydra_store()` check eligible run settings, registered settings choices and experiments. For a nested path such as `unit.vehicle`, a selected parent option can supply the receiving field. A plain parent falls back to the earlier settings or ancestor payload. Each eligible parent choice needs a valid receiver, and each typed path and ancestor path can have one participating slot group.
 
+A settings group that writes directly to a typed slot's parameter value must supply an exact base instance. A group that writes to an enclosing field must preserve the receiving declaration and default.
+
+Sweeps also check the run config passed to `simulate`. If you activate a registry for a Hydra run config without a registered name, pass it as `activated(run_config=config)`.
+
 Use the same overrides as for a string registration. For example, `build/slot/vehicle=lag settings.parameters.vehicle.tau=2.0` selects the lag option and overrides `tau`. Hydra checks the selected composition and the override values. The preflight covers registry-owned receiving schemas. Use registered settings choices to switch schemas.
 
 ## Experiments

@@ -22,6 +22,7 @@ import mtools.internal.hydra_state as hydra_state
 import mtools.internal.omc.build as omc_build
 import mtools.internal.run_config as run_config
 import mtools.session_config as session_config
+from mtools.hydra_registry import HydraZenRegistry
 
 if TYPE_CHECKING:
     from mtools.internal.hydra_state import ActivatableRegistry
@@ -159,7 +160,12 @@ def launch_sweep(
         Flat list of per-job results, unwrapping the nested list that
         ``hydra_zen.launch`` returns for multirun sweeps.
     """
-    scope = registry.activated() if registry is not None else hydra_state.config_store_scope()
+    if isinstance(registry, HydraZenRegistry):
+        scope = registry._activated_for_sweep(config)
+    elif registry is not None:
+        scope = registry.activated()
+    else:
+        scope = hydra_state.config_store_scope()
     with scope:
         launched = hydra_zen.launch(
             config,

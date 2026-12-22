@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import (TYPE_CHECKING, Any, Generic, Optional, TypeAlias, TypeVar,
                     cast, get_type_hints, overload)
-from weakref import WeakSet
 
 import hydra
 import hydra_zen
@@ -17,8 +16,10 @@ from omegaconf import DictConfig
 
 import mtools.internal.hydra_state as hydra_state
 import mtools.session_config as session_config
-from mtools.internal.typed_slot_parameters import (check_receiving_field,
-                                                   dataclass_value)
+from mtools.internal.typed_slot_parameters import (GroupSelection,
+                                                   check_receiving_field,
+                                                   dataclass_value,
+                                                   group_selections)
 
 if TYPE_CHECKING:
     from hydra_zen.typing._implementations import DataClass
@@ -90,21 +91,6 @@ def _defaults_include_group(defaults: list, group: str) -> bool:
             if entry in candidates or entry.replace(".", "/") in candidates:
                 return True
     return False
-
-
-def _default_selections(defaults: Sequence[object]) -> dict[str, str | None]:
-    """Read group selections from a run or experiment defaults list."""
-    selections: dict[str, str | None] = {}
-    for entry in defaults:
-        if isinstance(entry, dict):
-            for key, option in entry.items():
-                group = key.removeprefix("override ").removeprefix("optional ").lstrip("/")
-                if option is None or isinstance(option, str):
-                    selections[group] = option
-        elif isinstance(entry, str) and "/" in entry:
-            group, option = entry.lstrip("/").rsplit("/", 1)
-            selections[group] = option
-    return selections
 
 
 @dataclasses.dataclass(frozen=True)
@@ -245,8 +231,6 @@ class HydraZenRegistry:
         # callers (e.g. multirun sweeps) can retrieve it without keeping
         # their own reference.
         self._run_configs: dict[str, RunConfig] = {}
-        # A generated config can also be passed directly to a sweep without a store name.
-        self._generated_run_configs: WeakSet[RunConfig] = WeakSet()
         # Map from experiment name to the tuple of run configs it binds to
         # (every registered run config whose defaults include the experiment
         # group). Immutable tuples so callers cannot mutate the binding.
@@ -572,31 +556,34 @@ class HydraZenRegistry:
                     continue
         return [type_ for type_ in map(_dataclass_type, values) if type_ is not None]
 
-    def _typed_slot_runs(self) -> Iterator[tuple[str, RunConfig | None, dict[str, str | None]]]:
+    def _typed_slot_runs(
+        self, run_config: RunConfig | None
+    ) -> Iterator[tuple[str, RunConfig | None, dict[str, GroupSelection]]]:
         """Yield the registered defaults that can supply typed slot receivers."""
-        named = set(self._run_configs.values())
-        if not named and not self._generated_run_configs:
-            yield "registry defaults", None, _default_selections(self._build_hydra_defaults(self._hydra_defaults))
+        if not self._run_configs and run_config is None:
+            defaults = self._build_hydra_defaults(self._hydra_defaults)
+            yield "registry defaults", None, group_selections(defaults, self._group_names)
             return
-        for run in self._generated_run_configs:
-            if run not in named:
-                yield "unnamed run config", run, _default_selections(_run_config_defaults(run) or [])
+        if run_config is not None and self._find_run_config_name(run_config) is None:
+            defaults = _run_config_defaults(run_config) or []
+            yield "unnamed run config", run_config, group_selections(defaults, self._group_names)
         for name, run in self._run_configs.items():
             source = f"run config {name!r}"
             defaults = _run_config_defaults(run) or []
-            selections = _default_selections(defaults)
+            selections = group_selections(defaults, self._group_names)
             yield source, run, selections
             if _defaults_include_group(defaults, EXPERIMENT_GROUP):
                 for experiment, experiment_defaults in self._experiment_defaults.items():
-                    overrides = _default_selections(experiment_defaults)
+                    overrides = group_selections(experiment_defaults, self._group_names)
                     yield f"{source}, experiment {experiment!r}", run, {
-                        group: overrides.get(group, option) for group, option in selections.items()
+                        group: overrides.get(group, selection) if selection.selectable else selection
+                        for group, selection in selections.items()
                     }
 
-    def _check_typed_slot_parameters(self) -> None:
+    def _check_typed_slot_parameters(self, run_config: RunConfig | None) -> None:
         if not self._typed_slots:
             return
-        for source, run, selections in self._typed_slot_runs():
+        for source, run, selections in self._typed_slot_runs(run_config):
             groups_by_path: dict[str, list[str]] = {}
             for group in selections:
                 if group in self._slots:
@@ -611,7 +598,7 @@ class HydraZenRegistry:
         self,
         source: str,
         run: RunConfig | None,
-        selections: Mapping[str, str | None],
+        selections: Mapping[str, GroupSelection],
         groups_by_path: Mapping[str, list[str]],
         dotted_path: str,
         expected: type,
@@ -629,10 +616,13 @@ class HydraZenRegistry:
             if groups and depth < len(segments):
                 ancestors.append((depth, groups[0]))
 
+        covered = self._check_specific_parameter_groups(source, selections, path, expected)
+
         # A payload on the nearest ancestor supplies the receiver. A plain or
         # unselected ancestor leaves the next earlier source in place.
         for depth, group in ancestors:
-            options = self._slot_options[group]
+            selection = selections[group]
+            options = selection.options(self._slot_options[group])
             plain = []
             for name, option in options.items():
                 if option.parameters is None:
@@ -642,23 +632,49 @@ class HydraZenRegistry:
                         option.parameters, segments[depth:], expected,
                         source=f"{source}, {group} option {name!r}", path=path,
                     )
-            if not plain and selections[group] in options:
+            if not plain and selection.has_default(options):
                 return
             if plain:
                 source += f", fallback for {group} option(s) {', '.join(plain)}"
             else:
                 source += f", fallback for unselected {group}"
-        self._check_typed_slot_settings(source, run, selections, segments, path, expected)
+        settings_cover = self._check_typed_slot_settings(source, run, selections, segments, path, expected)
+        if not (covered or settings_cover):
+            raise ValueError(f"{source}: no receiving dataclass for {path} with an exact {expected.__qualname__} default")
+
+    def _check_specific_parameter_groups(
+        self, source: str, selections: Mapping[str, GroupSelection], path: str, expected: type
+    ) -> bool:
+        """Check overlays on the receiving field and whether an enclosing overlay supplies it."""
+        covered = False
+        for group, selection in selections.items():
+            package = self._group_names.get(group, "")
+            if not package.startswith("settings.parameters."):
+                continue
+            options = selection.options(self._group_configs.get(package, {}))
+            for name, config in options.items():
+                label = f"{source}, {group} option {name!r}"
+                if path == package and type(config) is not expected:
+                    raise ValueError(
+                        f"{label}: {path} requires an exact {expected.__qualname__} default, "
+                        f"got {type(config).__qualname__}"
+                    )
+                if path.startswith(package + "."):
+                    rest = path[len(package) + 1:].split(".")
+                    check_receiving_field(config, rest, expected, source=label, path=path)
+            if path.startswith(package + ".") and selection.has_default(options):
+                covered = True
+        return covered
 
     def _check_typed_slot_settings(
         self,
         source: str,
         run: RunConfig | None,
-        selections: Mapping[str, str | None],
+        selections: Mapping[str, GroupSelection],
         segments: Sequence[str],
         path: str,
         expected: type,
-    ) -> None:
+    ) -> bool:
         def check(config: object, label: str, *, is_settings: bool, inline: bool = False) -> bool:
             try:
                 if inline:
@@ -679,17 +695,17 @@ class HydraZenRegistry:
             group = self._package_to_group.get(package)
             if group is None or group not in selections:
                 continue
-            options = self._group_configs.get(package, {})
+            selection = selections[group]
+            options = selection.options(self._group_configs.get(package, {}))
             receivers = {
                 name for name, config in options.items()
                 if check(config, f"{source}, {group} option {name!r}", is_settings=package == "settings")
             }
-            if selections[group] in receivers and receivers == options.keys():
+            if selection.has_default(receivers) and receivers == options.keys():
                 covered = True
-        if not covered:
-            raise ValueError(f"{source}: no receiving dataclass for {path} with an exact {expected.__qualname__} default")
+        return covered
 
-    def _check_slot_parameters(self) -> None:
+    def _check_slot_parameters(self, run_config: RunConfig | None = None) -> None:
         """Check the receiving fields for typed and string slot registrations.
 
         String registrations can use an ``Any`` field in a registered parameter type
@@ -698,7 +714,7 @@ class HydraZenRegistry:
         Raises:
             ValueError: If a receiver does not satisfy its registration's contract.
         """
-        self._check_typed_slot_parameters()
+        self._check_typed_slot_parameters(run_config)
         if not any(
             option.parameters is not None
             for group, options in self._slot_options.items()
@@ -823,7 +839,6 @@ class HydraZenRegistry:
         # ``hydra_zen.make_config`` is typed as returning ``type[DataClass]`` although
         # it derives from ``bases``; narrow it back to the run config type it builds.
         run_config_type = cast(RunConfig, run_config)
-        self._generated_run_configs.add(run_config_type)
 
         # If a name is provided, register the created run config in the
         # root store so callers can create-and-register in one call.
@@ -1280,20 +1295,29 @@ class HydraZenRegistry:
         self._store.add_to_hydra_store(overwrite_ok=overwrite_ok)
 
     @contextmanager
-    def activated(self) -> Iterator[None]:
+    def activated(self, *, run_config: RunConfig | None = None) -> Iterator[None]:
         """Let Hydra see exactly this registry's configs inside the block.
 
         Hydra composes and launches from a store that holds only its own
         entries and this registry's. When the block ends, Hydra's global
         config store is as it was before, and this registry is unchanged.
 
+        Args:
+            run_config: A config used directly by the caller. Include it in the typed
+                slot check even if it has no registered name.
+
         Raises:
             ValueError: If the registry's slot parameters fail their receiving field
                 checks; see :meth:`_check_slot_parameters`.
         """
-        self._check_slot_parameters()
+        self._check_slot_parameters(run_config)
         with hydra_state.store_scope(self._store):
             yield
+
+    def _activated_for_sweep(self, run_config: RunConfig) -> AbstractContextManager[None]:
+        if self._typed_slots:
+            return self.activated(run_config=run_config)
+        return self.activated()
 
     def compose(
         self, config_name: str, overrides: list[str] | None = None

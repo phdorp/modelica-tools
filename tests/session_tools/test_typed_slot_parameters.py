@@ -6,17 +6,19 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass, field, make_dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from hydra import compose, initialize
 from hydra.core.config_store import ConfigStore
 from hydra.errors import ConfigCompositionException
-from hydra_zen import MISSING, ZenStore
+from hydra_zen import MISSING, ZenStore, make_config
 from omegaconf import OmegaConf
 
-from mtools.hydra_registry import HydraZenRegistry, SlotOption, SlotRef
+from mtools.hydra_registry import (HydraZenRegistry, RunConfig, SlotOption,
+                                   SlotRef)
 from mtools.session_config import Build, RunSettings, SimulationRun
+from mtools.sim_tools import simulate
 
 
 @dataclass
@@ -218,6 +220,74 @@ def test_experiment_schema_cannot_supply_the_base_run_receiver() -> None:
         registry.compose("m")
 
 
+@pytest.mark.parametrize("slot_default", [
+    {"build/slot/vehicle": ["lag"]},
+    {"build/slot/vehicle@_global_": "lag"},
+])
+def test_registered_run_recognizes_hydra_slot_defaults(slot_default: Any) -> None:
+    registry = HydraZenRegistry(ZenStore())
+    _register_vehicle(registry)
+    config = make_config(
+        bases=(SimulationRun,),
+        build=Build(model_name="M", model_path=Path("M.mo")),
+        settings=RunSettings(parameters=UntypedWrapper()),
+        hydra_defaults=["_self_", slot_default],
+    )
+    registry.register_run_config("m", cast(RunConfig, config))
+    with pytest.raises(ValueError, match=r"settings\.parameters\.vehicle.*VehicleParameters"):
+        _publish(registry, "activated")
+
+
+@pytest.mark.parametrize("parameter_default", [
+    "settings/parameters/good",
+    {"settings/parameters": ["good"]},
+])
+def test_registered_run_recognizes_hydra_parameter_defaults(parameter_default: Any) -> None:
+    registry = HydraZenRegistry(ZenStore())
+    _register_vehicle(registry)
+    registry.register_group_option("settings/parameters", "good", Wrapper())
+    if isinstance(parameter_default, str):
+        # A fixed config entry cannot select other options from its group.
+        registry.register_group_option("settings/parameters", "unused", UntypedWrapper())
+    config = make_config(
+        bases=(SimulationRun,),
+        build=Build(model_name="M", model_path=Path("M.mo")),
+        settings=RunSettings(parameters=MISSING),
+        hydra_defaults=["_self_", parameter_default, {"build/slot/vehicle": "lag"}],
+    )
+    registry.register_run_config("m", cast(RunConfig, config))
+    assert registry.compose("m").settings.parameters.vehicle.tau == 2.0
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_more_specific_settings_group_cannot_replace_the_base_default(nested: bool) -> None:
+    registry = HydraZenRegistry(ZenStore())
+    path = "unit.vehicle" if nested else "vehicle"
+    group = "settings/parameters/unit" if nested else "settings/parameters/vehicle"
+    params = WithStructuredUnit() if nested else Wrapper()
+    registry.register_group_option("settings/parameters", "base", params, default=True)
+    registry.register_group_option(group, "base", Wrapper() if nested else VehicleParameters(), default=True)
+    _register_vehicle(registry, path=path)
+    _run(registry, name="m")
+    cfg = registry.compose("m", ["build/slot/vehicle=other"])
+    receiver = cfg.settings.parameters.unit.vehicle if nested else cfg.settings.parameters.vehicle
+    assert receiver.factor == 3.0
+
+    registry.register_group_option(group, "invalid", Wrapper(LagParameters()) if nested else LagParameters())
+    with pytest.raises(ValueError) as error:
+        registry.compose("m")
+    for detail in (group, "invalid", f"settings.parameters.{path}", "VehicleParameters"):
+        assert detail in str(error.value)
+
+
+def test_group_at_enclosing_field_can_supply_the_receiving_declaration() -> None:
+    registry = HydraZenRegistry(ZenStore())
+    registry.register_group_option("settings/parameters/unit", "base", Wrapper(), default=True)
+    _register_vehicle(registry, path="unit.vehicle")
+    _run(registry, name="m")
+    assert registry.compose("m").settings.parameters.unit.vehicle.tau == 2.0
+
+
 def test_unrelated_run_does_not_supply_or_invalidate_the_receiver() -> None:
     registry = HydraZenRegistry(ZenStore())
     _run(registry, name="unrelated", settings=RunSettings(parameters=UntypedWrapper()))
@@ -332,14 +402,15 @@ def test_typed_preflight_does_not_publish_a_failed_registry(entry: str) -> None:
     assert cfg.settings.parameters.vehicle.tau == 2.0
 
 
-@pytest.mark.parametrize("parameters", [Wrapper(), UntypedWrapper()])
-def test_unnamed_generated_run_counts_as_a_receiver(parameters: Any) -> None:
+def test_unnamed_generated_run_is_validated_when_used() -> None:
     registry = HydraZenRegistry(ZenStore())
     _register_vehicle(registry)
-    run = _run(registry, settings=RunSettings(parameters=parameters))
-    if isinstance(parameters, Wrapper):
-        _publish(registry, "activated")
-    else:
-        with pytest.raises(ValueError, match=r"settings\.parameters\.vehicle.*VehicleParameters"):
-            _publish(registry, "activated")
-    assert run is not None
+    valid = _run(registry, settings=RunSettings(parameters=Wrapper()))
+    invalid = _run(registry, settings=RunSettings(parameters=UntypedWrapper()))
+    _run(registry, name="m", settings=RunSettings(parameters=Wrapper()))
+    assert registry.compose("m").settings.parameters.vehicle.tau == 2.0
+
+    with registry.activated(run_config=valid):
+        pass
+    with pytest.raises(ValueError, match=r"settings\.parameters\.vehicle.*VehicleParameters"):
+        simulate(invalid, overrides=["build/slot/vehicle=lag,other"], multirun=True, registry=registry)

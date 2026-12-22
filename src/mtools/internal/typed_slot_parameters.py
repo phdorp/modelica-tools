@@ -1,10 +1,66 @@
 """Inspect receiving dataclasses before Hydra merges typed slot options."""
 
 import dataclasses
-from collections.abc import Sequence
-from typing import get_type_hints
+from collections.abc import Collection, Mapping, Sequence
+from typing import TypeVar, get_type_hints
 
 from omegaconf import MISSING
+
+T = TypeVar("T")
+
+
+@dataclasses.dataclass(frozen=True)
+class GroupSelection:
+    """Default option names and whether Hydra allows selecting other options."""
+
+    names: tuple[str, ...]
+    selectable: bool
+
+    def options(self, registered: Mapping[str, T]) -> Mapping[str, T]:
+        if self.selectable:
+            return registered
+        return {name: registered[name] for name in self.names if name in registered}
+
+    def has_default(self, options: Collection[str]) -> bool:
+        return bool(self.names) and all(name in options for name in self.names)
+
+
+def group_selections(
+    defaults: Sequence[object], packages: Mapping[str, str]
+) -> dict[str, GroupSelection]:
+    """Read group defaults and fixed config entries at their registered packages."""
+    selections: dict[str, GroupSelection] = {}
+
+    def record(group: str, package: str, selection: GroupSelection) -> None:
+        group = group.lstrip("/")
+        if package and group in packages:
+            target = group.replace("/", ".") if package == "_group_" else package.removeprefix("_global_.")
+            if target != packages[group]:
+                return
+        previous = selections.get(group)
+        if previous is not None:
+            selection = GroupSelection(previous.names + selection.names, previous.selectable or selection.selectable)
+        selections[group] = selection
+
+    for entry in defaults:
+        if isinstance(entry, dict):
+            for key, option in entry.items():
+                group, _, package = key.removeprefix("override ").removeprefix("optional ").partition("@")
+                if option is None:
+                    names: tuple[str, ...] = ()
+                elif isinstance(option, str):
+                    names = (option,)
+                elif isinstance(option, list) and all(isinstance(name, str) for name in option):
+                    names = tuple(option)
+                else:
+                    continue
+                record(group, package, GroupSelection(names, selectable=True))
+        elif isinstance(entry, str):
+            config, _, package = entry.partition("@")
+            group, slash, option = config.rpartition("/")
+            if group and slash:
+                record(group, package, GroupSelection((option,), selectable=False))
+    return selections
 
 
 def dataclass_value(config: object, name: str) -> object:
