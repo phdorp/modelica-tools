@@ -784,7 +784,8 @@ class Repeated:
     The class-scoped ``run_repeat`` fixture runs after ``run_experiment`` and
     stores the second run in ``repeat_results``; ``results`` keeps the first.
     The second run builds its model afresh, bypassing the build cache, unless
-    ``rebuild_repeat`` is ``False``.
+    ``rebuild_repeat`` is ``False``. A given FMU (``fmu_path``) has no build,
+    so it only runs again.
     """
 
     #: Solution table(s) of the repeat run, same structure as ``results``.

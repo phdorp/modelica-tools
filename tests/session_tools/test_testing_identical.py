@@ -78,6 +78,12 @@ class TestAssertSolutionsIdentical:
                 _table(n=np.array([1.0, 2.0, 3.0])), _table(), context=CONTEXT
             )
 
+    def test_extension_dtype_change_fails(self):
+        """A pandas extension dtype differs from the NumPy dtype it converts to."""
+        table = _table().astype({"x": "Float64"})
+        with pytest.raises(AssertionError, match="dtype"):
+            assert_solutions_identical(table, _table(), context=CONTEXT)
+
     def test_row_count_fails(self):
         """A different row count fails."""
         with pytest.raises(AssertionError, match=CONTEXT):
@@ -103,14 +109,14 @@ class TestAssertSolutionsIdentical:
     def test_unsupported_type_raises(self):
         """A reference that is neither a table nor a mapping raises TypeError."""
         with pytest.raises(TypeError):
-            assert_solutions_identical(1, 1, context=CONTEXT)  # type: ignore[call-overload]
+            assert_solutions_identical(1, 1, context=CONTEXT)
 
     def test_table_reference_against_mapping_raises(self):
         """A table reference compared against a mapping raises TypeError."""
         with pytest.raises(TypeError, match="expected a solution table"):
-            assert_solutions_identical({"a": _table()}, _table(), context=CONTEXT)  # type: ignore[call-overload]
+            assert_solutions_identical({"a": _table()}, _table(), context=CONTEXT)
 
     def test_mapping_reference_against_table_raises(self):
         """A mapping reference compared against a table raises TypeError."""
         with pytest.raises(TypeError, match="expected a result mapping"):
-            assert_solutions_identical(_table(), {"a": _table()}, context=CONTEXT)  # type: ignore[call-overload]
+            assert_solutions_identical(_table(), {"a": _table()}, context=CONTEXT)

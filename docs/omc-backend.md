@@ -10,7 +10,7 @@ The backend itself is internal (`mtools.internal.omc`). These are the public par
 | `mtools.session_config` | `SimulationRun`, `Build`, `Library`, `RunSettings` |
 | `mtools.hydra_registry` | `HydraZenRegistry`, `ExperimentSpec` |
 | `mtools.errors` | The exceptions under [Errors and logging](#errors-and-logging) |
-| `mtools.testing` | pytest base classes for experiment and reference tests, and bit-for-bit repeat runs (`Repeated`) |
+| `mtools.testing` | pytest base classes for experiment and reference tests, and bit-for-bit comparison of solutions (`assert_solutions_identical`) and repeat runs (`Repeated`) |
 
 ## How a run works
 

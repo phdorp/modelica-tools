@@ -416,6 +416,11 @@ def _assert_tables_identical(actual: object, reference: pd.DataFrame, *, context
         )
     if len(actual) != len(reference):
         raise AssertionError(f"{context}: solution length differs ({len(actual)} != {len(reference)})")
+    # Extension dtypes (e.g. ``Float64``) can convert to the same NumPy dtype, so compare them first.
+    dtypes = zip(reference.columns, actual.dtypes, reference.dtypes, strict=True)
+    for column, actual_dtype, reference_dtype in dtypes:
+        if actual_dtype != reference_dtype:
+            raise AssertionError(f"{context}: signal {column!r} dtype differs ({actual_dtype} != {reference_dtype})")
     for column in reference.columns:
         actual_values = actual[column].to_numpy()
         reference_values = reference[column].to_numpy()
