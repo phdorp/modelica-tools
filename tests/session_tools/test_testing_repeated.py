@@ -282,7 +282,6 @@ def _slot_registry() -> HydraZenRegistry:
         include_experiment_group=True,
     )
     registry.register_experiment(name="default", base_run_config=run)
-    registry.add_to_hydra_store()
     return registry
 
 
