@@ -87,6 +87,12 @@ def test_vector_values_scalar_time_gives_one_row():
     np.testing.assert_array_equal(testing.vector_values(_results(), "v", 2, time=0.5), [[1.5, 4.5]])
 
 
+@pytest.mark.parametrize("end", [3 * 0.1, 0.3 - 2**-54])
+def test_signal_values_accepts_end_times_apart_by_rounding(end):
+    results = pd.DataFrame({"time": [0.0, 0.3], "x": [0.0, 1.0]})
+    np.testing.assert_allclose(testing.signal_values(results, "x", time=[end]), [1.0])
+
+
 def test_vector_values_stacks_indexed_columns():
     np.testing.assert_array_equal(
         testing.vector_values(_results(), "v", 3),
@@ -151,10 +157,13 @@ class _ParameterRegistry(FakeRegistry):
 
     def __init__(self):
         super().__init__()
-        self.composed: list[str] = []
+
+    @property
+    def composed(self) -> list[str]:
+        return [call["compose_experiment"] for call in self.calls]
 
     def compose_experiment(self, name, run_config=None, overrides=None):
-        self.composed.append(name)
+        self.calls.append({"compose_experiment": name, "overrides": overrides})
         mass = len(name) if run_config is None else len(run_config)
         return OmegaConf.create({"settings": {"parameters": OmegaConf.structured(_Vehicle(mass=mass))}})
 
@@ -177,3 +186,16 @@ def test_experiment_parameters_composes_with_run_config():
     testing.experiment_parameters(registry, "a")
     params = testing.experiment_parameters(registry, "a", run_config="reference")
     assert params == _Vehicle(mass=9.0)
+
+
+def test_experiment_parameters_composes_with_slot_options():
+    registry = _ParameterRegistry()
+    testing.experiment_parameters(registry, "a", slots={"law": "pn", "body": "rigid"})
+    assert registry.calls[-1]["overrides"] == ["build/slot/body=rigid", "build/slot/law=pn"]
+
+
+def test_experiment_parameters_composes_once_per_slot_choice():
+    registry = _ParameterRegistry()
+    for option in ["pn", "pn", "pp"]:
+        testing.experiment_parameters(registry, "a", slots={"law": option})
+    assert [call["overrides"] for call in registry.calls] == [["build/slot/law=pn"], ["build/slot/law=pp"]]

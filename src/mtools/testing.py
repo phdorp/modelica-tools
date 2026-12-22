@@ -1172,7 +1172,9 @@ def signal_values(
             interpolation over ``results["time"]``; use it to compare runs
             that were sampled on different grids. Only floating-point signals
             can be resampled. At an event, where ``results`` repeats a time
-            point, the last row (the value after the event) is used.
+            point, the last row (the value after the event) is used, so
+            resample both runs of a comparison onto the same ``time``. A time
+            outside the result's span by rounding only counts as its end.
 
     Returns:
         The signal's values, one per row of ``results`` or per entry of
@@ -1194,7 +1196,7 @@ def signal_values(
     if not times.size or not np.all(np.diff(times) > 0):
         raise ValueError(f"cannot resample {name!r}: result times are empty or decrease")
     targets = np.atleast_1d(np.asarray(time, dtype=float))
-    outside = targets[~((targets >= times[0]) & (targets <= times[-1]))]
+    targets, outside = _internal.clamp_to_span(times, targets)
     if outside.size:
         raise ValueError(
             f"cannot resample {name!r}: time {outside[0]:g} lies outside the result's "
@@ -1216,6 +1218,9 @@ def vector_values(
         name: Name of the vector signal, without index.
         size: Number of components to read.
         time: Optional time points to resample onto (see :func:`signal_values`).
+
+    Returns:
+        One row per row of ``results`` or per entry of ``time``.
 
     Raises:
         KeyError: If a component column is missing.
@@ -1240,11 +1245,13 @@ def replace_parameters(params: ParamsType, values: Mapping[str, Any]) -> ParamsT
     A result key of a sweep lists the slot option names before the parameter
     values, so the parameters of one sweep case with scalar axes are::
 
-        values = key[len(cls.sweep_slots):]
+        slots = dict(zip(cls.sweep_slots, key))
+        params = experiment_parameters(registry, cls.name, slots=slots)
+        values = key[len(slots):]
         replace_parameters(params, dict(zip(cls.sweep_params, values, strict=True)))
 
     Keys hold lists, dicts and dataclass values as tuples, so for such an axis
-    pass the original value from ``sweep_params`` instead.
+    pass a dataclass instance for the field instead.
 
     Args:
         params: Dataclass instance at the root of the parameter tree.
@@ -1270,18 +1277,21 @@ def _replace_parameter(params: Any, path: Sequence[str], value: Any) -> Any:
     return dataclasses.replace(params, **{head: value})
 
 
-@functools.cache
 def experiment_parameters(
-    registry: Registry, name: str, *, run_config: RunConfig | str | None = None
+    registry: Registry,
+    name: str,
+    *,
+    run_config: RunConfig | str | None = None,
+    slots: Mapping[str, str] | None = None,
 ) -> Any:
     """Return the parameters experiment ``name`` runs with, as the dataclass they were declared with.
 
     The parameters are read from the composed run config
     (``registry.compose_experiment(name).settings.parameters``), so a test's
     expectation follows the run config rather than a module-level default.
-    Each ``(registry, name, run_config)`` is composed once per process; the
-    returned instance is shared, so treat it as read-only and derive variants
-    with :func:`replace_parameters`.
+    Each combination of arguments is composed once per process; the returned
+    instance is shared, so treat it as read-only and derive variants with
+    :func:`replace_parameters`.
 
     Args:
         registry: Registry the experiment is registered in. It is part of the
@@ -1290,9 +1300,26 @@ def experiment_parameters(
         run_config: Run config to compose with, such as the
             ``reference_run_config`` of a reference test; defaults to the run
             config the experiment was registered with.
+        slots: Slot group name to option name, each composed as
+            ``build/slot/<name>=<option>`` like a job of a slot sweep, so the
+            parameters an option carries are included.
 
     Returns:
         The ``settings.parameters`` node converted with ``OmegaConf.to_object``.
     """
-    config = registry.compose_experiment(name, run_config=run_config)
+    choices = tuple(sorted((slots or {}).items()))
+    # mypy cannot see that protocol instances and run config types are hashable.
+    return _composed_parameters(registry, name, run_config, choices)  # type: ignore[arg-type]
+
+
+@functools.cache
+def _composed_parameters(
+    registry: Registry,
+    name: str,
+    run_config: RunConfig | str | None,
+    slots: tuple[tuple[str, str], ...],
+) -> Any:
+    """Compose and convert the parameters of :func:`experiment_parameters`, once per key."""
+    overrides = _internal.slot_overrides(slots) or None
+    config = registry.compose_experiment(name, run_config=run_config, overrides=overrides)
     return OmegaConf.to_object(config.settings.parameters)

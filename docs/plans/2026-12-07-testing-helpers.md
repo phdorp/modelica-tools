@@ -8,6 +8,8 @@
 
 **Spec:** the Agent Brief on [phdorp/flight-physics#16](https://github.com/phdorp/flight-physics/issues/16) (general-purpose helpers go to `mtools.testing`, with unit tests here). The project-side plan is `docs/plans/2026-12-07-shared-test-helpers.md` in flight-physics.
 
+**Left out:** the brief also lists a numerical derivative. flight-physics no longer has a caller for it, so it is not part of these helpers.
+
 ## Global Constraints
 
 - Independent of open PR #115 (`Repeated`, `assert_solutions_identical`): new code at the end of `src/mtools/testing.py`; the only shared hunk is `__all__`.
@@ -30,7 +32,7 @@
 - `signal_values(results: pd.DataFrame, name: str, *, time: ArrayLike | None = None) -> np.ndarray`
 - `vector_values(results: pd.DataFrame, name: str, size: int, *, time: ArrayLike | None = None) -> np.ndarray`, shape `(n, size)` from `name[1]..name[size]`
 - `replace_parameters(params: T, values: Mapping[str, Any]) -> T`
-- `experiment_parameters(registry: Registry, name: str, *, run_config: RunConfig | str | None = None) -> Any`
+- `experiment_parameters(registry: Registry, name: str, *, run_config: RunConfig | str | None = None, slots: Mapping[str, str] | None = None) -> Any`
 
 - [ ] **Step 1:** One slice per function: write its tests, run `uv run pytest tests/session_tools/test_testing_helpers.py -n0 -q` and see them fail with `AttributeError`, implement, see them pass.
 - [ ] **Step 2:** Run the checks in Global Constraints. Expected: all pass.

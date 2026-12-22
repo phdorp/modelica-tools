@@ -13,7 +13,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-from collections.abc import Callable, Collection, Hashable, Mapping
+from collections.abc import Callable, Collection, Hashable, Mapping, Sequence
 from itertools import product
 from typing import TYPE_CHECKING, TypeAlias, cast
 
@@ -235,6 +235,22 @@ def _select_job_value(config: object, path: str) -> object:
     return node
 
 
+def clamp_to_span(times: np.ndarray, targets: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Clamp resampling targets to the span of ``times``, forgiving rounding.
+
+    Runs of one experiment can end a few units in the last place apart (FMU
+    against native runs), so targets that close to an end count as that end.
+
+    Returns:
+        The clamped targets, and the targets outside the span by more than
+        rounding (``NaN`` included).
+    """
+    low, high = times[0], times[-1]
+    slack = 16 * np.spacing(max(abs(low), abs(high)))
+    inside = (targets >= low - slack) & (targets <= high + slack)
+    return np.clip(targets, low, high), targets[~inside]
+
+
 def align(
     actual: pd.DataFrame, reference: pd.DataFrame, context: str
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -259,7 +275,7 @@ def align(
     if not np.all(np.diff(times) > 0):
         raise AssertionError(f"{context}: candidate times aren't increasing; can't interpolate")
     low, high = times[0], times[-1]
-    outside = targets[~((targets >= low) & (targets <= high))]
+    targets, outside = clamp_to_span(times, targets)
     if outside.size:
         raise AssertionError(
             f"{context}: reference time {outside[0]:g} lies outside the candidate's "
@@ -460,6 +476,11 @@ def _is_same_object_value(value: object, expected: object) -> bool:
 
 
 _SLOT_GROUP_PREFIX = "build/slot/"
+
+
+def slot_overrides(slots: Sequence[tuple[str, str]]) -> list[str]:
+    """Return the Hydra overrides that choose an option per slot group name."""
+    return [f"{_SLOT_GROUP_PREFIX}{name}={option}" for name, option in slots]
 
 
 class _SweepPlan:
