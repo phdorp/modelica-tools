@@ -10,7 +10,6 @@ shared options and experiments.
 
 import dataclasses
 from pathlib import Path
-from typing import Any
 
 import hydra_zen
 import numpy as np
@@ -37,7 +36,12 @@ settings_fmu = dataclasses.replace(settings_default, solver="cvode")
 
 
 @dataclasses.dataclass
-class SteeringLagParameters:
+class VehicleParameters:
+    """Parameters shared by the vehicle slot's options."""
+
+
+@dataclasses.dataclass
+class SteeringLagParameters(VehicleParameters):
     tau: float = 1.0
 
 
@@ -46,7 +50,7 @@ class WrapperKinematicVehicle:
     v_norm: float = 10.0
     phi: float = 0.0
     wheelbase: float = 2.0
-    vehicle: Any = dataclasses.field(default_factory=dict)
+    vehicle: VehicleParameters = dataclasses.field(default_factory=VehicleParameters)
 
 
 vehicle_default = WrapperKinematicVehicle()
@@ -58,7 +62,7 @@ vehicle_turn_left = WrapperKinematicVehicle(v_norm=10.0, phi=float(np.deg2rad(0.
 registry = hydra_registry.HydraZenRegistry(store=hydra_zen.ZenStore())
 
 registry.register_slot(
-    "vehicle",
+    hydra_registry.SlotRef("vehicle", VehicleParameters),
     {
         "kinematic": "kinematic_vehicle.KinematicVehicle",
         "steering_lag": hydra_registry.SlotOption(
