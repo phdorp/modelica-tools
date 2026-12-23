@@ -148,6 +148,11 @@ def _mark_lone_samples(
     axes: Axes, x: NDArray[np.float64], low: NDArray[np.float64], high: NDArray[np.float64], color: str
 ) -> None:
     """A bar where the band has no width: no neighbouring band sample at another x."""
+    # A repeated row, such as OpenModelica's final one, adds nothing to the band.
+    rows = np.column_stack((x, low, high))
+    kept = np.ones(len(rows), dtype=bool)
+    kept[1:] = (rows[1:] != rows[:-1]).any(axis=1)
+    x, low, high = rows[kept].T
     drawable = np.isfinite(x) & np.isfinite(low) & np.isfinite(high)
     joined = drawable[:-1] & drawable[1:] & (x[:-1] != x[1:])
     lone = drawable.copy()

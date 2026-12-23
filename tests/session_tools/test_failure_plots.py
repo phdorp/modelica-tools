@@ -270,6 +270,23 @@ def test_an_ordinary_band_ends_at_the_tolerance(plot_dir: Path, drawn: list[Figu
     assert np.asarray(band.get_linewidth()).tolist() == [0.0]
 
 
+@pytest.mark.parametrize(
+    "time, expected, bars",
+    [
+        # OpenModelica writes the final row of every result twice.
+        pytest.param([0.0, 0.0, 1.0, 2.0, 2.0], [0.0] * 5, False, id="repeated-ends"),
+        pytest.param([1.0, 1.0, 1.0], [0.0] * 3, True, id="only-identical-rows"),
+        pytest.param([0.0, 1.0, 1.0, 2.0], [0.0, 0.0, 0.5, 0.5], False, id="event"),
+    ],
+)
+def test_repeated_rows_alone_call_for_a_bar_only_without_other_samples(
+    plot_dir: Path, drawn: list[Figure], time: list[float], expected: list[float], bars: bool
+) -> None:
+    _fail("x", [1.0] * len(time), time, expected=expected)
+    collections = drawn[0].axes[0].collections
+    assert any(isinstance(collection, LineCollection) for collection in collections) is bars
+
+
 @pytest.mark.parametrize("count, marker", [(1, "."), (200, "."), (201, "None")])
 def test_short_signals_show_their_samples_as_points(
     plot_dir: Path, drawn: list[Figure], count: int, marker: str
