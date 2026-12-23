@@ -9,10 +9,14 @@ requires-python = ">=3.11"
 dependencies = ["hydra-zen~=0.17.2", "hydra-core~=1.3.8", "pandas~=3.0.2", "numpy~=2.4.6", "dash~=4.1.0"]
 
 [project.optional-dependencies]
-dev = ["mypy~=1.20.0", "pytest~=9.0.2", "pytest-xdist~=3.8.0", "isort~=8.0.1", "pandas-stubs~=3.0.0", "plotly-stubs~=0.1.3", "fmpy~=0.3.32"]
+dev = ["mypy~=1.20.0", "pytest~=9.0.2", "pytest-xdist~=3.8.0", "isort~=8.0.1", "pandas-stubs~=3.0.0", "plotly-stubs~=0.1.3", "fmpy~=0.3.32", "matplotlib~=3.11.2"]
 # FMU runs (given and exported FMUs) need FMPy; it is imported only for FMU runs.
 fmu = ["fmpy~=0.3.32"]
-testing = ["pytest~=9.0.2", "numpy~=2.4.6"]
+testing = ["pytest~=9.0.2", "numpy~=2.4.6", "matplotlib~=3.11.2"]
+
+# Hands `mtools.internal.failure_plot` the session's temporary directory.
+[project.entry-points.pytest11]
+mtools = "mtools.internal.pytest_plugin"
 
 # Tests run in parallel, one test file per worker (`loadfile`), so tests in a
 # file keep sharing their session's build cache; pass `-n0` to run serially.

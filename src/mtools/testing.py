@@ -84,6 +84,7 @@ from numpy.typing import NDArray
 
 import mtools.internal.testing as _internal
 from mtools import sim_tools
+from mtools.internal.failure_plot import SignalPlot, with_plot
 from mtools.internal.omc import workdir as _workdir
 from mtools.internal.testing import assert_solutions_identical
 
@@ -570,7 +571,22 @@ def assert_signal(
             details.append(f"unit={unit}")
         if frame is not None:
             details.append(f"frame={frame}")
-        raise AssertionError(f"{signal!r} failed at " + ", ".join(details))
+        message = f"{signal!r} failed at " + ", ".join(details)
+
+        def plot() -> SignalPlot:
+            return SignalPlot(
+                signal=signal,
+                actual=np.ma.masked_array(samples, masked["actual"]),
+                time=np.ma.masked_array(times, masked["time"]),
+                targets={name: np.ma.masked_array(target, masked[name]) for name, target in targets.items()},
+                first=int(first),
+                atol=atol,
+                rtol=rtol,
+                unit=unit,
+                frame=frame,
+            )
+
+        raise AssertionError(with_plot(message, plot))
 
 
 #: Scalar types expressible as Hydra override primitives.
