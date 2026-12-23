@@ -221,13 +221,14 @@ mtools builds and runs models with OpenModelica's `omc` and caches builds across
 - [how a run works](docs/omc-backend.md#how-a-run-works);
 - [what a result contains](docs/omc-backend.md#results) and [how it is saved](docs/omc-backend.md#saving-results);
 - [the C and Cpp targets](docs/omc-backend.md#targets);
-- [the environment variables](docs/omc-backend.md#environment-variables) (`MTOOLS_WORK_DIR`, `MTOOLS_NO_CACHE`, `MTOOLS_KEEP_RUNS`);
+- [the environment variables](docs/omc-backend.md#environment-variables) (`MTOOLS_WORK_DIR`, `MTOOLS_NO_CACHE`, `MTOOLS_KEEP_RUNS`, `MTOOLS_PLOT_DIR`, `MTOOLS_NO_PLOTS`);
 - [the build cache](docs/omc-backend.md#build-cache);
 - [errors and logging](docs/omc-backend.md#errors-and-logging).
 
 ### Assert a sampled signal
 
-Install the `testing` extra to use `mtools.testing` in your tests. Given a
+Install the `testing` extra to use `mtools.testing` in your tests. It includes
+Matplotlib for failure plots. Given a
 simulation result DataFrame, check equality with `expected` or set either or
 both of `lower` and `upper`.
 
@@ -253,6 +254,15 @@ inclusive bound expands outward by its own margin. Choose `tolerance_level`
 from `"exact"`, `"solver-limited"`, or `"source-limited"` to describe the
 basis of the tolerance. A failed assertion reports the first violating sample
 and includes `unit` and `frame` when supplied.
+
+A failed assertion also saves one PNG plot and ends its message with
+`plot: <path>`. The plot shows the signal, its targets, the tolerance bands and
+the first violation. Plots go to `mtools-plots/` below pytest's base temporary
+directory. Set `MTOOLS_PLOT_DIR` to save them elsewhere, for example to upload
+them from CI. A relative path resolves against the directory the process starts
+in. Outside pytest, plots are saved only when `MTOOLS_PLOT_DIR` is set. Set
+`MTOOLS_NO_PLOTS=1` to switch them off. If a plot can't be saved, the assertion
+still fails and ends with `no plot: <reason>`.
 
 ### Check that a run is reproducible
 

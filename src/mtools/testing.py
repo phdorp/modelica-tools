@@ -1,7 +1,8 @@
 """Pytest base classes and signal assertions for Modelica experiment tests.
 
 Requires the ``testing`` extra (``pip install modelica-tools[testing]``)
-for the ``pytest``/``numpy`` imports used below.
+for the ``pytest``/``numpy`` imports used below. It includes Matplotlib: a failing
+:func:`assert_signal` saves a plot and names it in the message.
 
 Test classes inherit the aliases directly and provide model-specific wiring
 via pytest fixtures; this module contains no model imports::
@@ -511,6 +512,11 @@ def assert_signal(
     Raises ``AssertionError`` at the first violating sample in input order,
     or ``ValueError`` for invalid target combinations, shapes, tolerances,
     tolerance levels, or complex values.
+
+    A failure also saves a PNG of the signal, targets, tolerance bands and first
+    violation, and ends the message with ``plot: <path>`` or ``no plot: <reason>``.
+    It goes to ``MTOOLS_PLOT_DIR``, else below pytest's base temporary directory;
+    ``MTOOLS_NO_PLOTS=1`` switches it off.
     """
     if expected is not None and (lower is not None or upper is not None):
         raise ValueError("expected cannot be combined with lower or upper")
