@@ -1010,6 +1010,8 @@ _LONG_NAMES = {
     "dotted": "Modelica.Mechanics.MultiBody." * 10 + "frame_a.r_0[1]",
     "capitals": "ABCDEFGH" * 37,
     "words": "a long name " * 25,
+    "wide": "W" * 100,
+    "cjk": "\u4fe1\u53f7" * 50,
 }
 
 
@@ -1038,7 +1040,7 @@ def test_an_absurdly_long_title_is_cut_to_a_few_lines(plot_dir: Path, drawn: lis
 
     figure, axes, title = _extents(drawn[0])
     lines = drawn[0].axes[0].get_title().split("\n")
-    assert len(lines) <= 6 and lines[-1].endswith("...")
+    assert len(lines) <= 8 and lines[-1].endswith("...")
     assert title.y1 <= figure.y1
     assert axes.height > figure.height / 2
 

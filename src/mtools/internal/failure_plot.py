@@ -38,8 +38,8 @@ _LARGE = 1e307
 #: Longer reasons in a ``no plot:`` note are cut.
 _MAX_REASON = 200
 #: A title wraps after this many characters and is cut after this many lines.
-_TITLE_WIDTH = 60
-_TITLE_LINES = 6
+_TITLE_WIDTH = 45
+_TITLE_LINES = 8
 _COLORS = {
     "actual": "#257de0",
     "expected": "#f47230",
@@ -180,7 +180,7 @@ def _draw(axes: Axes, plot: SignalPlot) -> None:
     if plot.frame is not None:
         title += f", frame {plot.frame}"
     title = textwrap.fill(title, _TITLE_WIDTH, max_lines=_TITLE_LINES, placeholder=" ...")
-    axes.set_title(title, parse_math=False, fontsize="medium")
+    axes.set_title(title, parse_math=False, fontsize="small")
     axes.set_xlabel("row index" if time is None else "time")
     axes.grid(alpha=0.3)
     axes.legend(loc="upper left", bbox_to_anchor=(1, 1))
