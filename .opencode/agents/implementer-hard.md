@@ -1,0 +1,1 @@
+../../.agents/skills-src/opencode/agents/implementer-hard.md
