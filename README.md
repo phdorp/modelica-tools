@@ -257,7 +257,8 @@ and includes `unit` and `frame` when supplied.
 
 A failed assertion also saves one PNG plot and ends its message with
 `plot: <path>`. The plot shows the signal, its targets, the tolerance bands and
-the first violation. Plots go to `mtools-plots/` below pytest's base temporary
+the first violation. Signals over 10,000 samples are drawn from selected
+samples, which keep the extremes, gaps and the first violation. Plots go to `mtools-plots/` below pytest's base temporary
 directory. Set `MTOOLS_PLOT_DIR` to save them elsewhere, for example to upload
 them from CI. A relative path resolves against the directory the process starts
 in. Outside pytest, plots are saved only when `MTOOLS_PLOT_DIR` is set. Set
