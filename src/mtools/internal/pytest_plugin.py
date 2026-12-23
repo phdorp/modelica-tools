@@ -19,10 +19,8 @@ _configs: list[pytest.Config] = []
 
 def pytest_configure(config: pytest.Config) -> None:
     _configs.append(config)
-
-
-def pytest_unconfigure(config: pytest.Config) -> None:
-    _configs.remove(config)
+    # Not in ``pytest_unconfigure``, which also runs if a conftest aborted before this hook.
+    config.add_cleanup(lambda: _configs.remove(config))
 
 
 def base_temp() -> Path | None:

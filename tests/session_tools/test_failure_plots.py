@@ -428,6 +428,14 @@ def test_an_unused_tmp_path_factory_override_does_not_run(
     assert len(list((base / "mtools-plots").iterdir())) == 1
 
 
+def test_an_abort_while_configuring_keeps_its_exit_status(pytester: pytest.Pytester) -> None:
+    """A conftest configures before the plugin, which then has nothing to clean up."""
+    pytester.makeconftest("import pytest\n\ndef pytest_configure():\n    pytest.exit('stop', 3)\n")
+    result = pytester.runpytest_subprocess()
+    assert result.ret == 3
+    assert "Traceback" not in result.stderr.str()
+
+
 def test_an_inner_session_keeps_to_its_own_directory_and_restores_the_outer(
     pytester: pytest.Pytester, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
