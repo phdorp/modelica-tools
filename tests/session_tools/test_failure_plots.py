@@ -486,22 +486,39 @@ def _disk_full(data: bytes) -> int:
 
 
 @pytest.mark.parametrize(
-    "actual, time",
+    "actual, time, reason",
     [
-        pytest.param([np.nan, np.inf], None, id="nothing"),
-        pytest.param(["1", "2"], None, id="text"),
-        pytest.param(np.array(["1", 2.0], dtype=object), None, id="text-object"),
-        pytest.param([1j, 2.0], None, id="complex"),
-        pytest.param(np.array([1j, 2.0], dtype=object), None, id="complex-object"),
-        pytest.param(np.array(["2026-01-01", "2026-01-02"], dtype="datetime64[D]"), None, id="datetime"),
-        pytest.param([1.0, 2.0], ["a", "b"], id="text-time"),
-        pytest.param([[1.0], [2.0]], None, id="two-dimensional"),
+        pytest.param([np.nan, np.inf], None, "ValueError: no finite value to draw", id="nothing"),
+        pytest.param(["1", "2"], None, "TypeError: actual is not real numbers but <U1", id="text"),
+        pytest.param(
+            np.array(["1", 2.0], dtype=object),
+            None,
+            "TypeError: actual holds str values, not real numbers",
+            id="text-object",
+        ),
+        pytest.param([1j, 2.0], None, "TypeError: actual is not real numbers but complex128", id="complex"),
+        pytest.param(
+            np.array([1j, 2.0], dtype=object),
+            None,
+            "TypeError: actual holds complex values, not real numbers",
+            id="complex-object",
+        ),
+        pytest.param(
+            np.array(["2026-01-01", "2026-01-02"], dtype="datetime64[D]"),
+            None,
+            "TypeError: actual is not real numbers but datetime64[D]",
+            id="datetime",
+        ),
+        pytest.param([1.0, 2.0], ["a", "b"], "TypeError: time is not real numbers but <U1", id="text-time"),
+        pytest.param([[1.0], [2.0]], None, "ValueError: actual is not one-dimensional", id="two-dimensional"),
     ],
 )
-def test_data_that_cannot_be_drawn_leaves_a_note(plot_dir: Path, actual: Any, time: Any) -> None:
+def test_data_that_cannot_be_drawn_leaves_a_note(
+    plot_dir: Path, actual: Any, time: Any, reason: str
+) -> None:
     reference = [np.nan, np.nan]
     message = with_plot("failed", lambda: SignalPlot("x", actual, time, {"reference": reference}, 0))
-    assert message.startswith("failed\nno plot: ")
+    assert message == f"failed\nno plot: {reason}"
     assert not plot_dir.exists()
 
 
@@ -598,6 +615,41 @@ def test_matplotlib_is_not_imported_without_a_failure(tmp_path: Path) -> None:
     assert not (tmp_path / "plots").exists()
 
 
+def test_matplotlib_is_not_imported_by_comparisons_that_save_no_plot(tmp_path: Path) -> None:
+    """Passing ones and failures that are not about values."""
+    code = textwrap.dedent(
+        """\
+        import types
+
+        import pandas as pd
+        from mtools import testing
+
+        table = pd.DataFrame({"time": [0.0, 1.0], "x": [1.0, 2.0]})
+
+        def reference(results):
+            namespace = {"name": "n", "results": results, "reference_results": table}
+            bases = (testing.ExperimentReference,)
+            test = types.new_class("Comparison", bases, exec_body=lambda body: body.update(namespace))
+            test().assert_matches_reference()
+
+        def exact(results):
+            testing.assert_solutions_identical(results, table, context="runs")
+
+        for compare in (reference, exact):
+            compare(table)
+            for results in (table[["time"]], table.iloc[:1]):
+                try:
+                    compare(results)
+                except AssertionError:
+                    pass
+                else:
+                    raise SystemExit("the comparison passed")
+        """
+    )
+    assert _modules_after(code, tmp_path, ["matplotlib"]) == []
+    assert not (tmp_path / "plots").exists()
+
+
 def test_the_plugin_stays_light(tmp_path: Path) -> None:
     names = ["matplotlib", "hydra", "pandas", "numpy"]
     assert _modules_after("import mtools.internal.pytest_plugin", tmp_path, names) == []
@@ -662,6 +714,24 @@ def test_reference_comparison_plots_the_first_differing_signal(
     assert lines["first violation"] == ([2.0], [13.0])
     assert _bands(axes) == {"reference tolerance": ([8.5, 8.5], [11.5, 11.5])}
     assert (axes.get_title(), axes.get_xlabel()) == ("x", "time")
+
+
+@pytest.mark.parametrize(
+    "actual, reference",
+    [
+        pytest.param([1.0, 1.0, np.nan], [1.0, 1.0, 1.0], id="nan-only-in-results"),
+        pytest.param([1.0, 1.0, 1.0], [1.0, 1.0, np.nan], id="nan-only-in-reference"),
+        pytest.param([1.0, 1.0, np.inf], [1.0, 1.0, 1.0], id="inf-only-in-results"),
+        pytest.param([1.0, 1.0, 1.0], [1.0, 1.0, np.inf], id="inf-only-in-reference"),
+        pytest.param([1, 2, 9], [1, 2, 3], id="integer"),
+        pytest.param([True, False, False], [True, False, True], id="boolean"),
+    ],
+)
+def test_reference_plot_marks_the_first_violation_of_any_column_kind(
+    plot_dir: Path, drawn: list[Figure], actual: list[Any], reference: list[Any]
+) -> None:
+    _failure(_comparison(pd.DataFrame({"x": actual}), pd.DataFrame({"x": reference})))
+    assert _lines(drawn[0].axes[0])["first violation"][0] == [2.0]
 
 
 @pytest.mark.parametrize(
