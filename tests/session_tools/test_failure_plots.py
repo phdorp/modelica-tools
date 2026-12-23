@@ -978,15 +978,18 @@ def test_a_very_long_noisy_signal_gives_a_plot(plot_dir: Path) -> None:
     "actual, arguments",
     [
         pytest.param([1e308, -1e308], {"expected": 0.0}, id="spread"),
-        pytest.param([9e307, 9e307], {"expected": 9e307, "atol": 0.0, "rtol": 0.0}, id="constant"),
+        pytest.param(
+            # One ulp off the target, so that the pair fails.
+            [float(np.nextafter(9e307, 0)), 9e307],
+            {"expected": 9e307, "atol": 0.0, "rtol": 0.0},
+            id="constant",
+        ),
         pytest.param([np.nan, 1e300], {"expected": 1e300, "rtol": 1e8}, id="band"),
     ],
 )
 def test_values_too_large_to_draw_leave_a_note_naming_the_cause(
     plot_dir: Path, actual: list[float], arguments: dict[str, float]
 ) -> None:
-    if arguments["expected"] == actual[0] == actual[1]:  # a failing pair, one ulp apart
-        actual = [float(np.nextafter(actual[0], 0)), actual[1]]
     message = _fail("x", actual, [0.0, 1.0], **arguments)
     note = message.split("\nno plot: ")[1]
     assert note == "ValueError: values beyond 1e+307 in magnitude are too large to draw"
