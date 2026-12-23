@@ -9,9 +9,21 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from numpy.typing import ArrayLike
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
 
 PLOT_DIR_VARIABLE = "MTOOLS_PLOT_DIR"
+
+#: Signals up to this length also show their samples as points.
+_MAX_POINTS = 200
+_COLORS = {
+    "actual": "#257de0",
+    "expected": "#f47230",
+    "reference": "#f47230",
+    "lower": "#f47230",
+    "upper": "#00b894",
+}
+_MARKER_COLOR = "#d03b3b"
 
 
 @dataclass(frozen=True)
@@ -45,13 +57,56 @@ def with_plot(message: str, build: Callable[[], SignalPlot]) -> str:
 
 
 def _render(plot: SignalPlot) -> bytes:
+    import matplotlib.style
     from matplotlib.figure import Figure
 
-    figure = Figure()
-    figure.subplots().plot(plot.actual)
-    buffer = io.BytesIO()
-    figure.savefig(buffer, format="png")
+    actual = _floats(plot.actual)
+    rows = np.arange(actual.size, dtype=float)
+    time = None if plot.time is None else _floats(plot.time)
+    if time is not None and not np.isfinite(time[plot.first]):
+        time = None
+    x = rows if time is None else time
+    targets = {name: _floats(values) for name, values in plot.targets.items()}
+    points = "." if actual.size <= _MAX_POINTS else "None"
+
+    with matplotlib.style.context("default"):
+        figure = Figure(figsize=(8, 4.5), layout="constrained")
+        axes = figure.subplots()
+        axes.plot(x, actual, label="actual", color=_COLORS["actual"], marker=points)
+        for name, target in targets.items():
+            color = _COLORS[name]
+            axes.plot(x, target, label=name, color=color, marker=points, linestyle="--")
+            if plot.atol is not None:
+                margin = float(plot.atol) + float(plot.rtol) * np.abs(target)
+                low = target if name == "upper" else target - margin
+                high = target if name == "lower" else target + margin
+                axes.fill_between(x, low, high, label=f"{name} tolerance", color=color, alpha=0.2, linewidth=0)
+        label = "first difference" if plot.atol is None else "first violation"
+        candidates = [values[plot.first] for values in (actual, *targets.values())]
+        y = next((value for value in candidates if np.isfinite(value)), np.nan)
+        axes.axvline(x[plot.first], color=_MARKER_COLOR, linewidth=1, linestyle=":")
+        axes.plot([x[plot.first]], [y], "X", label=label, color=_MARKER_COLOR, markersize=10)
+
+        title = plot.signal
+        if plot.unit is not None:
+            title += f" [{plot.unit}]"
+        if plot.frame is not None:
+            title += f", frame {plot.frame}"
+        axes.set_title(title, parse_math=False)
+        axes.set_xlabel("row index" if time is None else "time")
+        axes.grid(alpha=0.3)
+        axes.legend()
+
+        buffer = io.BytesIO()
+        figure.savefig(buffer, format="png")
     return buffer.getvalue()
+
+
+def _floats(values: ArrayLike) -> NDArray[np.float64]:
+    """``values`` as floats, with NaN wherever there is nothing to draw."""
+    result = np.array(np.ma.getdata(values), dtype=float)
+    result[np.ma.getmaskarray(values) | ~np.isfinite(result)] = np.nan
+    return result
 
 
 def _write(directory: Path, stem: str, data: bytes) -> Path:

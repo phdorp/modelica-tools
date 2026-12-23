@@ -1,10 +1,15 @@
 """Failure plots of the time-series assertions, observed through the public assertions."""
 
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pytest
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
 
 from mtools import testing
+from mtools.internal.failure_plot import SignalPlot, with_plot
 
 
 @pytest.fixture(autouse=True)
@@ -19,6 +24,51 @@ def plot_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     directory = tmp_path / "plots"
     monkeypatch.setenv("MTOOLS_PLOT_DIR", str(directory))
     return directory
+
+
+@pytest.fixture
+def drawn(monkeypatch: pytest.MonkeyPatch) -> list[Figure]:
+    """Record every figure that gets saved."""
+    figures: list[Figure] = []
+    savefig = Figure.savefig
+
+    def record(figure: Figure, *args: Any, **kwargs: Any) -> None:
+        figures.append(figure)
+        savefig(figure, *args, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", record)
+    return figures
+
+
+def _lines(axes: Axes) -> dict[str, tuple[list[float], list[float]]]:
+    """The labelled lines of ``axes`` as ``label: (x, y)``."""
+    return {
+        str(line.get_label()): (
+            np.asarray(line.get_xdata(), dtype=float).tolist(),
+            np.asarray(line.get_ydata(), dtype=float).tolist(),
+        )
+        for line in axes.lines
+        if not str(line.get_label()).startswith("_")
+    }
+
+
+def _bands(axes: Axes) -> dict[str, tuple[list[float], list[float]]]:
+    """The tolerance bands of ``axes`` as ``label: (lower edge, upper edge)`` per x."""
+    bands = {}
+    for collection in axes.collections:
+        vertices = collection.get_paths()[0].vertices
+        edges = [vertices[vertices[:, 0] == x, 1] for x in np.unique(vertices[:, 0])]
+        bands[str(collection.get_label())] = (
+            [float(edge.min()) for edge in edges],
+            [float(edge.max()) for edge in edges],
+        )
+    return bands
+
+
+def _vertical_lines(axes: Axes) -> list[list[float]]:
+    return [
+        list(line.get_xdata()) for line in axes.lines if str(line.get_label()).startswith("_")
+    ]
 
 
 def _fail(signal: str = "x", actual=(0.0, 2.0, 3.0), time=(0.0, 0.5, 1.0), **kwargs) -> str:
@@ -40,3 +90,128 @@ def test_failure_saves_one_png_and_names_it_in_the_message(plot_dir: Path) -> No
     assert png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
     assert png.read_bytes().endswith(b"IEND\xaeB`\x82")
     assert message == f"{_OLD_MESSAGE}\nplot: {png}"
+
+
+_LOW = [-11.5, -22.5, -33.5]
+_ARRAY = [-10.0, -20.0, -30.0]
+
+
+@pytest.mark.parametrize(
+    "actual, targets, lines, bands",
+    [
+        pytest.param(
+            [-10.0, -13.0, -10.0],
+            {"expected": -10.0},
+            {"expected": [-10.0] * 3},
+            {"expected tolerance": ([-11.5] * 3, [-8.5] * 3)},
+            id="expected-scalar",
+        ),
+        pytest.param(
+            [-10.0, -25.0, -30.0],
+            {"expected": _ARRAY},
+            {"expected": _ARRAY},
+            {"expected tolerance": (_LOW, [-8.5, -17.5, -26.5])},
+            id="expected-array",
+        ),
+        pytest.param(
+            [0.0, -13.0, 0.0],
+            {"lower": -10.0},
+            {"lower": [-10.0] * 3},
+            {"lower tolerance": ([-11.5] * 3, [-10.0] * 3)},
+            id="lower-scalar",
+        ),
+        pytest.param(
+            [0.0, -25.0, 0.0],
+            {"lower": _ARRAY},
+            {"lower": _ARRAY},
+            {"lower tolerance": (_LOW, _ARRAY)},
+            id="lower-array",
+        ),
+        pytest.param(
+            [-20.0, -5.0, -20.0],
+            {"upper": -10.0},
+            {"upper": [-10.0] * 3},
+            {"upper tolerance": ([-10.0] * 3, [-8.5] * 3)},
+            id="upper-scalar",
+        ),
+        pytest.param(
+            [0.0, 25.0, 0.0],
+            {"upper": [10.0, 20.0, 30.0]},
+            {"upper": [10.0, 20.0, 30.0]},
+            {"upper tolerance": ([10.0, 20.0, 30.0], [11.5, 22.5, 33.5])},
+            id="upper-array",
+        ),
+        pytest.param(
+            [0.0, 30.0, 0.0],
+            {"lower": -10.0, "upper": 20.0},
+            {"lower": [-10.0] * 3, "upper": [20.0] * 3},
+            {
+                "lower tolerance": ([-11.5] * 3, [-10.0] * 3),
+                "upper tolerance": ([20.0] * 3, [22.5] * 3),
+            },
+            id="both-scalar",
+        ),
+        pytest.param(
+            [0.0, 25.0, 0.0],
+            {"lower": _ARRAY, "upper": [10.0, 20.0, 30.0]},
+            {"lower": _ARRAY, "upper": [10.0, 20.0, 30.0]},
+            {
+                "lower tolerance": (_LOW, _ARRAY),
+                "upper tolerance": ([10.0, 20.0, 30.0], [11.5, 22.5, 33.5]),
+            },
+            id="both-array",
+        ),
+    ],
+)
+def test_plot_shows_signal_targets_bands_and_first_violation(
+    plot_dir: Path,
+    drawn: list[Figure],
+    actual: list[float],
+    targets: dict[str, Any],
+    lines: dict[str, list[float]],
+    bands: dict[str, tuple[list[float], list[float]]],
+) -> None:
+    time = [0.0, 1.0, 2.0]
+    _fail("x", actual, time, atol=0.5, rtol=0.1, unit="m", frame="world", **targets)
+
+    [axes] = drawn[0].axes
+    assert _lines(axes) == {
+        "actual": (time, actual),
+        **{name: (time, values) for name, values in lines.items()},
+        "first violation": ([1.0], [actual[1]]),
+    }
+    assert _bands(axes) == bands
+    assert _vertical_lines(axes) == [[1.0, 1.0]]
+    assert axes.get_title() == "x [m], frame world"
+    assert axes.get_xlabel() == "time"
+    assert axes.get_legend() is not None
+
+
+def test_plot_of_a_reference_comparison_without_time(plot_dir: Path, drawn: list[Figure]) -> None:
+    """Task-facing interface of ``with_plot``: a reference target against the row index."""
+    with_plot(
+        "failed",
+        lambda: SignalPlot("x", [10.0, 13.0], None, {"reference": [10.0, 10.0]}, 1, atol=0.5, rtol=0.1),
+    )
+    [axes] = drawn[0].axes
+    assert _lines(axes)["reference"] == ([0.0, 1.0], [10.0, 10.0])
+    assert _lines(axes)["first violation"] == ([1.0], [13.0])
+    assert _bands(axes) == {"reference tolerance": ([8.5, 8.5], [11.5, 11.5])}
+    assert (axes.get_title(), axes.get_xlabel()) == ("x", "row index")
+
+
+def test_plot_of_an_exact_comparison_has_no_band(plot_dir: Path, drawn: list[Figure]) -> None:
+    with_plot("failed", lambda: SignalPlot("x", [1.0, 2.0], [5.0, 6.0], {"reference": [1.0, 1.0]}, 1))
+    [axes] = drawn[0].axes
+    assert _lines(axes)["first difference"] == ([6.0], [2.0])
+    assert "first violation" not in _lines(axes)
+    assert not axes.collections
+
+
+@pytest.mark.parametrize("count, marker", [(1, "."), (200, "."), (201, "None")])
+def test_short_signals_show_their_samples_as_points(
+    plot_dir: Path, drawn: list[Figure], count: int, marker: str
+) -> None:
+    _fail("x", [1.0] * count, list(range(count)))
+    lines = {line.get_label(): line for line in drawn[0].axes[0].lines}
+    assert [lines[name].get_marker() for name in ("actual", "expected")] == [marker, marker]
