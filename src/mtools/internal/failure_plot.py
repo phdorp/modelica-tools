@@ -202,7 +202,11 @@ def _drawn_rows(series: tuple[NDArray[np.float64], ...], first: int) -> NDArray[
 def _mark_lone_samples(
     axes: Axes, x: NDArray[np.float64], low: NDArray[np.float64], high: NDArray[np.float64], color: str
 ) -> None:
-    """A bar where the band has no width: no neighbouring band sample at another x."""
+    """A bar where the band has no width: no neighbouring band sample at another x.
+
+    That includes each value strictly between the first and last of three or
+    more values at one instant, whose tolerance would otherwise be invisible.
+    """
     # A repeated row, such as OpenModelica's final one, adds nothing to the band.
     rows = np.column_stack((x, low, high))
     kept = np.ones(len(rows), dtype=bool)

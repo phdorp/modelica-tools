@@ -981,3 +981,11 @@ def test_a_masked_slot_of_an_object_array_is_a_gap_whatever_it_holds(
     message = with_plot("failed", lambda: SignalPlot("x", actual, None, {"reference": [2.0] * 3}, 0))
     assert message.startswith("failed\nplot: ")
     np.testing.assert_array_equal(_lines(drawn[0].axes[0])["actual"][1], [1.0, np.nan, 1.0])
+
+
+def test_the_middle_of_three_values_at_one_instant_gets_a_bar(plot_dir: Path, drawn: list[Figure]) -> None:
+    """Intended: the band has no width there, so that value's tolerance would be invisible."""
+    _fail("x", [2.0] * 5, [0.0, 1.0, 1.0, 1.0, 2.0], expected=[0.0, 0.0, 0.5, 1.0, 1.0], atol=0.25)
+
+    [bars] = [c for c in drawn[0].axes[0].collections if isinstance(c, LineCollection)]
+    assert [segment.tolist() for segment in bars.get_segments()] == [[[1.0, 0.25], [1.0, 0.75]]]
