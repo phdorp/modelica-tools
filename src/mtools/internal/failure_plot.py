@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import itertools
 import os
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,7 +57,8 @@ def with_plot(message: str, build: Callable[[], SignalPlot]) -> str:
     directory = _directory()
     if directory is None:
         return message
-    path = _write(directory, "plot", _render(build()))
+    plot = build()
+    path = _write(directory, _stem(plot.signal), _render(plot))
     return f"{message}\nplot: {path}"
 
 
@@ -124,8 +126,33 @@ def _floats(values: ArrayLike) -> NDArray[np.float64]:
     return result
 
 
+def _stem(signal: str) -> str:
+    """``<test>-<signal>``, or ``<signal>`` outside a test, safe as a file name."""
+    parts = [signal]
+    current = os.environ.get("PYTEST_CURRENT_TEST")
+    if current:  # "<file>::<test> (<phase>)"
+        parts.insert(0, current.rsplit(" ", 1)[0].split("::", 1)[-1])
+    return "-".join(re.sub(r"[^A-Za-z0-9_.-]+", "_", part)[:100] for part in parts)
+
+
 def _write(directory: Path, stem: str, data: bytes) -> Path:
+    """Create a new file for ``data``; a taken name gets ``-2``, ``-3``, ...
+
+    Plain creation keeps the usual permissions, unlike ``mkstemp``'s 0600, so
+    another user (e.g. a CI upload) can read the file.
+    """
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"{stem}.png"
-    path.write_bytes(data)
-    return path
+    for number in itertools.count(1):
+        path = directory / f"{stem}{'' if number == 1 else f'-{number}'}.png"
+        try:
+            file = path.open("xb")
+        except FileExistsError:
+            continue
+        try:
+            with file:
+                file.write(data)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return path
+    raise AssertionError("unreachable")

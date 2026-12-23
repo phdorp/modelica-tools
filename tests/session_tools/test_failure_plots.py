@@ -316,3 +316,42 @@ def test_an_inner_session_keeps_to_its_own_directory_and_restores_the_outer(
     assert (before.parent, after.parent) == (outer, outer)
     [png] = inner.rglob("*.png")
     assert png.parent == inner / "mtools-plots"
+
+
+def test_file_name_holds_the_test_and_the_signal(plot_dir: Path) -> None:
+    _fail("speed")
+    [png] = plot_dir.iterdir()
+    assert png.name == "test_file_name_holds_the_test_and_the_signal-speed.png"
+
+
+@pytest.mark.parametrize("case", ["a/b c"])
+def test_file_name_replaces_other_characters(plot_dir: Path, case: str) -> None:
+    _fail(f"$ {case}")
+    [png] = plot_dir.iterdir()
+    assert png.name == "test_file_name_replaces_other_characters_a_b_c_-_a_b_c.png"
+
+
+def test_repeated_failures_of_one_signal_keep_both_plots(plot_dir: Path) -> None:
+    paths = [_fail().split("\nplot: ")[1] for _ in range(3)]
+    stem = "test_repeated_failures_of_one_signal_keep_both_plots-x"
+    assert paths == [str(plot_dir / f"{stem}{suffix}.png") for suffix in ("", "-2", "-3")]
+    assert len(list(plot_dir.iterdir())) == 3
+
+
+@pytest.mark.parametrize(
+    "signal, part",
+    [("a$b$", "a_b_"), ("_hidden", "_hidden"), ("body/speed", "body_speed"), ("s" * 300, "s" * 100)],
+    ids=["dollar", "underscore", "slash", "long"],
+)
+def test_awkward_signal_names_still_give_a_plot(
+    plot_dir: Path, drawn: list[Figure], signal: str, part: str
+) -> None:
+    _fail(signal)
+    [png] = plot_dir.iterdir()
+    assert png.name.endswith(f"-{part}.png")
+    assert drawn[0].axes[0].get_title() == signal
+
+
+def test_outside_a_test_the_file_is_named_after_the_signal(tmp_path: Path) -> None:
+    lines = _run_script(tmp_path, {"MTOOLS_PLOT_DIR": "plots"})
+    assert lines[1] == f"plot: {tmp_path / 'plots' / 'x.png'}"
