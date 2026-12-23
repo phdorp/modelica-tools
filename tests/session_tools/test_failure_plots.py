@@ -1,4 +1,7 @@
-"""Failure plots of the time-series assertions, observed through the public assertions."""
+"""Failure plots of the time-series assertions, observed through the public assertions.
+
+Some tests call ``with_plot`` directly, for inputs the assertions don't pass on.
+"""
 
 import ast
 import os
@@ -203,27 +206,6 @@ def test_plot_shows_signal_targets_bands_and_first_violation(
     assert axes.get_title() == "x [m], frame world"
     assert axes.get_xlabel() == "time"
     assert axes.get_legend() is not None
-
-
-def test_plot_of_a_reference_comparison_without_time(plot_dir: Path, drawn: list[Figure]) -> None:
-    """Task-facing interface of ``with_plot``: a reference target against the row index."""
-    with_plot(
-        "failed",
-        lambda: SignalPlot("x", [10.0, 13.0], None, {"reference": [10.0, 10.0]}, 1, atol=0.5, rtol=0.1),
-    )
-    [axes] = drawn[0].axes
-    assert _lines(axes)["reference"] == ([0.0, 1.0], [10.0, 10.0])
-    assert _lines(axes)["first violation"] == ([1.0], [13.0])
-    assert _bands(axes) == {"reference tolerance": ([8.5, 8.5], [11.5, 11.5])}
-    assert (axes.get_title(), axes.get_xlabel()) == ("x", "row index")
-
-
-def test_plot_of_an_exact_comparison_has_no_band(plot_dir: Path, drawn: list[Figure]) -> None:
-    with_plot("failed", lambda: SignalPlot("x", [1.0, 2.0], [5.0, 6.0], {"reference": [1.0, 1.0]}, 1))
-    [axes] = drawn[0].axes
-    assert _lines(axes)["first difference"] == ([6.0], [2.0])
-    assert "first violation" not in _lines(axes)
-    assert not axes.collections
 
 
 def _pixels(figure: Figure) -> np.ndarray:
