@@ -574,7 +574,7 @@ def test_reference_comparison_plots_the_first_differing_signal(
         )
     else:
         results = pd.DataFrame({"time": [0.0, 1.0, 2.0], "x": [10.0, np.nan, 13.0], "y": [5.0, 1.0, 1.0]})
-    base = testing.ExperimentReference
+    base: type = testing.ExperimentReference
     if sweep:
         results = {(0.1,): reference, (0.5,): results}
         reference = {(0.1,): reference, (0.5,): reference}

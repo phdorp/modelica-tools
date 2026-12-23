@@ -478,10 +478,10 @@ def _identity_plot(
 ) -> SignalPlot:
     """The plot of ``column``, whose values differ in some bit from those in the reference ``table``."""
     actual_values, reference_values = _values_of(actual, reference)
-    if reference_values.dtype.kind == "O":
-        same = map(_is_same_object_value, actual_values, reference_values)
-    else:
-        same = (value.tobytes() == expected.tobytes() for value, expected in zip(actual_values, reference_values))
+    is_same: Callable[..., bool] = _is_same_object_value
+    if reference_values.dtype.kind != "O":
+        is_same = _has_same_bytes
+    same = map(is_same, actual_values, reference_values)
     time = _time_axis(table, column)
     return SignalPlot(str(column), actual, time, {"reference": reference}, first=list(same).index(False))
 
@@ -516,6 +516,10 @@ def _values_of(
     # A nullable integer column would convert to float, which rounds large integers.
     as_dtype = object if isinstance(reference.dtype, pd.api.extensions.ExtensionDtype) else None
     return actual.to_numpy(dtype=as_dtype), reference.to_numpy(dtype=as_dtype)
+
+
+def _has_same_bytes(value: np.generic, expected: np.generic) -> bool:
+    return value.tobytes() == expected.tobytes()
 
 
 def _is_same_object_value(value: object, expected: object) -> bool:
