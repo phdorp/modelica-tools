@@ -1080,3 +1080,28 @@ def test_a_dip_on_a_sparse_part_of_the_time_axis_is_drawn(
     assert set(dip.tolist()) <= set(y)
     assert len(x) <= 16_000
     assert drawn[0].axes[0].get_xlabel() == "time"
+
+
+def _bar_positions(axes: Axes) -> list[float]:
+    """The x of every lone-sample bar."""
+    return [
+        float(segment[0][0])
+        for collection in axes.collections
+        if isinstance(collection, LineCollection)
+        for segment in collection.get_segments()
+    ]
+
+
+def test_thinning_does_not_make_samples_look_lone(plot_dir: Path, drawn: list[Figure]) -> None:
+    """Runs of finite samples have a band, however few of their rows are drawn."""
+    reference = np.where(np.arange(_LONG) // 15 % 2, np.nan, 1.0)
+    _fail("x", np.full(_LONG, 2.0), np.arange(_LONG, dtype=float), expected=reference)
+    assert _bar_positions(drawn[0].axes[0]) == []
+
+
+def test_a_lone_sample_of_a_long_signal_keeps_its_bar(plot_dir: Path, drawn: list[Figure]) -> None:
+    reference = np.ones(_LONG)
+    reference[49_990:50_011] = np.nan
+    reference[50_000] = 3.0  # the maximum of its bin, so it is drawn
+    _fail("x", np.full(_LONG, 2.0), np.arange(_LONG, dtype=float), expected=reference)
+    assert _bar_positions(drawn[0].axes[0]) == [50_000.0]

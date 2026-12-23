@@ -143,23 +143,31 @@ def _draw(axes: Axes, plot: SignalPlot) -> None:
     if not any(np.isfinite(values).any() for values in (actual, *targets.values())):
         raise ValueError("no finite value to draw")
     points = "." if actual.size <= _MAX_POINTS else "None"
+    bands = {}
+    if plot.atol is not None:
+        for name, target in targets.items():
+            margin = float(plot.atol) + float(plot.rtol) * np.abs(target)
+            low = target if name == "upper" else target - margin
+            high = target if name == "lower" else target + margin
+            # Judged on every row: thinning leaves samples without neighbours.
+            bands[name] = (low, high, _lone_samples(x, low, high))
     first = plot.first
     if actual.size > _MAX_ROWS:
         kept = _drawn_rows((x, actual, *targets.values()), first)
         x, actual = x[kept], actual[kept]
         targets = {name: values[kept] for name, values in targets.items()}
+        bands = {name: (low[kept], high[kept], lone[kept]) for name, (low, high, lone) in bands.items()}
         first = int(np.searchsorted(kept, first))
 
     axes.plot(x, actual, label="actual", color=_COLORS["actual"], marker=points)
     for name, target in targets.items():
         color = _COLORS[name]
         axes.plot(x, target, label=name, color=color, marker=points, linestyle="--")
-        if plot.atol is not None:
-            margin = float(plot.atol) + float(plot.rtol) * np.abs(target)
-            low = target if name == "upper" else target - margin
-            high = target if name == "lower" else target + margin
+        if name in bands:
+            low, high, lone = bands[name]
             axes.fill_between(x, low, high, label=f"{name} tolerance", color=color, alpha=0.2, linewidth=0)
-            _mark_lone_samples(axes, x, low, high, color)
+            if lone.any():
+                axes.vlines(x[lone], low[lone], high[lone], color=color, alpha=0.4, linewidth=6, capstyle="butt")
     label = "first difference" if plot.atol is None else "first violation"
     candidates = [values[first] for values in (actual, *targets.values())]
     y = next((value for value in candidates if np.isfinite(value)), np.nan)
@@ -208,10 +216,10 @@ def _drawn_rows(series: tuple[NDArray[np.float64], ...], first: int) -> NDArray[
     return np.unique(np.concatenate(kept))
 
 
-def _mark_lone_samples(
-    axes: Axes, x: NDArray[np.float64], low: NDArray[np.float64], high: NDArray[np.float64], color: str
-) -> None:
-    """A bar where the band has no width: no neighbouring band sample at another x.
+def _lone_samples(
+    x: NDArray[np.float64], low: NDArray[np.float64], high: NDArray[np.float64]
+) -> NDArray[np.bool_]:
+    """The rows where the band has no width: no neighbouring band sample at another x.
 
     That includes each value strictly between the first and last of three or
     more values at one instant, whose tolerance would otherwise be invisible.
@@ -226,8 +234,9 @@ def _mark_lone_samples(
     lone = drawable.copy()
     lone[:-1] &= ~joined
     lone[1:] &= ~joined
-    if lone.any():
-        axes.vlines(x[lone], low[lone], high[lone], color=color, alpha=0.4, linewidth=6, capstyle="butt")
+    result = np.zeros(len(rows), dtype=bool)
+    result[np.flatnonzero(kept)[lone]] = True
+    return result
 
 
 def _floats(label: str, values: ArrayLike) -> NDArray[np.float64]:
