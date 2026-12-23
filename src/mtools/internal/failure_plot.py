@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 PLOT_DIR_VARIABLE = "MTOOLS_PLOT_DIR"
 NO_PLOTS_VARIABLE = "MTOOLS_NO_PLOTS"
 
-#: Signals up to this length also show their samples as points and get the best legend location.
+#: Signals up to this length also show their samples as points.
 _MAX_POINTS = 200
 #: Longer reasons in a ``no plot:`` note are cut.
 _MAX_REASON = 200
@@ -140,8 +140,7 @@ def _draw(axes: Axes, plot: SignalPlot) -> None:
     axes.set_title(title, parse_math=False)
     axes.set_xlabel("row index" if time is None else "time")
     axes.grid(alpha=0.3)
-    # Searching for the "best" location takes many seconds on a long signal.
-    axes.legend(loc="best" if actual.size <= _MAX_POINTS else "upper right")
+    axes.legend(loc="upper left", bbox_to_anchor=(1, 1))
 
 
 def _floats(label: str, values: ArrayLike) -> NDArray[np.float64]:

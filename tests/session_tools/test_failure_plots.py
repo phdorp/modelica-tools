@@ -18,7 +18,6 @@ import pytest
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
-from matplotlib.legend import Legend
 
 from mtools import testing
 from mtools.internal.failure_plot import SignalPlot, with_plot
@@ -266,14 +265,21 @@ def test_short_signals_show_their_samples_as_points(
     assert [lines[name].get_marker() for name in ("actual", "expected")] == [marker, marker]
 
 
-@pytest.mark.parametrize("count, best", [(200, True), (201, False)])
-def test_long_signals_get_a_legend_at_a_fixed_location(
-    plot_dir: Path, drawn: list[Figure], count: int, best: bool
+@pytest.mark.parametrize("count", [3, 1001])
+def test_the_legend_lies_beside_the_axes_and_inside_the_figure(
+    plot_dir: Path, drawn: list[Figure], count: int
 ) -> None:
-    """Searching for the "best" location takes many seconds on a long signal."""
-    _fail("x", [1.0] * count, list(range(count)))
-    legend: Any = drawn[0].axes[0].get_legend()
-    assert (legend._loc == Legend.codes["best"]) is best
+    """Inside the axes it can cover the first violation."""
+    _fail("x", [1.0] * count, list(range(count)), expected=None, lower=0.0, upper=0.5)
+    figure = drawn[0]
+    FigureCanvasAgg(figure).draw()
+    [axes] = figure.axes
+    legend: Any = axes.get_legend()
+
+    box = legend.get_window_extent()
+    assert not box.overlaps(axes.get_window_extent())
+    assert figure.bbox.x0 <= box.x0 and box.x1 <= figure.bbox.x1
+    assert figure.bbox.y0 <= box.y0 and box.y1 <= figure.bbox.y1
 
 
 @pytest.mark.parametrize("configured", [True, False])
