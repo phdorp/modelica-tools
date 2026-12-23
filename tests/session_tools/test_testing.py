@@ -21,6 +21,7 @@ needed. Covered behavior:
   name from its composed config, then compares the two result structures.
 """
 
+import contextlib
 import dataclasses
 import typing
 from itertools import product as _product
@@ -1073,6 +1074,19 @@ def test_interpolate_accepts_end_times_apart_by_rounding():
         reference_results = pd.DataFrame({"time": [0.0, 3 * 0.1], "y": [0.0, 1.0]})
 
     T().assert_matches_reference()
+
+
+@pytest.mark.parametrize("slack, passes", [(None, False), (0.1, True)])
+def test_interpolate_accepts_times_within_the_time_slack(slack, passes):
+    class T(testing.ExperimentReference):
+        name = "x"
+        interpolate = True
+        time_slack = slack
+        results = pd.DataFrame({"time": [0.0, 1.0], "y": [0.0, 1.0]})
+        reference_results = pd.DataFrame({"time": [0.0, 1.05], "y": [0.0, 1.0]})
+
+    with contextlib.nullcontext() if passes else pytest.raises(AssertionError, match="outside"):
+        T().assert_matches_reference()
 
 
 def test_interpolate_rejects_reference_times_outside_the_candidate_span():

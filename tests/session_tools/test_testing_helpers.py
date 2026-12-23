@@ -105,6 +105,28 @@ def test_signal_values_accepts_end_times_apart_by_rounding(end):
     np.testing.assert_allclose(testing.signal_values(results, "x", time=[end]), [1.0])
 
 
+@pytest.mark.parametrize("read", [
+    lambda results, **kwargs: testing.signal_values(results, "v[1]", **kwargs),
+    lambda results, **kwargs: testing.vector_values(results, "v", 1, **kwargs)[:, 0],
+], ids=["signal", "vector"])
+def test_time_slack_sets_how_far_outside_the_span_counts_as_the_end(read):
+    np.testing.assert_array_equal(read(_results(), time=[-0.05, 2.05], time_slack=0.1), [1.0, 3.0])
+    with pytest.raises(ValueError, match="outside"):
+        read(_results(), time=[2.2], time_slack=0.1)
+
+
+def test_zero_time_slack_forgives_no_rounding():
+    results = pd.DataFrame({"time": [0.0, 0.3], "x": [0.0, 1.0]})
+    with pytest.raises(ValueError, match="outside"):
+        testing.signal_values(results, "x", time=[3 * 0.1], time_slack=0.0)
+
+
+@pytest.mark.parametrize("slack", [-1.0, float("nan")])
+def test_time_slack_must_not_be_negative(slack):
+    with pytest.raises(ValueError, match="time_slack"):
+        testing.signal_values(_results(), "x", time=[1.0], time_slack=slack)
+
+
 def test_vector_values_stacks_indexed_columns():
     np.testing.assert_array_equal(
         testing.vector_values(_results(), "v", 3),

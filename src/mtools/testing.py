@@ -677,8 +677,13 @@ class ExperimentBase(ABC):
     #: both sides, the candidate is interpolated onto the reference's time
     #: points (linearly for float columns, last value at or before the time
     #: for Integer and Boolean columns), and ``time`` isn't compared.
-    #: Reference times must lie within the candidate's time span, up to rounding.
+    #: Reference times must lie within the candidate's time span, up to
+    #: :attr:`time_slack`.
     interpolate: ClassVar[bool] = False
+    #: With :attr:`interpolate`, how far outside the candidate's time span, in
+    #: seconds, a reference time still counts as its end. ``None`` (default)
+    #: forgives rounding only.
+    time_slack: ClassVar[float | None] = None
 
     #: Name of the fixture that populates ``results`` (private, set by each base).
     _results_fixture: ClassVar[str]
@@ -704,6 +709,8 @@ class _ReferenceComparisonMixin(Generic[ResultType]):
     rtol: ClassVar[float]
     #: Align the candidate onto the reference's time points first.
     interpolate: ClassVar[bool]
+    #: How far outside the candidate's span a reference time may lie.
+    time_slack: ClassVar[float | None]
     results: ResultType
     reference_results: ResultType
 
@@ -739,6 +746,7 @@ class _ReferenceComparisonMixin(Generic[ResultType]):
             atol=self.eps,
             rtol=self.rtol,
             interpolate=self.interpolate,
+            time_slack=self.time_slack,
             context=self._comparison_context(),
         )
 
@@ -1161,7 +1169,11 @@ ExperimentSweepsReference = ExperimentSweepReferenceT[
 
 
 def signal_values(
-    results: pd.DataFrame, name: str, *, time: ArrayLike | None = None
+    results: pd.DataFrame,
+    name: str,
+    *,
+    time: ArrayLike | None = None,
+    time_slack: float | None = None,
 ) -> np.ndarray:
     """Return the signal ``name`` of a result table as an array.
 
@@ -1173,10 +1185,12 @@ def signal_values(
             that were sampled on different grids. Only floating-point signals
             can be resampled. At an event, where ``results`` repeats a time
             point, the last row (the value after the event) is used, so
-            resample both runs of a comparison onto the same ``time``. A time
-            outside the result's span by rounding only counts as its end.
+            resample both runs of a comparison onto the same ``time``.
             The reference comparison with ``interpolate`` drops the row before
             an event instead, so it ramps towards a jump.
+        time_slack: How far outside the result's span, in seconds, a point of
+            ``time`` still counts as its end; ``None`` forgives rounding only.
+            Unused without ``time``.
 
     Returns:
         The signal's values, one per row of ``results`` or per entry of
@@ -1186,7 +1200,8 @@ def signal_values(
         KeyError: If ``results`` has no column ``name``.
         TypeError: If ``time`` is given and the signal is not floating-point.
         ValueError: If ``time`` is given and has a point outside the time span
-            of ``results``, or the times of ``results`` are empty or decrease.
+            of ``results`` by more than ``time_slack``, ``time_slack`` is
+            negative, or the times of ``results`` are empty or decrease.
     """
     values = results[name].to_numpy()
     if time is None:
@@ -1198,7 +1213,7 @@ def signal_values(
     if not times.size or not np.all(np.diff(times) >= 0):
         raise ValueError(f"cannot resample {name!r}: result times are empty or decrease")
     targets = np.atleast_1d(np.asarray(time, dtype=float))
-    targets, outside = _internal.clamp_to_span(times, targets)
+    targets, outside = _internal.clamp_to_span(times, targets, time_slack)
     if outside.size:
         raise ValueError(
             f"cannot resample {name!r}: time {outside[0]:g} lies outside the result's "
@@ -1208,7 +1223,12 @@ def signal_values(
 
 
 def vector_values(
-    results: pd.DataFrame, name: str, size: int, *, time: ArrayLike | None = None
+    results: pd.DataFrame,
+    name: str,
+    size: int,
+    *,
+    time: ArrayLike | None = None,
+    time_slack: float | None = None,
 ) -> np.ndarray:
     """Return the vector signal ``name`` of a result table as an ``(n, size)`` array.
 
@@ -1220,6 +1240,7 @@ def vector_values(
         name: Name of the vector signal, without index.
         size: Number of components to read.
         time: Optional time points to resample onto (see :func:`signal_values`).
+        time_slack: As in :func:`signal_values`.
 
     Returns:
         One row per row of ``results`` or per entry of ``time``.
@@ -1230,7 +1251,7 @@ def vector_values(
         ValueError: If ``time`` cannot be resampled onto (see :func:`signal_values`).
     """
     return np.stack(
-        [signal_values(results, f"{name}[{i}]", time=time) for i in range(1, size + 1)],
+        [signal_values(results, f"{name}[{i}]", time=time, time_slack=time_slack) for i in range(1, size + 1)],
         axis=1,
     )
 

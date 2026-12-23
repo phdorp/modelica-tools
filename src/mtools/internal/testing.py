@@ -285,25 +285,39 @@ def _select_job_value(config: object, path: str) -> object:
     return node
 
 
-def clamp_to_span(times: np.ndarray, targets: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def clamp_to_span(
+    times: np.ndarray, targets: np.ndarray, slack: float | None = None
+) -> tuple[np.ndarray, np.ndarray]:
     """Clamp resampling targets to the span of ``times``, forgiving rounding.
 
     Runs of one experiment can end a few units in the last place apart (Model
     Exchange against Co-Simulation, say), so targets that close to an end count
     as that end.
 
+    Args:
+        times: Non-empty increasing times spanning the range.
+        targets: Times to resample onto.
+        slack: How far outside the span, in seconds, a target still counts as
+            the end; ``None`` forgives rounding only.
+
     Returns:
         The clamped targets, and the targets outside the span by more than
-        rounding (``NaN`` included).
+        ``slack`` (``NaN`` included).
+
+    Raises:
+        ValueError: If ``slack`` is negative or ``NaN``.
     """
     low, high = times[0], times[-1]
-    slack = 16 * np.spacing(max(abs(low), abs(high)))
+    if slack is None:
+        slack = 16 * np.spacing(max(abs(low), abs(high)))
+    elif not slack >= 0:
+        raise ValueError(f"time_slack must not be negative, got {slack}")
     inside = (targets >= low - slack) & (targets <= high + slack)
     return np.clip(targets, low, high), targets[~inside]
 
 
 def align(
-    actual: pd.DataFrame, reference: pd.DataFrame, context: str
+    actual: pd.DataFrame, reference: pd.DataFrame, context: str, time_slack: float | None = None
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return the candidate on the reference's time points and the deduplicated reference.
 
@@ -314,7 +328,7 @@ def align(
     Raises:
         AssertionError: If either table is empty, the candidate's times aren't
             increasing, or a reference time (``NaN`` included) lies outside the
-            candidate's span by more than rounding.
+            candidate's span by more than ``time_slack`` (see :func:`clamp_to_span`).
     """
     actual = actual.drop_duplicates("time", keep="last")
     reference = reference.drop_duplicates("time", keep="last")
@@ -326,7 +340,7 @@ def align(
     if not np.all(np.diff(times) > 0):
         raise AssertionError(f"{context}: candidate times aren't increasing; can't interpolate")
     low, high = times[0], times[-1]
-    targets, outside = clamp_to_span(times, targets)
+    targets, outside = clamp_to_span(times, targets, time_slack)
     if outside.size:
         raise AssertionError(
             f"{context}: reference time {outside[0]:g} lies outside the candidate's "
@@ -394,6 +408,7 @@ def assert_solutions_match(
     context: str,
     rtol: float = 0.0,
     interpolate: bool = False,
+    time_slack: float | None = None,
 ) -> None:
     """Recursively assert that candidate solutions match reference solutions.
 
@@ -418,6 +433,9 @@ def assert_solutions_match(
         rtol: Relative tolerance passed to ``numpy.testing.assert_allclose``.
         interpolate: Align the candidate onto the reference's time points
             instead of comparing row by row.
+        time_slack: With ``interpolate``, how far outside the candidate's span
+            a reference time still counts as its end (see
+            :func:`clamp_to_span`).
 
     Raises:
         AssertionError: If the structures, signal sets, lengths, or values
@@ -427,7 +445,7 @@ def assert_solutions_match(
 
     def compare_tables(actual: pd.DataFrame, reference: pd.DataFrame, context: str) -> None:
         if interpolate:
-            actual, reference = align(actual, reference, context)
+            actual, reference = align(actual, reference, context, time_slack)
         elif len(actual) != len(reference):
             raise AssertionError(
                 f"{context}: solution length differs ({len(actual)} != {len(reference)}); "
