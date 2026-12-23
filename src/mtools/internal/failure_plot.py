@@ -12,7 +12,11 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mtools.internal import pytest_plugin
+from mtools.internal.omc import workdir
+
 PLOT_DIR_VARIABLE = "MTOOLS_PLOT_DIR"
+NO_PLOTS_VARIABLE = "MTOOLS_NO_PLOTS"
 
 #: Signals up to this length also show their samples as points.
 _MAX_POINTS = 200
@@ -49,11 +53,22 @@ class SignalPlot:
 
 def with_plot(message: str, build: Callable[[], SignalPlot]) -> str:
     """Save the plot ``build`` describes and return ``message`` naming the file."""
-    configured = os.environ.get(PLOT_DIR_VARIABLE)
-    if not configured:
+    directory = _directory()
+    if directory is None:
         return message
-    path = _write(Path(configured).absolute(), "plot", _render(build()))
+    path = _write(directory, "plot", _render(build()))
     return f"{message}\nplot: {path}"
+
+
+def _directory() -> Path | None:
+    """Where to save plots, or ``None`` when they are off or have no location."""
+    if workdir.enabled(NO_PLOTS_VARIABLE):
+        return None
+    configured = os.environ.get(PLOT_DIR_VARIABLE)
+    if configured:
+        return (workdir.START_DIR / configured).absolute()
+    base = pytest_plugin.base_temp()
+    return None if base is None else base / "mtools-plots"
 
 
 def _render(plot: SignalPlot) -> bytes:

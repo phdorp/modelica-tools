@@ -1,5 +1,9 @@
 """Failure plots of the time-series assertions, observed through the public assertions."""
 
+import os
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +14,8 @@ from matplotlib.figure import Figure
 
 from mtools import testing
 from mtools.internal.failure_plot import SignalPlot, with_plot
+
+pytest_plugins = ["pytester"]
 
 
 @pytest.fixture(autouse=True)
@@ -215,3 +221,98 @@ def test_short_signals_show_their_samples_as_points(
     _fail("x", [1.0] * count, list(range(count)))
     lines = {line.get_label(): line for line in drawn[0].axes[0].lines}
     assert [lines[name].get_marker() for name in ("actual", "expected")] == [marker, marker]
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_no_plots_variable_leaves_the_message_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drawn: list[Figure], configured: bool
+) -> None:
+    monkeypatch.setenv("MTOOLS_NO_PLOTS", "1")
+    if configured:
+        monkeypatch.setenv("MTOOLS_PLOT_DIR", str(tmp_path / "plots"))
+    assert _fail() == _OLD_MESSAGE
+    assert not drawn
+    assert not (tmp_path / "plots").exists()
+
+
+_SCRIPT = textwrap.dedent(
+    """\
+    import os
+    from mtools import testing
+
+    os.makedirs("elsewhere", exist_ok=True)
+    os.chdir("elsewhere")
+    try:
+        testing.assert_signal("x", [1.0], [0.0], expected=0.0, atol=0, rtol=0, tolerance_level="exact")
+    except AssertionError as error:
+        print(error)
+    """
+)
+
+
+def _run_script(cwd: Path, environment: dict[str, str]) -> list[str]:
+    """Run ``_SCRIPT`` outside pytest and return the lines of the failure message."""
+    env = {key: value for key, value in os.environ.items() if key != "PYTEST_CURRENT_TEST"}
+    result = subprocess.run(
+        [sys.executable, "-c", _SCRIPT],
+        cwd=cwd, env=env | environment, capture_output=True, text=True, check=True,
+    )
+    return result.stdout.splitlines()
+
+
+def test_relative_plot_dir_resolves_against_the_start_directory(tmp_path: Path) -> None:
+    lines = _run_script(tmp_path, {"MTOOLS_PLOT_DIR": "plots"})
+    [png] = (tmp_path / "plots").iterdir()
+    assert lines[1] == f"plot: {png}"
+
+
+def test_outside_pytest_nothing_is_saved_without_a_plot_dir(tmp_path: Path) -> None:
+    lines = _run_script(tmp_path, {})
+    assert lines == ["'x' failed at time=0.0, actual=1.0, expected=0.0, tolerance_level=exact"]
+    assert not list(tmp_path.rglob("*.png"))
+
+
+_FAILING_TEST = textwrap.dedent(
+    """\
+    import pytest
+    from mtools import testing
+
+
+    def test_fails():
+        with pytest.raises(AssertionError, match="x"):
+            testing.assert_signal("x", [1.0], [0.0], expected=0.0, atol=0, rtol=0, tolerance_level="exact")
+    """
+)
+
+
+@pytest.mark.parametrize("workers, where", [((), ""), (("-n", "2"), "popen-gw*")])
+def test_default_location_is_below_the_base_temporary_directory(
+    pytester: pytest.Pytester, workers: tuple[str, ...], where: str
+) -> None:
+    pytester.makepyfile(_FAILING_TEST)
+    base = pytester.path / "base"
+    pytester.runpytest_subprocess(f"--basetemp={base}", *workers).assert_outcomes(passed=1)
+    [png] = base.rglob("*.png")
+    assert png.parent.name == "mtools-plots"
+    assert png.parent.parent.match(str(base / where))
+
+
+def test_a_session_without_tmpdir_still_runs(pytester: pytest.Pytester) -> None:
+    pytester.makepyfile(_FAILING_TEST)
+    pytester.runpytest_subprocess("-p", "no:tmpdir").assert_outcomes(passed=1)
+
+
+def test_an_inner_session_keeps_to_its_own_directory_and_restores_the_outer(
+    pytester: pytest.Pytester, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outer = tmp_path_factory.getbasetemp() / "mtools-plots"
+    inner = pytester.path / "base"
+    pytester.makepyfile(_FAILING_TEST)
+
+    before = Path(_fail().split("\nplot: ")[1])
+    pytester.runpytest_inprocess(f"--basetemp={inner}", "-p", "no:dash").assert_outcomes(passed=1)
+    after = Path(_fail().split("\nplot: ")[1])
+
+    assert (before.parent, after.parent) == (outer, outer)
+    [png] = inner.rglob("*.png")
+    assert png.parent == inner / "mtools-plots"

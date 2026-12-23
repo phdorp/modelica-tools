@@ -45,11 +45,11 @@ def tmp_dir() -> Path:
 
 
 def no_cache() -> bool:
-    return _enabled(NO_CACHE_VARIABLE)
+    return enabled(NO_CACHE_VARIABLE)
 
 
 def keep_runs() -> bool:
-    return _enabled(KEEP_RUNS_VARIABLE)
+    return enabled(KEEP_RUNS_VARIABLE)
 
 
 def new_run_directory(prefix: str = "run-") -> Path:
@@ -83,7 +83,7 @@ def _subdirectory(name: str) -> Path:
     return directory
 
 
-def _enabled(variable: str) -> bool:
+def enabled(variable: str) -> bool:
     return os.environ.get(variable, "").strip().lower() in {"1", "true", "yes"}
 
 
