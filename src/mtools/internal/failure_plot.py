@@ -125,7 +125,7 @@ def _draw(axes: Axes, plot: SignalPlot) -> None:
             margin = float(plot.atol) + float(plot.rtol) * np.abs(target)
             low = target if name == "upper" else target - margin
             high = target if name == "lower" else target + margin
-            axes.fill_between(x, low, high, label=f"{name} tolerance", color=color, alpha=0.2, linewidth=0)
+            axes.fill_between(x, low, high, label=f"{name} tolerance", color=color, alpha=0.2, linewidth=3)
     label = "first difference" if plot.atol is None else "first violation"
     candidates = [values[plot.first] for values in (actual, *targets.values())]
     y = next((value for value in candidates if np.isfinite(value)), np.nan)

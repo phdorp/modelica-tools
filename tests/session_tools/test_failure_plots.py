@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from matplotlib.axes import Axes
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
 from mtools import testing
@@ -220,6 +221,39 @@ def test_plot_of_an_exact_comparison_has_no_band(plot_dir: Path, drawn: list[Fig
     assert _lines(axes)["first difference"] == ([6.0], [2.0])
     assert "first violation" not in _lines(axes)
     assert not axes.collections
+
+
+def _pixels(figure: Figure) -> np.ndarray:
+    canvas = FigureCanvasAgg(figure)
+    canvas.draw()
+    return np.array(canvas.buffer_rgba())
+
+
+@pytest.mark.parametrize(
+    "time, reference, sample",
+    [
+        pytest.param([0.0], [0.0], 0, id="one-sample"),
+        pytest.param([1.0, 1.0], [0.0, 0.0], 1, id="equal-x"),
+        pytest.param([0.0, 1.0, 2.0], [np.nan, 0.0, np.nan], 1, id="between-gaps"),
+    ],
+)
+def test_the_band_of_a_sample_without_neighbours_is_visible(
+    plot_dir: Path, drawn: list[Figure], time: list[float], reference: list[float], sample: int
+) -> None:
+    actual = [2.0] * len(time)
+    with_plot("failed", lambda: SignalPlot("x", actual, time, {"reference": reference}, 0, atol=0.5))
+    figure = drawn[0]
+    [axes] = figure.axes
+    [band] = axes.collections
+
+    shown = _pixels(figure)
+    band.set_visible(False)
+    hidden = _pixels(figure)
+
+    # Around a point of the band that no line or marker of the target covers.
+    column, row = axes.transData.transform((time[sample], 0.35)).round().astype(int)
+    window = (slice(shown.shape[0] - row - 3, shown.shape[0] - row + 3), slice(column - 3, column + 4))
+    assert (shown[window] != hidden[window]).any()
 
 
 @pytest.mark.parametrize("count, marker", [(1, "."), (200, "."), (201, "None")])
