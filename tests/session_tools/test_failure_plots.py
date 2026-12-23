@@ -1059,3 +1059,24 @@ def test_the_middle_of_three_values_at_one_instant_gets_a_bar(plot_dir: Path, dr
 
     [bars] = [c for c in drawn[0].axes[0].collections if isinstance(c, LineCollection)]
     assert [segment.tolist() for segment in bars.get_segments()] == [[[1.0, 0.25], [1.0, 0.75]]]
+
+
+@pytest.mark.parametrize("gaps_in_time", [False, True], ids=["finite-time", "nan-in-time"])
+def test_a_dip_on_a_sparse_part_of_the_time_axis_is_drawn(
+    plot_dir: Path, drawn: list[Figure], gaps_in_time: bool
+) -> None:
+    """Most rows lie in a short time span, so bins of rows alone would hide the rest."""
+    time = np.concatenate([np.linspace(0, 0.01, 200_000), np.linspace(0.02, 10, 500)])
+    if gaps_in_time:
+        time[[100, 100_000, 200_100, -1]] = np.nan  # after the first violation
+    actual = np.zeros(time.size)
+    actual[10] = 2.0
+    dip = -1 - np.arange(20) / 100
+    actual[200_250:200_270] = dip
+
+    _fail("x", actual, time)
+
+    x, y = _lines(drawn[0].axes[0])["actual"]
+    assert set(dip.tolist()) <= set(y)
+    assert len(x) <= 16_000
+    assert drawn[0].axes[0].get_xlabel() == "time"

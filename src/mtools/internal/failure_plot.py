@@ -29,6 +29,7 @@ NO_PLOTS_VARIABLE = "MTOOLS_NO_PLOTS"
 #: Signals up to this length also show their samples as points.
 _MAX_POINTS = 200
 #: Longer signals are thinned to a few real samples per bin, see ``_drawn_rows``.
+#: ``_BINS`` is the number of steps in rows and, on top, in x.
 _MAX_ROWS = 10_000
 _BINS = 1_000
 #: A plot that fails with values beyond this is reported as too large to draw.
@@ -180,13 +181,21 @@ def _draw(axes: Axes, plot: SignalPlot) -> None:
 def _drawn_rows(series: tuple[NDArray[np.float64], ...], first: int) -> NDArray[np.intp]:
     """The sorted rows to draw of a long signal; ``series`` are x and the values.
 
+    Bins end at equal steps of rows and, unless x goes back, at equal steps of
+    x, so that a part with few rows on a long stretch of x keeps its shape.
     Of each bin: its first and last row and, per series, the rows of the minimum,
     of the maximum and of one gap. Also the first violation and its neighbours.
     """
     size = series[0].size
     kept = [np.array([first - 1, first, first + 1]).clip(0, size - 1)]
     edges = np.linspace(0, size, _BINS + 1, dtype=np.intp)
-    for start, stop in itertools.pairwise(edges):
+    x = series[0]
+    finite = np.flatnonzero(np.isfinite(x))
+    if finite.size and (np.diff(x[finite]) >= 0).all():
+        steps = np.linspace(x[finite[0]], x[finite[-1]], _BINS + 1)
+        # Clipped: the steps of a span that overflows are not numbers.
+        edges = np.concatenate([edges, finite[np.searchsorted(x[finite], steps).clip(0, finite.size - 1)]])
+    for start, stop in itertools.pairwise(np.unique(edges)):
         rows = [start, stop - 1]
         for values in series:
             part = values[start:stop]
