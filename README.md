@@ -228,9 +228,8 @@ mtools builds and runs models with OpenModelica's `omc` and caches builds across
 ### Assert a sampled signal
 
 Install the `testing` extra to use `mtools.testing` in your tests. It includes
-Matplotlib for failure plots. Given a
-simulation result DataFrame, check equality with `expected` or set either or
-both of `lower` and `upper`.
+Matplotlib for failure plots. Given a simulation result DataFrame, check
+equality with `expected` or set either or both of `lower` and `upper`.
 
 ```python
 from mtools.testing import assert_signal
@@ -258,12 +257,13 @@ and includes `unit` and `frame` when supplied.
 A failed assertion also saves one PNG plot and ends its message with
 `plot: <path>`. The plot shows the signal, its targets, the tolerance bands and
 the first violation. Signals over 10,000 samples are drawn from selected
-samples, which keep the extremes, gaps and the first violation. Plots go to `mtools-plots/` below pytest's base temporary
-directory. Set `MTOOLS_PLOT_DIR` to save them elsewhere, for example to upload
-them from CI. A relative path resolves against the directory the process starts
-in. Outside pytest, plots are saved only when `MTOOLS_PLOT_DIR` is set. Set
-`MTOOLS_NO_PLOTS=1` to switch them off. If a plot can't be saved, the assertion
-still fails and ends with `no plot: <reason>`.
+samples, which keep the extremes, gaps and the first violation. Plots go to
+`mtools-plots/` below pytest's base temporary directory. Set `MTOOLS_PLOT_DIR`
+to save them elsewhere, for example to upload them from CI. A relative path
+resolves against the directory the process starts in. Outside pytest, plots are
+saved only when `MTOOLS_PLOT_DIR` is set. Set `MTOOLS_NO_PLOTS=1` to switch
+them off. If a plot can't be saved, the assertion still fails and ends with
+`no plot: <reason>`.
 
 The comparisons against a reference model or a repeat run plot their failures
 too. The location and both variables are the same.

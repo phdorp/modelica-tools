@@ -937,21 +937,15 @@ def test_no_plots_variable_leaves_comparison_messages_unchanged(
 _LONG = 100_000
 
 
-def _long_actual(drawn: list[Figure]) -> tuple[np.ndarray, np.ndarray]:
-    """Fail at row 10 of a long signal with a spike and a gap later on; return what is drawn."""
+def test_a_long_signal_keeps_its_extremes_gaps_and_first_violation(
+    plot_dir: Path, drawn: list[Figure]
+) -> None:
     actual = np.zeros(_LONG)
     actual[10] = 2.0
     actual[54_321] = 7.0
     actual[77_777] = np.nan
     _fail("x", actual, np.arange(_LONG, dtype=float))
-    x, y = _lines(drawn[0].axes[0])["actual"]
-    return np.array(x), np.array(y)
-
-
-def test_a_long_signal_keeps_its_extremes_gaps_and_first_violation(
-    plot_dir: Path, drawn: list[Figure]
-) -> None:
-    x, y = _long_actual(drawn)
+    x, y = (np.array(values) for values in _lines(drawn[0].axes[0])["actual"])
 
     drawn_at = dict(zip(x.tolist(), y.tolist()))
     assert drawn_at[54_321.0] == 7.0
@@ -1038,7 +1032,7 @@ def test_a_long_title_is_wrapped_to_lie_inside_the_figure(
 ) -> None:
     _fail(signal, unit="m/s", frame="world")
 
-    figure, axes, title = _extents(drawn[0])
+    figure, _, title = _extents(drawn[0])
     assert figure.x0 <= title.x0 and title.x1 <= figure.x1
     assert figure.y0 <= title.y0 and title.y1 <= figure.y1
     shown = drawn[0].axes[0].get_title()
