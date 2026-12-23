@@ -1,7 +1,7 @@
 """The project's Claude Code hooks match the skills collection they load.
 
 `.claude/settings.json` registers the hooks of the skills submodule
-(`.claude/skills-src`) by hand, because the collection's own `hooks/hooks.json`
+(`.agents/skills-src`) by hand, because the collection's own `hooks/hooks.json`
 loads only under a plugin install. These tests catch a submodule bump that
 changes the collection's hooks without the same edit here. They compare each
 hook's event, matcher and script name; command arguments and per-hook fields
@@ -18,7 +18,8 @@ import pytest
 
 _REPO = Path(__file__).resolve().parents[2]
 _SETTINGS = json.loads((_REPO / ".claude" / "settings.json").read_text())
-_SKILLS_HOOKS = _REPO / ".claude" / "skills-src" / "hooks" / "hooks.json"
+_SKILLS_HOOK_DIR = Path(".agents/skills-src/hooks")
+_SKILLS_HOOKS = _REPO / _SKILLS_HOOK_DIR / "hooks.json"
 _SCRIPT = re.compile(r"hooks/([\w-]+\.py)")
 
 
@@ -40,6 +41,10 @@ def _registrations(config: dict) -> list[tuple[str, str, str]]:
 def test_settings_register_the_skills_hooks() -> None:
     skills = json.loads(_SKILLS_HOOKS.read_text())
     assert _registrations(_SETTINGS) == _registrations(skills)
+    for groups in _SETTINGS["hooks"].values():
+        for group in groups:
+            for hook in group["hooks"]:
+                assert f'$CLAUDE_PROJECT_DIR/{_SKILLS_HOOK_DIR.as_posix()}/' in hook["command"]
 
 
 def test_prompt_hook_warns_without_submodule(tmp_path: Path) -> None:

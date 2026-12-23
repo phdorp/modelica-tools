@@ -8,7 +8,7 @@ The devcontainer installs OpenModelica, Python 3.11, uv, and all dependencies au
 Prefer working inside the devcontainer (`devcontainer up` / `devcontainer exec`).
 Do not install any dependencie unless the devcontainer is unavailable.
 
-The agent skills, role agents and hooks come from the `.claude/skills-src` submodule: run `git submodule update --init` in a fresh clone or worktree.
+The agent skills, role agents and hooks come from the `.agents/skills-src` submodule: run `git submodule update --init` in a fresh clone or worktree.
 
 ## Repository layout
 

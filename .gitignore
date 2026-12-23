@@ -19,8 +19,11 @@ multirun
 # Opencode
 /.ocx
 /.opencode/*
+!/.opencode/agents/
 !/.opencode/plugins/
 /.opencode/plugins/*
 !/.opencode/plugins/skills.js
+!/.opencode/plugins/skills-v2
 /.agents/*
 !/.agents/skills
+!/.agents/skills-src

@@ -1,6 +1,10 @@
 # modelica-tools
 
-For Codex project skills, initialize the skills submodule with `git submodule update --init` and restart Codex. The project exposes those skills through `.agents/skills`.
+Run `git submodule update --init` to load the shared skills, hooks, and role definitions from `.agents/skills-src`. The repository registers project hooks and role agents for Claude Code, Codex, and OpenCode. Restart your agent after initializing the submodule. In Codex, trust the project and approve its hooks through `/hooks`.
+
+The OpenCode hooks support both major versions. Use OpenCode 2 for the shared role definitions. OpenCode 1 lists the roles but ignores their permission rules and model variants.
+
+When upgrading an existing checkout, Git may leave an untracked `.claude/skills-src` directory. After initializing the new path, move the old directory aside to preserve any local edits.
 
 A Python toolkit for configuring and running [Modelica](https://modelica.org/) simulations with [OpenModelica](https://openmodelica.org/) from Python.
 
