@@ -413,24 +413,19 @@ def test_a_session_without_tmpdir_still_runs(pytester: pytest.Pytester) -> None:
     "scope, body",
     [
         pytest.param("function", "return 1", id="narrower-scope"),
-        pytest.param("session", "return 1", id="not-a-factory"),
-        pytest.param("session", "raise RuntimeError", id="raises"),
-        pytest.param("session", "pytest.fail('broken')", id="fails"),
-        pytest.param("session", "pytest.skip('unavailable')", id="skips"),
+        pytest.param("session", "pytest.exit('stop', 3)", id="exits"),
+        pytest.param("session", "yield 1; raise RuntimeError", id="raises-in-teardown"),
     ],
 )
-def test_an_overridden_tmp_path_factory_does_not_break_the_session(
+def test_an_unused_tmp_path_factory_override_does_not_run(
     pytester: pytest.Pytester, scope: str, body: str
 ) -> None:
+    """The plots still go below pytest's own base temporary directory."""
+    base = pytester.path / "base"
     override = f"\n\n@pytest.fixture(scope={scope!r})\ndef tmp_path_factory():\n    {body}\n"
-    pytester.makepyfile(_FAILING_TEST + override + "\n\ndef test_passes():\n    pass\n")
-    pytester.runpytest_subprocess().assert_outcomes(passed=2)
-
-
-def test_an_exit_while_setting_up_tmp_path_factory_ends_the_session(pytester: pytest.Pytester) -> None:
-    override = "\n\n@pytest.fixture(scope='session')\ndef tmp_path_factory():\n    pytest.exit('stop', 3)\n"
     pytester.makepyfile(_FAILING_TEST + override)
-    assert pytester.runpytest_subprocess().ret == 3
+    pytester.runpytest_subprocess(f"--basetemp={base}").assert_outcomes(passed=1)
+    assert len(list((base / "mtools-plots").iterdir())) == 1
 
 
 def test_an_inner_session_keeps_to_its_own_directory_and_restores_the_outer(
@@ -702,6 +697,13 @@ def test_pytest_rewrites_the_plugins_package_not_its_modules_as_top_level_ones()
     files = [path.relative_to(source).as_posix() for path in source.glob("mtools/**/*.py")]
     names = set(_iter_rewritable_modules(files))
     assert "mtools" in names and "__main__" not in names
+
+
+def test_marking_the_imported_package_for_rewriting_does_not_warn(pytester: pytest.Pytester) -> None:
+    """pytest does so at startup with a wheel, also after a script imported mtools."""
+    pytester.makeconftest("import mtools, pytest\n\npytest.register_assert_rewrite('mtools')\n")
+    pytester.makepyfile("def test_passes():\n    pass\n")
+    pytester.runpytest_subprocess("-W", "error", "-p", "no:dash").assert_outcomes(passed=1)
 
 
 def _failure(assertion: Callable[[], None]) -> str:

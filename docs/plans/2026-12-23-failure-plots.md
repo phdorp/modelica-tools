@@ -32,7 +32,7 @@
 ## File Structure
 
 - `src/mtools/internal/failure_plot.py` (new): `SignalPlot`, `with_plot`, drawing, location, file names.
-- `src/mtools/internal/pytest_plugin.py` (new): records the session's `TempPathFactory`.
+- `src/mtools/internal/pytest_plugin.py` (new): finds the session's base temporary directory.
 - `src/mtools/internal/omc/workdir.py`: `_enabled` becomes `enabled`, for reuse.
 - `src/mtools/testing.py`: `assert_signal` calls `with_plot`; module docstring mentions the plots.
 - `src/mtools/internal/testing.py`: reference and exact comparisons call `with_plot`.
@@ -77,7 +77,7 @@ Drawing, which the tests read back:
 
 Files: the directory is `MTOOLS_PLOT_DIR` or `<basetemp>/mtools-plots`. The name is `<test>-<signal>.png`, or `<signal>.png` outside a test. The test name comes from `PYTEST_CURRENT_TEST` without the file path and the phase. Each part keeps `[A-Za-z0-9_.-]`, replaces runs of anything else by `_`, and is cut to 100 characters. Render to memory first, then create the file in exclusive mode, adding `-2`, `-3`, … while the name is taken; remove a partly written file. Use plain file creation, not `mkstemp`, whose 0600 mode would block a CI upload by another user.
 
-Plugin: a session-scoped autouse fixture `_mtools_plot_base` records the `tmp_path_factory` and restores the previous one afterwards. It gets the factory through `request.getfixturevalue` and records nothing when that raises, fails or skips (no `tmpdir` plugin, or a project's override of the fixture); `pytest.exit` passes through. `failure_plot` reads it through `pytest_plugin.base_temp() -> Path | None`. The plugin imports `workdir`, so its `START_DIR` is taken at session start.
+Plugin: `pytest_configure` and `pytest_unconfigure` keep a stack of the running sessions' configs. The base directory comes from pytest's private `config._tmp_path_factory`, read when a plot is saved, so that a project's override of the `tmp_path_factory` fixture never runs because of mtools. `failure_plot` reads it through `pytest_plugin.base_temp() -> Path | None`. The plugin imports `workdir`, so its `START_DIR` is taken at session start.
 
 Work in slices, one failing test then its code and commit. Tests observe plots through the public assertion. A fixture `drawn` wraps `Figure.savefig` to record each figure.
 
