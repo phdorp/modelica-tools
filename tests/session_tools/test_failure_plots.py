@@ -593,3 +593,42 @@ def test_reference_comparison_plots_the_first_differing_signal(
     assert lines["first violation"] == ([2.0], [13.0])
     assert _bands(axes) == {"reference tolerance": ([8.5, 8.5], [11.5, 11.5])}
     assert (axes.get_title(), axes.get_xlabel()) == ("x", "time")
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        pytest.param({"time": ([0.0, 0.5], [0.0, 1.0]), "x": ([1.0, 9.0], [1.0, 1.0])}, id="time-differs"),
+        pytest.param({"x": ([1.0, 9.0], [1.0, 1.0])}, id="no-time-column"),
+    ],
+)
+def test_reference_plot_uses_the_row_index_without_a_common_time(
+    plot_dir: Path, drawn: list[Figure], columns: dict[str, tuple[list[float], list[float]]]
+) -> None:
+    results = pd.DataFrame({name: actual for name, (actual, _) in columns.items()})
+    reference = pd.DataFrame({name: expected for name, (_, expected) in columns.items()})
+
+    message = _failure(_comparison(results, reference))
+
+    [png] = plot_dir.iterdir()
+    assert message.endswith(f"\nplot: {png}")
+    [axes] = drawn[0].axes
+    first = next(iter(columns))
+    assert axes.get_title() == first
+    assert axes.get_xlabel() == "row index"
+    assert _lines(axes)["actual"] == ([0.0, 1.0], columns[first][0])
+    assert _lines(axes)["first violation"] == ([1.0], [columns[first][0][1]])
+
+
+def test_reference_plot_takes_the_first_of_repeated_time_columns(
+    plot_dir: Path, drawn: list[Figure]
+) -> None:
+    columns = ["x", "time", "time"]
+    results = pd.DataFrame([[1.0, 0.0, 7.0], [9.0, 0.5, 8.0]], columns=columns)
+    reference = pd.DataFrame([[1.0, 0.0, 7.0], [1.0, 0.5, 8.0]], columns=columns)
+
+    _failure(_comparison(results, reference))
+
+    [axes] = drawn[0].axes
+    assert axes.get_xlabel() == "time"
+    assert _lines(axes)["actual"] == ([0.0, 0.5], [1.0, 9.0])

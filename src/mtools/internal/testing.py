@@ -335,6 +335,16 @@ def _plot_on_failure(
         raise
 
 
+def _time_axis(reference: pd.DataFrame, column: Hashable) -> pd.Series | None:
+    """The x-axis for a plot of ``column``: the first ``time`` column of ``reference``.
+
+    ``None`` when there is none, or when ``time`` itself differs.
+    """
+    if column == "time" or "time" not in reference.columns:
+        return None
+    return reference.iloc[:, list(reference.columns).index("time")]
+
+
 def _match_plot(
     actual: pd.DataFrame, reference: pd.DataFrame, column: Hashable, atol: float, rtol: float
 ) -> SignalPlot:
@@ -343,7 +353,7 @@ def _match_plot(
     return SignalPlot(
         str(column),
         actual[column],
-        reference["time"],
+        _time_axis(reference, column),
         {"reference": reference[column]},
         first=int(np.argmin(close)),
         atol=atol,
