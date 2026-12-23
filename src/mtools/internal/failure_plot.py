@@ -127,9 +127,15 @@ def _is_large(plot: SignalPlot) -> bool:
     if plot.time is not None:
         edges.append(_floats("time", plot.time))
     for name, values in plot.targets.items():
-        target = np.abs(_floats(name, values))
-        edges.append(target if plot.atol is None else target * (1 + float(plot.rtol)) + float(plot.atol))
+        target = _floats(name, values)
+        edges.append(np.abs(target) + (0 if plot.atol is None else _margin(plot, target)))
     return any(bool((np.abs(values) > _LARGE).any()) for values in edges)
+
+
+def _margin(plot: SignalPlot, target: NDArray[np.float64]) -> NDArray[np.float64]:
+    """The half width of the tolerance band of ``plot`` around ``target``."""
+    assert plot.atol is not None, "exact comparisons have no band"
+    return float(plot.atol) + float(plot.rtol) * np.abs(target)
 
 
 def _draw(axes: Axes, plot: SignalPlot) -> None:
@@ -146,7 +152,7 @@ def _draw(axes: Axes, plot: SignalPlot) -> None:
     bands = {}
     if plot.atol is not None:
         for name, target in targets.items():
-            margin = float(plot.atol) + float(plot.rtol) * np.abs(target)
+            margin = _margin(plot, target)
             low = target if name == "upper" else target - margin
             high = target if name == "lower" else target + margin
             # Judged on every row: thinning leaves samples without neighbours.
