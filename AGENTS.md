@@ -60,7 +60,7 @@ uv run isort --check-only src tests examples
 
 ## Agent skills
 
-Project settings load the pinned skills submodule hooks in Claude Code (`.claude/settings.json`), Codex (`.codex/hooks.json`), and OpenCode (`.opencode/plugins/skills.js`). Codex requires a trusted project and hook approval through `/hooks`.
+Project settings load the pinned skills submodule hooks in Claude Code (`.claude/settings.json`), Codex (`.codex/hooks.json`), OpenCode 1 (`.opencode/plugins/skills.js`), and OpenCode 2 (`.opencode/plugins/skills-v2`). Codex requires a trusted project and hook approval through `/hooks`.
 
 The review gate holds `gh pr create` and `gh pr ready` until a review is recorded. In Claude Code, the launch gate also denies an `Agent` call that names neither a role agent (`.claude/agents/`) nor a model.
 

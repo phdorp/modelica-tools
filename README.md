@@ -4,7 +4,7 @@ Run `git submodule update --init` to load the shared skills, hooks, and role def
 
 The OpenCode hooks support both major versions. Use OpenCode 2 for the shared role definitions. OpenCode 1 lists the roles but ignores their permission rules and model variants.
 
-When upgrading an existing checkout, Git may leave an untracked `.claude/skills-src` directory. After initializing the new path, move the old directory aside to preserve any local edits.
+When upgrading an existing checkout, Git may leave an untracked `.claude/skills-src` directory. That checkout retains its own Git index. Save any staged or unstaged changes there before removing it.
 
 A Python toolkit for configuring and running [Modelica](https://modelica.org/) simulations with [OpenModelica](https://openmodelica.org/) from Python.
 
