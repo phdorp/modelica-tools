@@ -439,7 +439,7 @@ def test_awkward_signal_names_still_give_a_plot(
     _fail(signal)
     [png] = plot_dir.iterdir()
     assert png.name.endswith(f"-{part}.png")
-    assert drawn[0].axes[0].get_title() == signal
+    assert drawn[0].axes[0].get_title().replace("\n", "") == signal
 
 
 def test_outside_a_test_the_file_is_named_after_the_signal(tmp_path: Path) -> None:
@@ -933,3 +933,41 @@ def test_large_values_that_can_be_drawn_still_are(
     plot_dir: Path, actual: list[float], expected: float
 ) -> None:
     assert "\nplot: " in _fail("x", actual, [0.0, 1.0], expected=expected)
+
+
+_LONG_NAMES = {
+    "no-spaces": "s" * 300,
+    "dotted": "Modelica.Mechanics.MultiBody." * 10 + "frame_a.r_0[1]",
+    "capitals": "ABCDEFGH" * 37,
+    "words": "a long name " * 25,
+}
+
+
+def _extents(figure: Figure) -> tuple[Any, Any, Any]:
+    """The rendered boxes of the figure, the axes and the title."""
+    FigureCanvasAgg(figure).draw()
+    [axes] = figure.axes
+    return figure.bbox, axes.get_window_extent(), axes.title.get_window_extent()
+
+
+@pytest.mark.parametrize("signal", _LONG_NAMES.values(), ids=list(_LONG_NAMES))
+def test_a_long_title_is_wrapped_to_lie_inside_the_figure(
+    plot_dir: Path, drawn: list[Figure], signal: str
+) -> None:
+    _fail(signal, unit="m/s", frame="world")
+
+    figure, axes, title = _extents(drawn[0])
+    assert figure.x0 <= title.x0 and title.x1 <= figure.x1
+    assert figure.y0 <= title.y0 and title.y1 <= figure.y1
+    shown = drawn[0].axes[0].get_title()
+    assert "".join(shown.split()) == "".join(f"{signal}[m/s],frameworld".split())
+
+
+def test_an_absurdly_long_title_is_cut_to_a_few_lines(plot_dir: Path, drawn: list[Figure]) -> None:
+    _fail("s" * 5000)
+
+    figure, axes, title = _extents(drawn[0])
+    lines = drawn[0].axes[0].get_title().split("\n")
+    assert len(lines) <= 6 and lines[-1].endswith("...")
+    assert title.y1 <= figure.y1
+    assert axes.height > figure.height / 2
