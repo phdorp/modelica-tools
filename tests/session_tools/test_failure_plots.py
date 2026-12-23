@@ -246,11 +246,33 @@ def test_the_band_of_a_sample_without_neighbours_is_visible(
     np.testing.assert_array_equal(shown[above], hidden[above])
 
 
-def test_an_ordinary_band_ends_at_the_tolerance(plot_dir: Path, drawn: list[Figure]) -> None:
+def test_an_ordinary_band_is_visible_and_ends_at_the_tolerance(plot_dir: Path, drawn: list[Figure]) -> None:
     """An edge would widen it, so that a violation just past the limit looks inside."""
     _fail()
-    [band] = drawn[0].axes[0].collections
+    figure = drawn[0]
+    [axes] = figure.axes
+    [band] = axes.collections
     assert np.asarray(band.get_linewidth()).tolist() == [0.0]
+    shown = _pixels(figure)
+    band.set_visible(False)
+    # Inside the band, away from the lines of the signal and the target.
+    column, row = axes.transData.transform((0.75, 0.05)).round().astype(int)
+    assert (shown[shown.shape[0] - row, column] != _pixels(figure)[shown.shape[0] - row, column]).any()
+
+
+def test_a_tolerance_of_zero_marks_the_first_violation(plot_dir: Path, drawn: list[Figure]) -> None:
+    """Only the exact comparisons, which have no tolerance, mark a first difference."""
+    _fail(atol=0)
+    assert list(_lines(drawn[0].axes[0])) == ["actual", "expected", "first violation"]
+
+
+def test_a_masked_time_or_target_is_missing_in_the_plot(plot_dir: Path, drawn: list[Figure]) -> None:
+    time = np.ma.masked_array([0.0, 1.0, 2.0], mask=[False, False, True])
+    expected = np.ma.masked_array([7.0, 1.0, 1.0], mask=[True, False, False])
+    with_plot("failed", lambda: SignalPlot("x", [1.0, 9.0, 1.0], time, {"expected": expected}, 1, atol=0.5))
+    lines = _lines(drawn[0].axes[0])
+    np.testing.assert_array_equal(lines["actual"][0], [0.0, 1.0, np.nan])
+    np.testing.assert_array_equal(lines["expected"][1], [np.nan, 1.0, 1.0])
 
 
 @pytest.mark.parametrize(
@@ -368,6 +390,18 @@ def test_default_location_is_below_the_base_temporary_directory(
     [png] = base.rglob("*.png")
     assert png.parent.name == "mtools-plots"
     assert png.parent.parent.match(str(base / where))
+
+
+def test_a_pytest_session_takes_the_start_directory_before_its_conftest(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plugin imports ``workdir``, whose start directory a later ``chdir`` leaves alone."""
+    monkeypatch.setenv("MTOOLS_PLOT_DIR", "plots")
+    pytester.makeconftest("import os\n\nos.mkdir('elsewhere')\nos.chdir('elsewhere')\n\nimport mtools.testing\n")
+    pytester.makepyfile(_FAILING_TEST)
+    pytester.runpytest_subprocess().assert_outcomes(passed=1)
+    [png] = pytester.path.rglob("*.png")
+    assert png.parent == pytester.path / "plots"
 
 
 def test_a_session_without_tmpdir_still_runs(pytester: pytest.Pytester) -> None:
