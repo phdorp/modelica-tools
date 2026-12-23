@@ -149,14 +149,7 @@ def _draw(axes: Axes, plot: SignalPlot) -> None:
     if not any(np.isfinite(values).any() for values in (actual, *targets.values())):
         raise ValueError("no finite value to draw")
     points = "." if actual.size <= _MAX_POINTS else "None"
-    bands = {}
-    if plot.atol is not None:
-        for name, target in targets.items():
-            margin = _margin(plot, target)
-            low = target if name == "upper" else target - margin
-            high = target if name == "lower" else target + margin
-            # Judged on every row: thinning leaves samples without neighbours.
-            bands[name] = (low, high, _lone_samples(x, low, high))
+    bands = _bands(plot, x, targets)
     first = plot.first
     if actual.size > _MAX_ROWS:
         kept = _drawn_rows((x, actual, *targets.values()), first)
@@ -180,16 +173,36 @@ def _draw(axes: Axes, plot: SignalPlot) -> None:
     axes.axvline(x[first], color=_MARKER_COLOR, linewidth=1, linestyle=":")
     axes.plot([x[first]], [y], "X", label=label, color=_MARKER_COLOR, markersize=10)
 
+    axes.set_title(_title(plot), parse_math=False, fontsize="small")
+    axes.set_xlabel("row index" if time is None else "time")
+    axes.grid(alpha=0.3)
+    axes.legend(loc="upper left", bbox_to_anchor=(1, 1))
+
+
+def _bands(
+    plot: SignalPlot, x: NDArray[np.float64], targets: Mapping[str, NDArray[np.float64]]
+) -> dict[str, tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.bool_]]]:
+    """``(low, high, lone)`` of the tolerance band of each target; none if exact."""
+    if plot.atol is None:
+        return {}
+    bands = {}
+    for name, target in targets.items():
+        margin = _margin(plot, target)
+        low = target if name == "upper" else target - margin
+        high = target if name == "lower" else target + margin
+        # Judged on every row: thinning leaves samples without neighbours.
+        bands[name] = (low, high, _lone_samples(x, low, high))
+    return bands
+
+
+def _title(plot: SignalPlot) -> str:
+    """The signal with its unit and frame, wrapped to stay inside the figure."""
     title = plot.signal
     if plot.unit is not None:
         title += f" [{plot.unit}]"
     if plot.frame is not None:
         title += f", frame {plot.frame}"
-    title = textwrap.fill(title, _TITLE_WIDTH, max_lines=_TITLE_LINES, placeholder=" ...")
-    axes.set_title(title, parse_math=False, fontsize="small")
-    axes.set_xlabel("row index" if time is None else "time")
-    axes.grid(alpha=0.3)
-    axes.legend(loc="upper left", bbox_to_anchor=(1, 1))
+    return textwrap.fill(title, _TITLE_WIDTH, max_lines=_TITLE_LINES, placeholder=" ...")
 
 
 def _drawn_rows(series: tuple[NDArray[np.float64], ...], first: int) -> NDArray[np.intp]:
