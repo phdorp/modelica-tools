@@ -461,20 +461,21 @@ def _assert_tables_identical(actual: pd.DataFrame, reference: pd.DataFrame, cont
     _assert_values_identical(actual.index, reference.index, f"{context}: row index")
     for position, column in enumerate(reference.columns):  # by position, since names can repeat
         values, expected = actual.iloc[:, position], reference.iloc[:, position]
-        build = partial(_identity_plot, values, expected, _time_axis(reference, column), column)
+        build = partial(_identity_plot, values, expected, reference, column)
         with _plot_on_failure(values.dtype == expected.dtype, build):
             _assert_values_identical(values, expected, f"{context}: signal {column!r}")
 
 
 def _identity_plot(
-    actual: pd.Series, reference: pd.Series, time: pd.Series | None, column: Hashable
+    actual: pd.Series, reference: pd.Series, table: pd.DataFrame, column: Hashable
 ) -> SignalPlot:
-    """The plot of ``column``, whose values differ in some bit."""
+    """The plot of ``column``, whose values differ in some bit from those in the reference ``table``."""
     actual_values, reference_values = _values_of(actual, reference)
     if reference_values.dtype.kind == "O":
         same = map(_is_same_object_value, actual_values, reference_values)
     else:
         same = (value.tobytes() == expected.tobytes() for value, expected in zip(actual_values, reference_values))
+    time = _time_axis(table, column)
     return SignalPlot(str(column), actual, time, {"reference": reference}, first=list(same).index(False))
 
 
