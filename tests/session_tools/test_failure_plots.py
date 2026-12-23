@@ -392,6 +392,30 @@ def test_a_session_without_tmpdir_still_runs(pytester: pytest.Pytester) -> None:
     pytester.runpytest_subprocess("-p", "no:tmpdir").assert_outcomes(passed=1)
 
 
+@pytest.mark.parametrize(
+    "scope, body",
+    [
+        pytest.param("function", "return 1", id="narrower-scope"),
+        pytest.param("session", "return 1", id="not-a-factory"),
+        pytest.param("session", "raise RuntimeError", id="raises"),
+        pytest.param("session", "pytest.fail('broken')", id="fails"),
+        pytest.param("session", "pytest.skip('unavailable')", id="skips"),
+    ],
+)
+def test_an_overridden_tmp_path_factory_does_not_break_the_session(
+    pytester: pytest.Pytester, scope: str, body: str
+) -> None:
+    override = f"\n\n@pytest.fixture(scope={scope!r})\ndef tmp_path_factory():\n    {body}\n"
+    pytester.makepyfile(_FAILING_TEST + override + "\n\ndef test_passes():\n    pass\n")
+    pytester.runpytest_subprocess().assert_outcomes(passed=2)
+
+
+def test_an_exit_while_setting_up_tmp_path_factory_ends_the_session(pytester: pytest.Pytester) -> None:
+    override = "\n\n@pytest.fixture(scope='session')\ndef tmp_path_factory():\n    pytest.exit('stop', 3)\n"
+    pytester.makepyfile(_FAILING_TEST + override)
+    assert pytester.runpytest_subprocess().ret == 3
+
+
 def test_an_inner_session_keeps_to_its_own_directory_and_restores_the_outer(
     pytester: pytest.Pytester, tmp_path_factory: pytest.TempPathFactory
 ) -> None:

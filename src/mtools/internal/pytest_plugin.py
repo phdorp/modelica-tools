@@ -29,7 +29,11 @@ def _mtools_plot_base(request: pytest.FixtureRequest) -> Iterator[None]:
     previous = _factory
     try:
         _factory = request.getfixturevalue("tmp_path_factory")
-    except pytest.FixtureLookupError:  # -p no:tmpdir
+    except pytest.exit.Exception:  # an ``Exception``, unlike fail and skip
+        raise
+    # No such fixture (``-p no:tmpdir``), or a project's override of it that has
+    # a narrower scope, raises, fails or skips. That only costs the plot location.
+    except (Exception, pytest.fail.Exception, pytest.skip.Exception):
         _factory = None
     yield
     _factory = previous
