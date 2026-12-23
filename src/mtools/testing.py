@@ -69,8 +69,9 @@ Helpers shared by test definitions, so a test states its scenario and
 acceptance condition and not the mechanics: :func:`signal_values` and
 :func:`vector_values` read a signal of a result table, optionally resampled
 onto another time grid; :func:`experiment_parameters` returns the parameters
-an experiment's run config sets; :func:`replace_parameters` derives a variant
-of them by parameter path.
+an experiment runs with, from its run config and, for one sweep case, the
+chosen slot options and swept values; :func:`replace_parameters` derives a
+variant of them by parameter path.
 """
 
 from __future__ import annotations
@@ -1306,7 +1307,8 @@ def experiment_parameters(
         slots: Slot group name to option name, each composed as
             ``build/slot/<name>=<option>``.
         values: Parameter path to one value, in any form ``sweep_params``
-            accepts or a result key holds.
+            accepts or a result key holds. They apply in the given order, and
+            positional values map onto fields as in the sweep.
         prefix: Package the paths of ``values`` are relative to, as the test
             class's ``sweep_param_prefix``.
 
@@ -1326,10 +1328,11 @@ def experiment_parameters(
     choices = _internal.slot_overrides(sorted((slots or {}).items()))
     given = values or {}
     # Serialized values tell ``1``, ``1.0`` and ``True`` apart, which compare equal.
-    serialized = tuple(sorted((path, _internal._to_hydra_value(value)) for path, value in given.items()))
+    # Their order is kept: where paths overlap, the later override wins.
+    serialized = tuple((path, _internal._to_hydra_value(value)) for path, value in given.items())
     key = (registry, name, run_config, tuple(choices), prefix, serialized)
     if key not in _composed_parameters:
-        overrides = choices + _internal.value_overrides(registry, name, given, prefix, run_config, choices)
+        overrides = choices + _internal.value_overrides(registry, name, given, prefix, run_config)
         config = registry.compose_experiment(name, run_config=run_config, overrides=overrides or None)
         _composed_parameters[key] = OmegaConf.to_object(config.settings.parameters)
     return _composed_parameters[key]

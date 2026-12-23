@@ -76,35 +76,49 @@ def _to_hydra_value(value: SweepValue) -> str:
     raise TypeError(f"sweep value of type {type(value).__name__!r} is not supported by Hydra overrides")
 
 
+class _FrozenDict(tuple):
+    """A dict as a result key holds it: its sorted ``(key, value)`` pairs.
+
+    Equals and hashes like the plain tuple of pairs, and stays distinct from a
+    swept tuple of pairs, so :func:`_thaw` gets the dict back.
+    """
+
+
 def _to_hashable(value: SweepValue) -> Hashable:
     """Return a hashable form of a sweep value for use in result keys.
 
     ``list``/``tuple`` become ``tuple`` (recursively frozen); ``dict``
-    becomes a sorted tuple of ``(key, frozen value)`` pairs; dataclass
+    becomes a :class:`_FrozenDict` of ``(key, frozen value)`` pairs; dataclass
     instances are coerced via ``asdict`` and frozen as dicts; other values
     are returned unchanged.
     """
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return _to_hashable(dataclasses.asdict(value))
     if isinstance(value, dict):
-        return tuple(sorted(((key, _to_hashable(item)) for key, item in value.items()), key=str))
+        return _FrozenDict(sorted(((key, _to_hashable(item)) for key, item in value.items()), key=str))
     if isinstance(value, (list, tuple)):
         return tuple(_to_hashable(item) for item in value)
     return cast(Hashable, value)
 
 
-def _thaw_key_value(value: SweepValue, node: object) -> SweepValue:
-    """Turn a result key's frozen dict (sorted ``(key, value)`` pairs) back into a dict.
+def _thaw(value: SweepValue) -> SweepValue:
+    """Turn every :class:`_FrozenDict` in a sweep value back into a dict.
 
-    ``node`` is the config the value targets, as plain containers; only a tuple
-    of pairs naming keys of a mapping ``node`` is a frozen dict.
+    Tuples and lists serialize to the same override, so their type is kept
+    only for the positional mapping of :func:`_normalize_sweep_value`.
     """
-    if not (isinstance(value, tuple) and value and isinstance(node, dict)):
-        return value
-    if not all(isinstance(item, tuple) and len(item) == 2 and item[0] in node for item in value):
-        return value
-    pairs = cast("tuple[tuple[str, SweepValue], ...]", value)
-    return {key: _thaw_key_value(item, node[key]) for key, item in pairs}
+    if isinstance(value, _FrozenDict):
+        return {key: _thaw(item) for key, item in value}
+    if isinstance(value, (list, tuple)):
+        return [_thaw(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _thaw(item) for key, item in value.items()}
+    return value
+
+
+def _param_override(prefix: str, param: str, values: Sequence[SweepValue]) -> str:
+    """Return the override setting a parameter to a value, or sweeping it over several."""
+    return f"{prefix}.{param}={','.join(_to_hydra_value(value) for value in values)}"
 
 
 def value_overrides(
@@ -113,39 +127,20 @@ def value_overrides(
     values: Mapping[str, SweepValue],
     prefix: str,
     run_config: RunConfig | str | None,
-    overrides: list[str],
 ) -> list[str]:
     """Return the overrides setting each parameter to one sweep value, as a sweep job does.
 
     ``values`` may hold the entries of ``sweep_params`` or of a result key.
-    ``overrides`` are the slot choices the targets are looked up with.
+    Positional values are mapped onto the fields the sweep maps them onto.
     """
     result = []
     for param, value in values.items():
-        if isinstance(value, (list, tuple)):
-            node = _resolve_node(registry, experiment_name, param, prefix, run_config, overrides)
-            value = _thaw_key_value(value, node)
-            value = _normalize_sweep_value(value, list(node) if isinstance(node, dict) else None, param)
-        result.append(f"{prefix}.{param}={_to_hydra_value(value)}")
+        value = _thaw(value)
+        if isinstance(value, list):
+            field_names = _resolve_field_names(registry, experiment_name, param, prefix, run_config)
+            value = _normalize_sweep_value(value, field_names, param)
+        result.append(_param_override(prefix, param, [value]))
     return result
-
-
-def _resolve_node(
-    registry: Registry,
-    experiment_name: str,
-    param: str,
-    prefix: str,
-    run_config: RunConfig | str | None = None,
-    overrides: list[str] | None = None,
-) -> object:
-    """Return the config node targeted by a parameter as plain containers, or ``None``."""
-    try:
-        node = registry.compose_experiment(experiment_name, run_config=run_config, overrides=overrides)
-        for part in f"{prefix}.{param}".split("."):
-            node = node[part] if OmegaConf.is_config(node) or isinstance(node, Mapping) else getattr(node, part)
-        return OmegaConf.to_container(node) if OmegaConf.is_config(node) else node
-    except Exception:
-        return None
 
 
 def _resolve_field_names(
@@ -153,7 +148,7 @@ def _resolve_field_names(
     experiment_name: str,
     param: str,
     prefix: str,
-    run_config: RunConfig | None = None,
+    run_config: RunConfig | str | None = None,
 ) -> list[str] | None:
     """Return the config keys of the node targeted by a sweep param, if mapping-like.
 
@@ -173,8 +168,26 @@ def _resolve_field_names(
     Returns:
         Field names in config order, or ``None``.
     """
-    node = _resolve_node(registry, experiment_name, param, prefix, run_config)
-    return list(node) if isinstance(node, dict) else None
+    try:
+        base = registry.compose_experiment(experiment_name, run_config=run_config)
+    except Exception:
+        return None
+    node = base
+    try:
+        for part in f"{prefix}.{param}".split("."):
+            if OmegaConf.is_config(node):
+                node = node[part]
+            elif isinstance(node, Mapping):
+                node = node[part]
+            else:
+                node = getattr(node, part)
+        if OmegaConf.is_dict(node):
+            return cast(list[str], list(node.keys()))
+        if isinstance(node, Mapping):
+            return cast(list[str], list(node.keys()))
+    except Exception:
+        return None
+    return None
 
 
 def _normalize_sweep_value(value: SweepValue, field_names: list[str] | None, param: str) -> SweepValue:
@@ -621,7 +634,7 @@ class _SweepPlan:
                 for slot, options in zip(self.slots, self.options_per_slot, strict=True)
             ]),
             *(
-                f"{self.prefix}.{param}={','.join(_to_hydra_value(value) for value in normalized)}"
+                _param_override(self.prefix, param, normalized)
                 for param, normalized in zip(self.params, self.normalized_per_param, strict=True)
             ),
         ]

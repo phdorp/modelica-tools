@@ -2,7 +2,7 @@
 
 No simulation runs: the helpers read result tables built here, replace
 fields of dataclass parameter trees, and compose parameters through a fake
-registry. Covered behavior:
+registry or a real one. Covered behavior:
 
 - ``signal_values`` / ``vector_values``: read one signal, or the indexed
   columns ``name[1]..name[size]`` of a vector signal, optionally resampled
@@ -15,6 +15,7 @@ registry. Covered behavior:
 
 import dataclasses
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -23,6 +24,7 @@ from hydra_zen import ZenStore
 from omegaconf import II, MISSING, OmegaConf
 from test_testing import FakeRegistry
 
+import mtools.internal.testing as _internal
 import mtools.testing as testing
 from mtools.hydra_registry import HydraZenRegistry, SlotOption, SlotRef
 
@@ -225,12 +227,39 @@ class _LagBody(_Body):
 
 
 @dataclasses.dataclass
+class _Pair:
+    first: _State = dataclasses.field(default_factory=_State)
+    second: float = 0.0
+
+
+@dataclasses.dataclass
+class _Gains:
+    pass
+
+
+@dataclasses.dataclass
+class _KnGains(_Gains):
+    k: float = 0.0
+    n: float = 0.0
+
+
+@dataclasses.dataclass
+class _NkGains(_Gains):
+    n: float = 0.0
+    k: float = 0.0
+
+
+@dataclasses.dataclass
 class _Case:
     phi: float = 0.5
     twice: float = II(".phi")
     required: float = MISSING
     state: _State = dataclasses.field(default_factory=_State)
     body: _Body = dataclasses.field(default_factory=_Body)
+    gains: _Gains = dataclasses.field(default_factory=_Gains)
+    pair: _Pair = dataclasses.field(default_factory=_Pair)
+    states: list[_State] = dataclasses.field(default_factory=list)
+    extra: Any = None
 
 
 @pytest.fixture(scope="module")
@@ -241,6 +270,11 @@ def case_registry():
         SlotRef("body", _Body),
         {"plain": "Lib.Plain", "lag": SlotOption("Lib.Lag", _LagBody())},
         default="plain",
+    )
+    registry.register_slot(
+        SlotRef("gains", _Gains),
+        {"kn": SlotOption("Lib.Kn", _KnGains()), "nk": SlotOption("Lib.Nk", _NkGains())},
+        default="kn",
     )
     registry.register_group_option("settings/parameters", "base", _Case(), default=True)
     base = registry.create_run(
@@ -277,9 +311,9 @@ def test_experiment_parameters_composes_a_slot_only_value(case_registry):
         _State(1.0, 2.0),
         (1.0, 2.0),
         [1.0, 2.0],
-        (("px", 1.0), ("py", 2.0)),
+        _internal._to_hashable({"px": 1.0, "py": 2.0}),
     ],
-    ids=["dict", "dataclass", "tuple", "list", "result-key"],
+    ids=["dict", "dataclass", "tuple", "list", "frozen-dict"],
 )
 def test_experiment_parameters_composes_every_form_of_a_sweep_value(case_registry, value):
     params = testing.experiment_parameters(case_registry, "case", values={"required": 1.0, "state": value})
@@ -287,6 +321,52 @@ def test_experiment_parameters_composes_every_form_of_a_sweep_value(case_registr
 
 
 def test_experiment_parameters_composes_equal_values_of_distinct_types_apart(case_registry):
-    one = testing.experiment_parameters(case_registry, "case", values={"required": 1.0})
-    two = testing.experiment_parameters(case_registry, "case", values={"required": 2.0})
-    assert (one.required, two.required) == (1.0, 2.0)
+    composed = [
+        testing.experiment_parameters(case_registry, "case", values={"required": 1.0, "extra": value}).extra
+        for value in (1, 1.0, True)
+    ]
+    assert [type(value) for value in composed] == [int, float, bool]
+
+
+def test_experiment_parameters_applies_overlapping_values_in_the_given_order(case_registry):
+    whole_first = {"required": 1.0, "state": _State(1.0, 2.0), "state.px": 5.0}
+    field_first = {"required": 1.0, "state.px": 5.0, "state": _State(1.0, 2.0)}
+    composed = [
+        testing.experiment_parameters(case_registry, "case", values=values).state.px
+        for values in (whole_first, field_first)
+    ]
+    assert composed == [5.0, 1.0]
+
+
+@pytest.mark.parametrize(
+    "slots, param, value",
+    [
+        ({}, "pair", (_State(1.0, 2.0), 3.0)),
+        ({}, "pair", ({"px": 1.0, "py": 2.0}, 3.0)),
+        ({}, "states", [_State(1.0, 2.0), _State(3.0, 4.0)]),
+        ({}, "extra", {"a": 1.0, "b": {"c": 2.0}}),
+        ({}, "extra", [[_State(1.0, 2.0)], ({},)]),
+        ({}, "extra", (("a", 1.0), ("b", 2.0))),
+        ({"gains": "kn"}, "gains", (1.0, 2.0)),
+        ({"gains": "nk"}, "gains", (1.0, 2.0)),
+    ],
+    ids=["dataclass-in-positional", "dict-in-positional", "dataclasses-in-list", "dict-in-any",
+         "nested-in-any", "pairs-in-any", "first-option", "reordered-option"],
+)
+@pytest.mark.parametrize("form", ["raw", "result-key"])
+def test_experiment_parameters_matches_the_sweep_job(case_registry, slots, param, value, form):
+    plan = _internal._SweepPlan(
+        {"required": [1.0], param: [value]},
+        "settings.parameters",
+        "case",
+        case_registry,
+        sweep_slots={name: [option] for name, option in slots.items()},
+    )
+    job = case_registry.compose_experiment("case", overrides=plan.build_overrides()[1:])
+    key = plan.frozen_combos[0][len(slots) :] if form == "result-key" else (1.0, value)
+
+    params = testing.experiment_parameters(
+        case_registry, "case", slots=slots, values=dict(zip(plan.params, key, strict=True))
+    )
+
+    assert params == OmegaConf.to_object(job.settings.parameters)

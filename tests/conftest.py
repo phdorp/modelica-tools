@@ -6,15 +6,17 @@ from pathlib import Path
 import pytest
 from hydra.core.config_store import ConfigStore
 
+import mtools.testing
+
 # Loggers whose level a test (e.g. a Hydra run) may change and leave behind.
 _LOGGERS = ["", "mtools"]
 
 
 @pytest.fixture(autouse=True)
 def isolate_global_state() -> Iterator[None]:
-    """Restore Hydra's config store and the logger levels after every test.
+    """Restore Hydra's config store and the logger levels, and drop composed parameters, after every test.
 
-    Both are process-wide, so a test that registers configs or raises a log
+    All are process-wide, so a test that registers configs or raises a log
     level otherwise changes the outcome of whichever test runs next. Hydra
     registers its own ``hydra`` group lazily, so that group is kept as is.
     """
@@ -27,6 +29,7 @@ def isolate_global_state() -> Iterator[None]:
     store.repo = repo
     for name, level in levels.items():
         logging.getLogger(name).setLevel(level)
+    mtools.testing._composed_parameters.clear()
 
 
 _FMU_TESTS = Path(__file__).parent / "fmu"

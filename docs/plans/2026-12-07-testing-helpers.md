@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Independent of open PR #115 (`Repeated`, `assert_solutions_identical`): new code at the end of `src/mtools/testing.py`; the only shared hunk is `__all__`.
+- PR #115 (`Repeated`, `assert_solutions_identical`) is merged into this branch; both change `src/mtools/testing.py` and `src/mtools/internal/testing.py`.
 - No simulation in the unit tests.
 - Checks: `uv run pytest tests` (and `examples`), `uv run mypy src tests`, `uv run isort --check-only src tests examples`.
 
@@ -22,11 +22,12 @@
 - Sibling fields of a replaced nested field keep their values: `test_replace_parameters_keeps_unnamed_fields`.
 - The input tree is never modified: `test_replace_parameters_leaves_input_unchanged`.
 - Runs on different time grids are compared after resampling: `test_signal_values_resamples_onto_time`, `test_vector_values_resamples_onto_time`.
-- The cache keys on registry, name and run config: `test_experiment_parameters_composes_with_run_config`, `test_experiment_parameters_composes_once_per_name`.
+- The cache keys on every argument, keeping value types and the order of `values`: `test_experiment_parameters_composes_with_run_config`, `test_experiment_parameters_composes_once_per_name`, `test_experiment_parameters_composes_once_per_slot_choice`, `test_experiment_parameters_composes_equal_values_of_distinct_types_apart`, `test_experiment_parameters_applies_overlapping_values_in_the_given_order`.
+- A sweep case composes to the parameters of its job, from raw values or its result key: `test_experiment_parameters_matches_the_sweep_job`.
 
 ## Task 1: Helpers and their unit tests
 
-**Files:** Modify `src/mtools/testing.py`; Create `tests/session_tools/test_testing_helpers.py`.
+**Files:** Modify `src/mtools/testing.py`, `src/mtools/internal/testing.py`, `tests/conftest.py`, `README.md`, `docs/`, `examples/tests/test_kinematic_vehicle.py`; Create `tests/session_tools/test_testing_helpers.py`.
 
 **Produces:**
 - `signal_values(results: pd.DataFrame, name: str, *, time: ArrayLike | None = None) -> np.ndarray`
