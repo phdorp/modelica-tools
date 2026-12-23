@@ -104,8 +104,8 @@ def _to_hashable(value: SweepValue) -> Hashable:
 def _thaw(value: SweepValue) -> SweepValue:
     """Turn every :class:`_FrozenDict` in a sweep value back into a dict.
 
-    Tuples and lists serialize to the same override, so their type is kept
-    only for the positional mapping of :func:`_normalize_sweep_value`.
+    Tuples become lists: both serialize to the same override and are mapped
+    onto fields alike by :func:`_normalize_sweep_value`.
     """
     if isinstance(value, _FrozenDict):
         return {key: _thaw(item) for key, item in value}

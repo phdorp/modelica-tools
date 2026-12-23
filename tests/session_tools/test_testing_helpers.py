@@ -328,6 +328,19 @@ def test_experiment_parameters_composes_equal_values_of_distinct_types_apart(cas
     assert [type(value) for value in composed] == [int, float, bool]
 
 
+@pytest.mark.parametrize(
+    "mapping, sequence",
+    [({"a": 1.0, "b": 2.0}, (("a", 1.0), ("b", 2.0))), ({}, ())],
+    ids=["pairs", "empty"],
+)
+def test_experiment_parameters_composes_a_frozen_dict_apart_from_a_tuple(case_registry, mapping, sequence):
+    composed = [
+        testing.experiment_parameters(case_registry, "case", values={"required": 1.0, "extra": value}).extra
+        for value in (_internal._to_hashable(mapping), sequence)
+    ]
+    assert composed == [mapping, [list(pair) for pair in sequence]]
+
+
 def test_experiment_parameters_applies_overlapping_values_in_the_given_order(case_registry):
     whole_first = {"required": 1.0, "state": _State(1.0, 2.0), "state.px": 5.0}
     field_first = {"required": 1.0, "state.px": 5.0, "state": _State(1.0, 2.0)}

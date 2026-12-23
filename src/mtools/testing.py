@@ -1175,6 +1175,8 @@ def signal_values(
             point, the last row (the value after the event) is used, so
             resample both runs of a comparison onto the same ``time``. A time
             outside the result's span by rounding only counts as its end.
+            The reference comparison with ``interpolate`` drops the row before
+            an event instead, so it ramps towards a jump.
 
     Returns:
         The signal's values, one per row of ``results`` or per entry of
@@ -1316,9 +1318,11 @@ def experiment_parameters(
         The ``settings.parameters`` node converted with ``OmegaConf.to_object``.
 
     Raises:
-        KeyError: If no experiment is registered under ``name``.
-        ValueError: If ``run_config`` is unknown or not bound to the
-            experiment, or a positional value has the wrong number of fields.
+        KeyError: If no experiment is registered under ``name``, or
+            ``run_config`` names an unknown run config.
+        ValueError: If ``run_config`` is not bound to the experiment, a
+            positional value has the wrong number of fields, or a dict key
+            is not an identifier.
         TypeError: If a value cannot be written as a Hydra override.
         hydra.errors.ConfigCompositionException: If a slot, option or path does
             not exist or a value has the wrong type.
@@ -1329,7 +1333,7 @@ def experiment_parameters(
     given = values or {}
     # Serialized values tell ``1``, ``1.0`` and ``True`` apart, which compare equal.
     # Their order is kept: where paths overlap, the later override wins.
-    serialized = tuple((path, _internal._to_hydra_value(value)) for path, value in given.items())
+    serialized = tuple((path, _internal._to_hydra_value(_internal._thaw(value))) for path, value in given.items())
     key = (registry, name, run_config, tuple(choices), prefix, serialized)
     if key not in _composed_parameters:
         overrides = choices + _internal.value_overrides(registry, name, given, prefix, run_config)
