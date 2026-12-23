@@ -323,14 +323,12 @@ def _compare_solutions(
 
 
 @contextlib.contextmanager
-def _plot_on_failure(
-    actual: pd.Series | pd.DataFrame, reference: pd.Series | pd.DataFrame, build: Callable[[], SignalPlot]
-) -> Iterator[None]:
-    """Append the plot ``build`` describes to an ``AssertionError`` about two columns of equal shape."""
+def _plot_on_failure(comparable: bool, build: Callable[[], SignalPlot]) -> Iterator[None]:
+    """Append the plot ``build`` describes to an ``AssertionError`` if the two columns are ``comparable``."""
     try:
         yield
     except AssertionError as error:
-        if actual.shape == reference.shape:
+        if comparable:
             error.args = (with_plot(str(error), build),)
         raise
 
@@ -412,7 +410,7 @@ def assert_solutions_match(
             if interpolate and column == "time":
                 continue
             build = partial(_match_plot, actual, reference, column, atol, rtol)
-            with _plot_on_failure(actual[column], reference[column], build):
+            with _plot_on_failure(actual[column].shape == reference[column].shape, build):
                 np.testing.assert_allclose(
                     actual[column],
                     reference[column],
@@ -464,7 +462,7 @@ def _assert_tables_identical(actual: pd.DataFrame, reference: pd.DataFrame, cont
     for position, column in enumerate(reference.columns):  # by position, since names can repeat
         values, expected = actual.iloc[:, position], reference.iloc[:, position]
         build = partial(_identity_plot, values, expected, _time_axis(reference, column), column)
-        with _plot_on_failure(values, expected, build):
+        with _plot_on_failure(values.dtype == expected.dtype, build):
             _assert_values_identical(values, expected, f"{context}: signal {column!r}")
 
 

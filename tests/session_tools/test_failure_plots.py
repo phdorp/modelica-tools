@@ -732,3 +732,59 @@ def test_exact_comparison_of_text_leaves_a_note(
     old, note = _failure(assertion).split("\nno plot: ")
     assert old == _unplotted(assertion, monkeypatch)
     assert "tag" not in note and "not real numbers" in note
+
+
+_TIMES = [0.0, 1.0]
+_TABLE = pd.DataFrame({"time": _TIMES, "x": [1.0, 2.0], "y": [1.0, 2.0]})
+_NOT_ABOUT_VALUES = {
+    "missing-column": (_TABLE[["time", "x"]], _TABLE),
+    "unexpected-column": (_TABLE, _TABLE[["time", "x"]]),
+    "length": (_TABLE.iloc[:1], _TABLE),
+    "result-keys": ({"a": _TABLE}, {"b": _TABLE}),
+    # Both hold "x", but only one side twice, so the columns named "x" differ in shape.
+    "repeated-column": (_TABLE[["time", "x", "x"]], _TABLE[["time", "x"]]),
+}
+_NOT_ABOUT_VALUES_EXACTLY = {
+    "column-order": (_TABLE[["time", "y", "x"]], _TABLE),
+    "dtype": (_TABLE.astype({"x": "float32"}), _TABLE),
+    "row-index": (_TABLE.set_axis([0, 2]), _TABLE),
+}
+
+
+def _assert_no_plot_or_note(assertion: Callable[[], None], plot_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _failure(assertion) == _unplotted(assertion, monkeypatch)
+    assert not plot_dir.exists()
+
+
+@pytest.mark.parametrize("case", _NOT_ABOUT_VALUES)
+def test_reference_comparison_without_a_differing_value_saves_nothing(
+    plot_dir: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    _assert_no_plot_or_note(_comparison(*_NOT_ABOUT_VALUES[case]), plot_dir, monkeypatch)
+
+
+def test_alignment_error_saves_nothing(plot_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assertion = _comparison(_TABLE.iloc[:1], _TABLE, interpolate=True)
+    _assert_no_plot_or_note(assertion, plot_dir, monkeypatch)
+
+
+@pytest.mark.parametrize("compare", _EXACT)
+@pytest.mark.parametrize("case", [*_NOT_ABOUT_VALUES, *_NOT_ABOUT_VALUES_EXACTLY])
+def test_exact_comparison_without_a_differing_value_saves_nothing(
+    plot_dir: Path, monkeypatch: pytest.MonkeyPatch, compare: Callable[[Any, Any], None], case: str
+) -> None:
+    actual, reference = (_NOT_ABOUT_VALUES | _NOT_ABOUT_VALUES_EXACTLY)[case]
+    _assert_no_plot_or_note(partial(compare, actual, reference), plot_dir, monkeypatch)
+
+
+@pytest.mark.parametrize(
+    "compare",
+    [*_EXACT, pytest.param(lambda results, reference: _comparison(results, reference)(), id="_reference")],
+)
+def test_no_plots_variable_leaves_comparison_messages_unchanged(
+    plot_dir: Path, monkeypatch: pytest.MonkeyPatch, compare: Callable[[Any, Any], None]
+) -> None:
+    monkeypatch.setenv("MTOOLS_NO_PLOTS", "1")
+    message = _failure(partial(compare, _TABLE.assign(x=[1.0, 3.0]), _TABLE))
+    assert "\nplot: " not in message and "\nno plot: " not in message
+    assert not plot_dir.exists()
