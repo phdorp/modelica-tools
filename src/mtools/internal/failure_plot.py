@@ -27,6 +27,9 @@ NO_PLOTS_VARIABLE = "MTOOLS_NO_PLOTS"
 
 #: Signals up to this length also show their samples as points.
 _MAX_POINTS = 200
+#: Longer signals are thinned to a few real samples per bin, see ``_drawn_rows``.
+_MAX_ROWS = 10_000
+_BINS = 1_000
 #: Longer reasons in a ``no plot:`` note are cut.
 _MAX_REASON = 200
 _COLORS = {
@@ -97,7 +100,7 @@ def _render(plot: SignalPlot) -> bytes:
         from matplotlib import style
         from matplotlib.figure import Figure
 
-        with style.context(["default", {"agg.path.chunksize": 10000}]):
+        with style.context("default"):
             figure = Figure(figsize=(8, 4.5), layout="constrained")
             _draw(figure.subplots(), plot)
             buffer = io.BytesIO()
@@ -116,6 +119,12 @@ def _draw(axes: Axes, plot: SignalPlot) -> None:
     if not any(np.isfinite(values).any() for values in (actual, *targets.values())):
         raise ValueError("no finite value to draw")
     points = "." if actual.size <= _MAX_POINTS else "None"
+    first = plot.first
+    if actual.size > _MAX_ROWS:
+        kept = _drawn_rows((x, actual, *targets.values()), first)
+        x, actual = x[kept], actual[kept]
+        targets = {name: values[kept] for name, values in targets.items()}
+        first = int(np.searchsorted(kept, first))
 
     axes.plot(x, actual, label="actual", color=_COLORS["actual"], marker=points)
     for name, target in targets.items():
@@ -128,10 +137,10 @@ def _draw(axes: Axes, plot: SignalPlot) -> None:
             axes.fill_between(x, low, high, label=f"{name} tolerance", color=color, alpha=0.2, linewidth=0)
             _mark_lone_samples(axes, x, low, high, color)
     label = "first difference" if plot.atol is None else "first violation"
-    candidates = [values[plot.first] for values in (actual, *targets.values())]
+    candidates = [values[first] for values in (actual, *targets.values())]
     y = next((value for value in candidates if np.isfinite(value)), np.nan)
-    axes.axvline(x[plot.first], color=_MARKER_COLOR, linewidth=1, linestyle=":")
-    axes.plot([x[plot.first]], [y], "X", label=label, color=_MARKER_COLOR, markersize=10)
+    axes.axvline(x[first], color=_MARKER_COLOR, linewidth=1, linestyle=":")
+    axes.plot([x[first]], [y], "X", label=label, color=_MARKER_COLOR, markersize=10)
 
     title = plot.signal
     if plot.unit is not None:
@@ -142,6 +151,28 @@ def _draw(axes: Axes, plot: SignalPlot) -> None:
     axes.set_xlabel("row index" if time is None else "time")
     axes.grid(alpha=0.3)
     axes.legend(loc="upper left", bbox_to_anchor=(1, 1))
+
+
+def _drawn_rows(series: tuple[NDArray[np.float64], ...], first: int) -> NDArray[np.intp]:
+    """The sorted rows to draw of a long signal; ``series`` are x and the values.
+
+    Of each bin: its first and last row and, per series, the rows of the minimum,
+    of the maximum and of one gap. Also the first violation and its neighbours.
+    """
+    size = series[0].size
+    kept = [np.array([first - 1, first, first + 1]).clip(0, size - 1)]
+    edges = np.linspace(0, size, _BINS + 1, dtype=np.intp)
+    for start, stop in itertools.pairwise(edges):
+        rows = [start, stop - 1]
+        for values in series:
+            part = values[start:stop]
+            gaps = np.isnan(part)
+            if gaps.any():
+                rows.append(start + np.argmax(gaps))
+            if not gaps.all():
+                rows += [start + np.nanargmin(part), start + np.nanargmax(part)]
+        kept.append(np.array(rows))
+    return np.unique(np.concatenate(kept))
 
 
 def _mark_lone_samples(

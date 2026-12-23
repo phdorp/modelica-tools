@@ -569,20 +569,6 @@ def test_user_rc_params_neither_break_the_plot_nor_change(plot_dir: Path, drawn:
     assert drawn[0].axes[0].lines[0].get_linewidth() == 1.5
 
 
-def test_long_paths_are_drawn_in_chunks(plot_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without chunks Agg can fail on long, noisy signals ("Exceeded cell block limit")."""
-    chunk_sizes = []
-    savefig = Figure.savefig
-
-    def record(figure: Figure, *args: Any, **kwargs: Any) -> None:
-        chunk_sizes.append(matplotlib.rcParams["agg.path.chunksize"])
-        savefig(figure, *args, **kwargs)
-
-    monkeypatch.setattr(Figure, "savefig", record)
-    _fail()
-    assert chunk_sizes == [10000]
-
-
 def _modules_after(code: str, cwd: Path, names: list[str]) -> list[str]:
     """Which of ``names`` are imported after running ``code`` in a fresh process."""
     result = subprocess.run(
@@ -870,3 +856,49 @@ def test_no_plots_variable_leaves_comparison_messages_unchanged(
     message = _failure(partial(compare, _TABLE.assign(x=[1.0, 3.0]), _TABLE))
     assert "\nplot: " not in message and "\nno plot: " not in message
     assert not plot_dir.exists()
+
+
+_LONG = 100_000
+
+
+def _long_actual(drawn: list[Figure]) -> tuple[np.ndarray, np.ndarray]:
+    """Fail at row 10 of a long signal with a spike and a gap later on; return what is drawn."""
+    actual = np.zeros(_LONG)
+    actual[10] = 2.0
+    actual[54_321] = 7.0
+    actual[77_777] = np.nan
+    _fail("x", actual, np.arange(_LONG, dtype=float))
+    x, y = _lines(drawn[0].axes[0])["actual"]
+    return np.array(x), np.array(y)
+
+
+def test_a_long_signal_keeps_its_extremes_gaps_and_first_violation(
+    plot_dir: Path, drawn: list[Figure]
+) -> None:
+    x, y = _long_actual(drawn)
+
+    drawn_at = dict(zip(x.tolist(), y.tolist()))
+    assert drawn_at[54_321.0] == 7.0
+    assert np.isnan(drawn_at[77_777.0])
+    assert [drawn_at[row] for row in (9.0, 10.0, 11.0)] == [0.0, 2.0, 0.0]
+    assert (x[0], x[-1]) == (0.0, _LONG - 1)
+    assert (np.diff(x) > 0).all()
+    assert x.size <= 12_000
+    assert _lines(drawn[0].axes[0])["first violation"] == ([10.0], [2.0])
+    assert _lines(drawn[0].axes[0])["expected"][0] == x.tolist()
+
+
+@pytest.mark.parametrize("count, shown", [(10_000, 10_000), (10_001, None)])
+def test_only_signals_above_the_length_limit_are_thinned(
+    plot_dir: Path, drawn: list[Figure], count: int, shown: int | None
+) -> None:
+    _fail("x", np.ones(count), np.arange(count, dtype=float))
+    size = len(_lines(drawn[0].axes[0])["actual"][0])
+    assert size == shown if shown else size < count
+
+
+def test_a_very_long_noisy_signal_gives_a_plot(plot_dir: Path) -> None:
+    random = np.random.default_rng(0)
+    actual, reference = random.uniform(-1, 1, (2, 1_000_000))
+    message = _fail("x", actual, np.arange(reference.size, dtype=float), expected=reference)
+    assert "\nplot: " in message
