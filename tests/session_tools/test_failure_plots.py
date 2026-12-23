@@ -18,6 +18,7 @@ import matplotlib
 import numpy as np
 import pandas as pd
 import pytest
+from _pytest.config import _iter_rewritable_modules
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.collections import LineCollection
@@ -659,6 +660,14 @@ def test_matplotlib_is_not_imported_by_comparisons_that_save_no_plot(tmp_path: P
 def test_the_plugin_stays_light(tmp_path: Path) -> None:
     names = ["matplotlib", "hydra", "pandas", "numpy"]
     assert _modules_after("import mtools.internal.pytest_plugin", tmp_path, names) == []
+
+
+def test_pytest_rewrites_the_plugins_package_not_its_modules_as_top_level_ones() -> None:
+    """Without ``mtools/__init__.py``, pytest marks ``__main__`` and warns about it."""
+    source = Path(__file__).parents[2] / "src"
+    files = [path.relative_to(source).as_posix() for path in source.glob("mtools/**/*.py")]
+    names = set(_iter_rewritable_modules(files))
+    assert "mtools" in names and "__main__" not in names
 
 
 def _failure(assertion: Callable[[], None]) -> str:
