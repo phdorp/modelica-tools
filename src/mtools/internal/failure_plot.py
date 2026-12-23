@@ -6,21 +6,29 @@ import io
 import itertools
 import os
 import re
+import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import pandas as pd
 from numpy.typing import ArrayLike, NDArray
 
 from mtools.internal import pytest_plugin
 from mtools.internal.omc import workdir
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
 
 PLOT_DIR_VARIABLE = "MTOOLS_PLOT_DIR"
 NO_PLOTS_VARIABLE = "MTOOLS_NO_PLOTS"
 
 #: Signals up to this length also show their samples as points.
 _MAX_POINTS = 200
+#: Longer reasons in a ``no plot:`` note are cut.
+_MAX_REASON = 200
 _COLORS = {
     "actual": "#257de0",
     "expected": "#f47230",
@@ -53,12 +61,21 @@ class SignalPlot:
 
 
 def with_plot(message: str, build: Callable[[], SignalPlot]) -> str:
-    """Save the plot ``build`` describes and return ``message`` naming the file."""
-    directory = _directory()
-    if directory is None:
-        return message
-    plot = build()
-    path = _write(directory, _stem(plot.signal), _render(plot))
+    """Save the plot ``build`` describes and return ``message`` naming the file.
+
+    With ``MTOOLS_NO_PLOTS`` or without a location, ``message`` is returned as
+    is and ``build`` is not called. An exception from ``build``, drawing or
+    saving becomes a ``no plot:`` note, so it never replaces the failure.
+    """
+    try:
+        directory = _directory()
+        if directory is None:
+            return message
+        plot = build()
+        path = _write(directory, _stem(plot.signal), _render(plot))
+    except Exception as error:
+        reason = " ".join(f"{type(error).__name__}: {error}".split())
+        return f"{message}\nno plot: {reason[:_MAX_REASON]}"
     return f"{message}\nplot: {path}"
 
 
@@ -74,56 +91,84 @@ def _directory() -> Path | None:
 
 
 def _render(plot: SignalPlot) -> bytes:
-    import matplotlib.style
-    from matplotlib.figure import Figure
+    """Draw ``plot`` as PNG, independent of the user's rcParams and warning filters."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        from matplotlib import style
+        from matplotlib.figure import Figure
 
-    actual = _floats(plot.actual)
-    rows = np.arange(actual.size, dtype=float)
-    time = None if plot.time is None else _floats(plot.time)
-    if time is not None and not np.isfinite(time[plot.first]):
-        time = None
-    x = rows if time is None else time
-    targets = {name: _floats(values) for name, values in plot.targets.items()}
-    points = "." if actual.size <= _MAX_POINTS else "None"
-
-    with matplotlib.style.context("default"):
-        figure = Figure(figsize=(8, 4.5), layout="constrained")
-        axes = figure.subplots()
-        axes.plot(x, actual, label="actual", color=_COLORS["actual"], marker=points)
-        for name, target in targets.items():
-            color = _COLORS[name]
-            axes.plot(x, target, label=name, color=color, marker=points, linestyle="--")
-            if plot.atol is not None:
-                margin = float(plot.atol) + float(plot.rtol) * np.abs(target)
-                low = target if name == "upper" else target - margin
-                high = target if name == "lower" else target + margin
-                axes.fill_between(x, low, high, label=f"{name} tolerance", color=color, alpha=0.2, linewidth=0)
-        label = "first difference" if plot.atol is None else "first violation"
-        candidates = [values[plot.first] for values in (actual, *targets.values())]
-        y = next((value for value in candidates if np.isfinite(value)), np.nan)
-        axes.axvline(x[plot.first], color=_MARKER_COLOR, linewidth=1, linestyle=":")
-        axes.plot([x[plot.first]], [y], "X", label=label, color=_MARKER_COLOR, markersize=10)
-
-        title = plot.signal
-        if plot.unit is not None:
-            title += f" [{plot.unit}]"
-        if plot.frame is not None:
-            title += f", frame {plot.frame}"
-        axes.set_title(title, parse_math=False)
-        axes.set_xlabel("row index" if time is None else "time")
-        axes.grid(alpha=0.3)
-        axes.legend()
-
-        buffer = io.BytesIO()
-        figure.savefig(buffer, format="png")
+        with style.context(["default", {"agg.path.chunksize": 10000}]):
+            figure = Figure(figsize=(8, 4.5), layout="constrained")
+            _draw(figure.subplots(), plot)
+            buffer = io.BytesIO()
+            figure.savefig(buffer, format="png")
     return buffer.getvalue()
 
 
-def _floats(values: ArrayLike) -> NDArray[np.float64]:
-    """``values`` as floats, with NaN wherever there is nothing to draw."""
-    result = np.array(np.ma.getdata(values), dtype=float)
+def _draw(axes: Axes, plot: SignalPlot) -> None:
+    actual = _floats("actual", plot.actual)
+    rows = np.arange(actual.size, dtype=float)
+    time = None if plot.time is None else _floats("time", plot.time)
+    if time is not None and not np.isfinite(time[plot.first]):
+        time = None
+    x = rows if time is None else time
+    targets = {name: _floats(name, values) for name, values in plot.targets.items()}
+    if not any(np.isfinite(values).any() for values in (actual, *targets.values())):
+        raise ValueError("no finite value to draw")
+    points = "." if actual.size <= _MAX_POINTS else "None"
+
+    axes.plot(x, actual, label="actual", color=_COLORS["actual"], marker=points)
+    for name, target in targets.items():
+        color = _COLORS[name]
+        axes.plot(x, target, label=name, color=color, marker=points, linestyle="--")
+        if plot.atol is not None:
+            margin = float(plot.atol) + float(plot.rtol) * np.abs(target)
+            low = target if name == "upper" else target - margin
+            high = target if name == "lower" else target + margin
+            axes.fill_between(x, low, high, label=f"{name} tolerance", color=color, alpha=0.2, linewidth=0)
+    label = "first difference" if plot.atol is None else "first violation"
+    candidates = [values[plot.first] for values in (actual, *targets.values())]
+    y = next((value for value in candidates if np.isfinite(value)), np.nan)
+    axes.axvline(x[plot.first], color=_MARKER_COLOR, linewidth=1, linestyle=":")
+    axes.plot([x[plot.first]], [y], "X", label=label, color=_MARKER_COLOR, markersize=10)
+
+    title = plot.signal
+    if plot.unit is not None:
+        title += f" [{plot.unit}]"
+    if plot.frame is not None:
+        title += f", frame {plot.frame}"
+    axes.set_title(title, parse_math=False)
+    axes.set_xlabel("row index" if time is None else "time")
+    axes.grid(alpha=0.3)
+    axes.legend()
+
+
+def _floats(label: str, values: ArrayLike) -> NDArray[np.float64]:
+    """``values`` as floats, with NaN wherever there is nothing to draw.
+
+    Raises for data that is not one-dimensional or not real numbers.
+    """
+    data = np.asarray(np.ma.getdata(values))
+    if data.ndim != 1:
+        raise ValueError(f"{label} is not one-dimensional")
+    if data.dtype.kind == "O":
+        result = np.array([_float(label, value) for value in data], dtype=float)
+    elif data.dtype.kind in "biuf":
+        result = data.astype(float)
+    else:
+        raise TypeError(f"{label} is not real numbers but {data.dtype}")
     result[np.ma.getmaskarray(values) | ~np.isfinite(result)] = np.nan
     return result
+
+
+def _float(label: str, value: Any) -> float:
+    """One element of an object array; NaN when it is missing."""
+    if value is None or value is pd.NA or value is pd.NaT:
+        return np.nan
+    # float() would parse text and accept NumPy's complex numbers.
+    if isinstance(value, (str, bytes, complex, np.complexfloating, np.datetime64, np.timedelta64)):
+        raise TypeError(f"{label} holds {type(value).__name__} values, not real numbers")
+    return float(value)
 
 
 def _stem(signal: str) -> str:

@@ -7,7 +7,9 @@ import textwrap
 from pathlib import Path
 from typing import Any
 
+import matplotlib
 import numpy as np
+import pandas as pd
 import pytest
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
@@ -355,3 +357,139 @@ def test_awkward_signal_names_still_give_a_plot(
 def test_outside_a_test_the_file_is_named_after_the_signal(tmp_path: Path) -> None:
     lines = _run_script(tmp_path, {"MTOOLS_PLOT_DIR": "plots"})
     assert lines[1] == f"plot: {tmp_path / 'plots' / 'x.png'}"
+
+
+def _note(message: str) -> str:
+    """The reason of the one-line note that ``message`` ends with."""
+    old, note = message.split("\nno plot: ")
+    assert old == _OLD_MESSAGE
+    assert note and "\n" not in note
+    return note
+
+
+def test_missing_matplotlib_leaves_a_note(plot_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "matplotlib", None)
+    assert "matplotlib" in _note(_fail())
+    assert not plot_dir.exists()
+
+
+def test_unusable_plot_directory_leaves_a_note(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "file").touch()
+    monkeypatch.setenv("MTOOLS_PLOT_DIR", str(tmp_path / "file" / "plots"))
+    assert "NotADirectoryError" in _note(_fail())
+
+
+def test_a_partly_written_file_is_removed(plot_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    open_path = Path.open
+
+    def open_full_disk(path: Path, *args: Any, **kwargs: Any) -> Any:
+        file = open_path(path, *args, **kwargs)
+        if path.suffix == ".png":
+            monkeypatch.setattr(file, "write", _disk_full)
+        return file
+
+    monkeypatch.setattr(Path, "open", open_full_disk)
+    assert "No space left" in _note(_fail())
+    assert not list(plot_dir.iterdir())
+
+
+def _disk_full(data: bytes) -> int:
+    raise OSError("No space left on device")
+
+
+@pytest.mark.parametrize(
+    "actual, time",
+    [
+        pytest.param([np.nan, np.inf], None, id="nothing"),
+        pytest.param(["1", "2"], None, id="text"),
+        pytest.param(np.array(["1", 2.0], dtype=object), None, id="text-object"),
+        pytest.param([1j, 2.0], None, id="complex"),
+        pytest.param(np.array([1j, 2.0], dtype=object), None, id="complex-object"),
+        pytest.param(np.array(["2026-01-01", "2026-01-02"], dtype="datetime64[D]"), None, id="datetime"),
+        pytest.param([1.0, 2.0], ["a", "b"], id="text-time"),
+        pytest.param([[1.0], [2.0]], None, id="two-dimensional"),
+    ],
+)
+def test_data_that_cannot_be_drawn_leaves_a_note(plot_dir: Path, actual: Any, time: Any) -> None:
+    reference = [np.nan, np.nan]
+    message = with_plot("failed", lambda: SignalPlot("x", actual, time, {"reference": reference}, 0))
+    assert message.startswith("failed\nno plot: ")
+    assert not plot_dir.exists()
+
+
+def test_an_error_while_building_leaves_a_note(plot_dir: Path) -> None:
+    def build() -> SignalPlot:
+        raise KeyError("time")
+
+    assert with_plot("failed", build) == "failed\nno plot: KeyError: 'time'"
+
+
+def test_an_interrupt_is_not_swallowed(plot_dir: Path) -> None:
+    def build() -> SignalPlot:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        with_plot("failed", build)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        pytest.param([1.0, np.nan, 1.0], id="nan"),
+        pytest.param([1.0, np.inf, 1.0], id="infinite"),
+        pytest.param(np.ma.masked_array([1.0, 7.0, 1.0], mask=[False, True, False]), id="masked"),
+        pytest.param(pd.Series([1.0, pd.NA, 1.0], dtype="Float64"), id="pd.NA"),
+        pytest.param(np.array([1.0, pd.NA, 1.0], dtype=object), id="pd.NA-object"),
+        pytest.param(np.array([1.0, pd.NaT, 1.0], dtype=object), id="pd.NaT-object"),
+    ],
+)
+def test_a_sample_without_a_value_is_a_gap_marked_at_the_target(
+    plot_dir: Path, drawn: list[Figure], bad: Any
+) -> None:
+    message = _fail("x", bad, [0.0, 1.0, 2.0], expected=1.0)
+    [png] = plot_dir.iterdir()
+    assert message.endswith(f"\nplot: {png}")
+    lines = _lines(drawn[0].axes[0])
+    np.testing.assert_array_equal(lines["actual"][1], [1.0, np.nan, 1.0])
+    assert lines["first violation"] == ([1.0], [1.0])
+
+
+def test_a_violation_at_a_time_without_a_value_is_plotted_against_the_row_index(
+    plot_dir: Path, drawn: list[Figure]
+) -> None:
+    _fail("x", [0.0, 0.0], [0.0, np.nan])
+    [axes] = drawn[0].axes
+    assert axes.get_xlabel() == "row index"
+    assert _lines(axes)["actual"][0] == [0.0, 1.0]
+    assert _vertical_lines(axes) == [[1.0, 1.0]]
+
+
+@pytest.mark.filterwarnings("error")
+def test_warnings_as_errors_do_not_lose_the_plot(plot_dir: Path) -> None:
+    """Matplotlib warns about glyphs its font lacks."""
+    message = _fail("\u4fe1\u53f7")
+    [png] = plot_dir.iterdir()
+    assert message.endswith(f"\nplot: {png}")
+
+
+def test_user_rc_params_neither_break_the_plot_nor_change(plot_dir: Path, drawn: list[Figure]) -> None:
+    with matplotlib.rc_context({"text.usetex": True, "lines.linewidth": 7.0}):
+        before = dict(matplotlib.rcParams)
+        message = _fail()
+        assert dict(matplotlib.rcParams) == before
+    assert "\nplot: " in message
+    assert drawn[0].axes[0].lines[0].get_linewidth() == 1.5
+
+
+def test_long_paths_are_drawn_in_chunks(plot_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without chunks Agg can fail on long, noisy signals ("Exceeded cell block limit")."""
+    chunk_sizes = []
+    savefig = Figure.savefig
+
+    def record(figure: Figure, *args: Any, **kwargs: Any) -> None:
+        chunk_sizes.append(matplotlib.rcParams["agg.path.chunksize"])
+        savefig(figure, *args, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", record)
+    _fail()
+    assert chunk_sizes == [10000]
