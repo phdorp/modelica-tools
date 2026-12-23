@@ -477,13 +477,10 @@ def _identity_plot(
     actual: pd.Series, reference: pd.Series, table: pd.DataFrame, column: Hashable
 ) -> SignalPlot:
     """The plot of ``column``, whose values differ in some bit from those in the reference ``table``."""
-    actual_values, reference_values = _values_of(actual, reference)
-    is_same: Callable[..., bool] = _is_same_object_value
-    if reference_values.dtype.kind != "O":
-        is_same = _has_same_bytes
-    same = map(is_same, actual_values, reference_values)
+    first = _first_difference(*_values_of(actual, reference))
+    assert first is not None, "plotted only after a failed comparison"
     time = _time_axis(table, column)
-    return SignalPlot(str(column), actual, time, {"reference": reference}, first=list(same).index(False))
+    return SignalPlot(str(column), actual, time, {"reference": reference}, first=first)
 
 
 def _assert_values_identical(
@@ -494,11 +491,12 @@ def _assert_values_identical(
     if actual.dtype != reference.dtype:
         raise AssertionError(f"{label} dtype differs ({actual.dtype} != {reference.dtype})")
     actual_values, reference_values = _values_of(actual, reference)
-    if reference_values.dtype.kind == "O":
-        for row, (value, expected) in enumerate(zip(actual_values, reference_values, strict=True)):
-            if not _is_same_object_value(value, expected):
-                raise AssertionError(f"{label} differs in row {row} ({value!r} != {expected!r})")
+    row = _first_difference(actual_values, reference_values)
+    if row is None:
         return
+    if reference_values.dtype.kind == "O":
+        value, expected = actual_values[row], reference_values[row]
+        raise AssertionError(f"{label} differs in row {row} ({value!r} != {expected!r})")
     np.testing.assert_array_equal(actual_values, reference_values, strict=True, err_msg=f"{label} differs")
     if reference_values.dtype.kind in "fc":
         np.testing.assert_array_equal(
@@ -509,6 +507,23 @@ def _assert_values_identical(
         )
 
 
+def _first_difference(actual: np.ndarray, reference: np.ndarray) -> int | None:
+    """The first row in which two equally long arrays of the same dtype differ, or ``None``.
+
+    Values differ when their bytes do; Python objects as in :func:`_is_same_object_value`.
+    """
+    if reference.dtype.kind == "O":
+        # Lazily: comparing rows past the first difference could raise.
+        pairs = enumerate(zip(actual, reference, strict=True))
+        return next((row for row, pair in pairs if not _is_same_object_value(*pair)), None)
+    values, expected = (
+        np.ascontiguousarray(array).view(np.uint8).reshape(len(array), array.dtype.itemsize)
+        for array in (actual, reference)
+    )
+    rows = np.flatnonzero((values != expected).any(axis=1))
+    return int(rows[0]) if rows.size else None
+
+
 def _values_of(
     actual: pd.Series | pd.Index, reference: pd.Series | pd.Index
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -516,10 +531,6 @@ def _values_of(
     # A nullable integer column would convert to float, which rounds large integers.
     as_dtype = object if isinstance(reference.dtype, pd.api.extensions.ExtensionDtype) else None
     return actual.to_numpy(dtype=as_dtype), reference.to_numpy(dtype=as_dtype)
-
-
-def _has_same_bytes(value: np.generic, expected: np.generic) -> bool:
-    return value.tobytes() == expected.tobytes()
 
 
 def _is_same_object_value(value: object, expected: object) -> bool:
