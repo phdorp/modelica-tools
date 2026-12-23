@@ -187,17 +187,17 @@ def _write(directory: Path, stem: str, data: bytes) -> Path:
     another user (e.g. a CI upload) can read the file.
     """
     directory.mkdir(parents=True, exist_ok=True)
-    for number in itertools.count(1):
-        path = directory / f"{stem}{'' if number == 1 else f'-{number}'}.png"
+    path = directory / f"{stem}.png"
+    for number in itertools.count(2):
         try:
             file = path.open("xb")
+            break
         except FileExistsError:
-            continue
-        try:
-            with file:
-                file.write(data)
-        except BaseException:
-            path.unlink(missing_ok=True)
-            raise
-        return path
-    raise AssertionError("unreachable")
+            path = directory / f"{stem}-{number}.png"
+    try:
+        with file:
+            file.write(data)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return path
