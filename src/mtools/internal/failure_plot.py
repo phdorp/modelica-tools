@@ -225,13 +225,18 @@ def _floats(label: str, values: ArrayLike) -> NDArray[np.float64]:
     data = np.asarray(np.ma.getdata(values))
     if data.ndim != 1:
         raise ValueError(f"{label} is not one-dimensional")
+    masked = np.ma.getmaskarray(np.ma.asanyarray(values))
     if data.dtype.kind == "O":
-        result = np.array([_float(label, value) for value in data], dtype=float)
+        # A masked slot can hold anything, so it isn't converted.
+        result = np.array(
+            [np.nan if hidden else _float(label, value) for value, hidden in zip(data, masked, strict=True)],
+            dtype=float,
+        )
     elif data.dtype.kind in "biuf":
         result = data.astype(float)
     else:
         raise TypeError(f"{label} is not real numbers but {data.dtype}")
-    result[np.ma.getmaskarray(np.ma.asanyarray(values)) | ~np.isfinite(result)] = np.nan
+    result[masked | ~np.isfinite(result)] = np.nan
     return result
 
 

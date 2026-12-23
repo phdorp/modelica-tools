@@ -971,3 +971,13 @@ def test_an_absurdly_long_title_is_cut_to_a_few_lines(plot_dir: Path, drawn: lis
     assert len(lines) <= 6 and lines[-1].endswith("...")
     assert title.y1 <= figure.y1
     assert axes.height > figure.height / 2
+
+
+@pytest.mark.parametrize("hidden", ["n/a", 1j], ids=["text", "complex"])
+def test_a_masked_slot_of_an_object_array_is_a_gap_whatever_it_holds(
+    plot_dir: Path, drawn: list[Figure], hidden: Any
+) -> None:
+    actual = np.ma.masked_array(np.array([1.0, hidden, 1.0], dtype=object), mask=[False, True, False])
+    message = with_plot("failed", lambda: SignalPlot("x", actual, None, {"reference": [2.0] * 3}, 0))
+    assert message.startswith("failed\nplot: ")
+    np.testing.assert_array_equal(_lines(drawn[0].axes[0])["actual"][1], [1.0, np.nan, 1.0])
