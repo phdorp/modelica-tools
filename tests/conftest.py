@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from hydra.core.config_store import ConfigStore
 
-import mtools.testing
+from mtools.internal.testing import clear_composed_parameters
 
 # Loggers whose level a test (e.g. a Hydra run) may change and leave behind.
 _LOGGERS = ["", "mtools"]
@@ -29,7 +29,7 @@ def isolate_global_state() -> Iterator[None]:
     store.repo = repo
     for name, level in levels.items():
         logging.getLogger(name).setLevel(level)
-    mtools.testing._composed_parameters.clear()
+    clear_composed_parameters()
 
 
 _FMU_TESTS = Path(__file__).parent / "fmu"

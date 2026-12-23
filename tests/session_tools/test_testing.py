@@ -1097,13 +1097,13 @@ def test_interpolate_rejects_reference_times_outside_the_candidate_span():
         reference_results = pd.DataFrame({"time": [0.0, 2.0], "y": [0.0, 1.0]})
 
     with pytest.raises(
-        AssertionError, match=r"reference time 2 lies outside the candidate's time span \[0, 1\]"
+        AssertionError, match=r"reference time 2\.0 lies outside the candidate's time span \[0\.0, 1\.0\].*time_slack"
     ):
         T().assert_matches_reference()
 
 
 @pytest.mark.parametrize(
-    "reference_times, outside", [([0.0, float("nan")], "nan"), ([-1.0, 0.0], "-1")], ids=["nan", "before"]
+    "reference_times, outside", [([0.0, float("nan")], "nan"), ([-1.0, 0.0], "-1.0")], ids=["nan", "before"]
 )
 def test_interpolate_rejects_every_reference_time_outside_the_span(reference_times, outside):
     class T(testing.ExperimentReference):

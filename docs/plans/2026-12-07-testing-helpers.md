@@ -27,7 +27,7 @@
 
 ## Task 1: Helpers and their unit tests
 
-**Files:** Modify `src/mtools/testing.py`, `src/mtools/internal/testing.py`, `tests/conftest.py`, `README.md`, `docs/`, `examples/tests/test_kinematic_vehicle.py`; Create `tests/session_tools/test_testing_helpers.py`.
+**Files:** Modify `src/mtools/testing.py`, `src/mtools/internal/testing.py`, `tests/conftest.py`, `README.md`, `docs/`, `examples/tests/test_kinematic_vehicle.py`; `tests/session_tools/test_testing.py`; Create `tests/session_tools/test_testing_helpers.py`.
 
 **Produces:**
 - `signal_values(results: pd.DataFrame, name: str, *, time: ArrayLike | None = None, time_slack: float | None = None) -> np.ndarray`

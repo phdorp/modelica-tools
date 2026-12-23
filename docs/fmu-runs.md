@@ -127,15 +127,16 @@ The key of an exported FMU is the native key plus the FMI version (`2.0`), `fmu_
 
 ## Comparing results
 
-`assert_matches_reference()` compares two runs under one set of rules, and `rtol` and `interpolate` apply to native reference tests too. A reference test pairs two FMU runs or two native runs; comparing a native OMC run against an FMU is not supported and not guarded, so no error stops it. Both sides must have exactly the same columns; narrow them with each side's `variable_filter`. Three class variables, set on the test class, control the comparison (documented on `ExperimentBase` in `mtools.testing`):
+`assert_matches_reference()` compares two runs under one set of rules, and `rtol` and `interpolate` apply to native reference tests too. A reference test pairs two FMU runs or two native runs; comparing a native OMC run against an FMU is not supported and not guarded, so no error stops it. Both sides must have exactly the same columns; narrow them with each side's `variable_filter`. Four class variables, set on the test class, control the comparison (documented on `ExperimentBase` in `mtools.testing`):
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `eps` | machine epsilon | Absolute tolerance on every compared column. |
 | `rtol` | `0.0` | Relative tolerance on every compared column. |
 | `interpolate` | `False` | Align the two time grids before comparing. |
+| `time_slack` | `None` | With `interpolate`, seconds a reference time may lie outside the candidate's span; `None` forgives rounding only. |
 
-By default the tables need the same number of rows, and every column including `time` is compared row by row. With `interpolate = True`, where a time repeats only the last row is kept (the value after an event) on both sides. The candidate is then interpolated onto the reference's time points, linearly for Real and by the last value at or before the time point for Boolean and Integer, and every signal is compared at every reference row. A reference time point outside the candidate's span fails; nothing is extrapolated. A time point that lies outside only by rounding counts as the span's end; set `time_slack` on the test class to the number of seconds to forgive instead. `signal_values` and `vector_values` take the same `time_slack`.
+By default the tables need the same number of rows, and every column including `time` is compared row by row. With `interpolate = True`, where a time repeats only the last row is kept (the value after an event) on both sides. The candidate is then interpolated onto the reference's time points, linearly for Real and by the last value at or before the time point for Boolean and Integer, and every signal is compared at every reference row. A reference time point outside the candidate's span fails; nothing is extrapolated. A time point that lies outside by no more than `time_slack` counts as the span's end. `signal_values` and `vector_values` take the same `time_slack`.
 
 ```python
 class TestTurnLeftFmuReference(ExperimentReference):

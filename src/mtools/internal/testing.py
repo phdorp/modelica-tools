@@ -130,17 +130,47 @@ def value_overrides(
 ) -> list[str]:
     """Return the overrides setting each parameter to one sweep value, as a sweep job does.
 
-    ``values`` may hold the entries of ``sweep_params`` or of a result key.
-    Positional values are mapped onto the fields the sweep maps them onto.
+    ``values`` are thawed (see :func:`_thaw`). Positional values are mapped
+    onto the fields the sweep maps them onto.
     """
     result = []
     for param, value in values.items():
-        value = _thaw(value)
         if isinstance(value, list):
             field_names = _resolve_field_names(registry, experiment_name, param, prefix, run_config)
             value = _normalize_sweep_value(value, field_names, param)
         result.append(_param_override(prefix, param, [value]))
     return result
+
+
+#: Results of :func:`compose_parameters`, one per combination of arguments.
+_composed_parameters: dict[tuple, object] = {}
+
+
+def clear_composed_parameters() -> None:
+    """Drop every cached result of :func:`compose_parameters`."""
+    _composed_parameters.clear()
+
+
+def compose_parameters(
+    registry: Registry,
+    experiment_name: str,
+    run_config: RunConfig | str | None,
+    slots: Mapping[str, str],
+    values: Mapping[str, SweepValue],
+    prefix: str,
+) -> object:
+    """Compose and cache the parameters behind :func:`mtools.testing.experiment_parameters`."""
+    choices = slot_overrides(sorted(slots.items()))
+    thawed = {param: _thaw(value) for param, value in values.items()}
+    # Serialized values tell ``1``, ``1.0`` and ``True`` apart, which compare equal.
+    # Their order is kept: where paths overlap, the later override wins.
+    serialized = tuple((param, _to_hydra_value(value)) for param, value in thawed.items())
+    key = (registry, experiment_name, run_config, tuple(choices), prefix, serialized)
+    if key not in _composed_parameters:
+        overrides = choices + value_overrides(registry, experiment_name, thawed, prefix, run_config)
+        config = registry.compose_experiment(experiment_name, run_config=run_config, overrides=overrides or None)
+        _composed_parameters[key] = OmegaConf.to_object(config.settings.parameters)
+    return _composed_parameters[key]
 
 
 def _resolve_field_names(
@@ -298,7 +328,9 @@ def clamp_to_span(
         times: Non-empty increasing times spanning the range.
         targets: Times to resample onto.
         slack: How far outside the span, in seconds, a target still counts as
-            the end; ``None`` forgives rounding only.
+            the end. ``None`` forgives rounding only, ``0`` nothing, and a
+            positive value is widened by rounding, so a target exactly that far
+            outside counts too.
 
     Returns:
         The clamped targets, and the targets outside the span by more than
@@ -308,10 +340,13 @@ def clamp_to_span(
         ValueError: If ``slack`` is negative or ``NaN``.
     """
     low, high = times[0], times[-1]
+    rounding = 16 * np.spacing(max(abs(low), abs(high)))
     if slack is None:
-        slack = 16 * np.spacing(max(abs(low), abs(high)))
+        slack = rounding
     elif not slack >= 0:
         raise ValueError(f"time_slack must not be negative, got {slack}")
+    elif slack > 0:
+        slack += rounding
     inside = (targets >= low - slack) & (targets <= high + slack)
     return np.clip(targets, low, high), targets[~inside]
 
@@ -343,8 +378,8 @@ def align(
     targets, outside = clamp_to_span(times, targets, time_slack)
     if outside.size:
         raise AssertionError(
-            f"{context}: reference time {outside[0]:g} lies outside the candidate's "
-            f"time span [{low:g}, {high:g}]"
+            f"{context}: reference time {float(outside[0])!r} lies outside the candidate's "
+            f"time span [{float(low)!r}, {float(high)!r}]; time_slack sets how far outside still counts"
         )
     index = np.searchsorted(times, targets, side="right") - 1
     aligned = {}

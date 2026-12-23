@@ -121,6 +121,19 @@ def test_zero_time_slack_forgives_no_rounding():
         testing.signal_values(results, "x", time=[3 * 0.1], time_slack=0.0)
 
 
+@pytest.mark.parametrize("end", [0.7, 1.0])
+def test_time_slack_includes_a_point_exactly_that_far_outside(end):
+    results = pd.DataFrame({"time": [0.0, end], "x": [0.0, 1.0]})
+    target = round(end + 0.1, 1)
+    np.testing.assert_array_equal(testing.signal_values(results, "x", time=[target], time_slack=0.1), [1.0])
+
+
+def test_time_outside_the_span_is_reported_in_full_with_the_setting():
+    results = pd.DataFrame({"time": [0.0, 10.0], "x": [0.0, 1.0]})
+    with pytest.raises(ValueError, match=r"time 10\.0000001 lies outside .*\[0\.0, 10\.0\].*time_slack"):
+        testing.signal_values(results, "x", time=[10.0000001])
+
+
 @pytest.mark.parametrize("slack", [-1.0, float("nan")])
 def test_time_slack_must_not_be_negative(slack):
     with pytest.raises(ValueError, match="time_slack"):

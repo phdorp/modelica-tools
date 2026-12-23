@@ -89,7 +89,6 @@ import numpy as np
 import pandas as pd
 import pytest
 from numpy.typing import ArrayLike, NDArray
-from omegaconf import OmegaConf
 
 import mtools.internal.testing as _internal
 from mtools import sim_tools
@@ -1216,8 +1215,8 @@ def signal_values(
     targets, outside = _internal.clamp_to_span(times, targets, time_slack)
     if outside.size:
         raise ValueError(
-            f"cannot resample {name!r}: time {outside[0]:g} lies outside the result's "
-            f"time span [{times[0]:g}, {times[-1]:g}]"
+            f"cannot resample {name!r}: time {float(outside[0])!r} lies outside the result's "
+            f"time span [{float(times[0])!r}, {float(times[-1])!r}]; time_slack sets how far outside still counts"
         )
     return np.interp(targets, times, values)
 
@@ -1350,18 +1349,4 @@ def experiment_parameters(
         omegaconf.errors.MissingMandatoryValue: If a required parameter is
             left unset.
     """
-    choices = _internal.slot_overrides(sorted((slots or {}).items()))
-    given = values or {}
-    # Serialized values tell ``1``, ``1.0`` and ``True`` apart, which compare equal.
-    # Their order is kept: where paths overlap, the later override wins.
-    serialized = tuple((path, _internal._to_hydra_value(_internal._thaw(value))) for path, value in given.items())
-    key = (registry, name, run_config, tuple(choices), prefix, serialized)
-    if key not in _composed_parameters:
-        overrides = choices + _internal.value_overrides(registry, name, given, prefix, run_config)
-        config = registry.compose_experiment(name, run_config=run_config, overrides=overrides or None)
-        _composed_parameters[key] = OmegaConf.to_object(config.settings.parameters)
-    return _composed_parameters[key]
-
-
-#: Results of :func:`experiment_parameters`, one per combination of arguments.
-_composed_parameters: dict[Any, Any] = {}
+    return _internal.compose_parameters(registry, name, run_config, slots or {}, values or {}, prefix)
