@@ -902,3 +902,34 @@ def test_a_very_long_noisy_signal_gives_a_plot(plot_dir: Path) -> None:
     actual, reference = random.uniform(-1, 1, (2, 1_000_000))
     message = _fail("x", actual, np.arange(reference.size, dtype=float), expected=reference)
     assert "\nplot: " in message
+
+
+@pytest.mark.parametrize(
+    "actual, arguments",
+    [
+        pytest.param([1e308, -1e308], {"expected": 0.0}, id="spread"),
+        pytest.param([9e307, 9e307], {"expected": 9e307, "atol": 0.0, "rtol": 0.0}, id="constant"),
+        pytest.param([np.nan, 1e300], {"expected": 1e300, "rtol": 1e8}, id="band"),
+    ],
+)
+def test_values_too_large_to_draw_leave_a_note_naming_the_cause(
+    plot_dir: Path, actual: list[float], arguments: dict[str, float]
+) -> None:
+    if arguments["expected"] == actual[0] == actual[1]:  # a failing pair, one ulp apart
+        actual = [float(np.nextafter(actual[0], 0)), actual[1]]
+    message = _fail("x", actual, [0.0, 1.0], **arguments)
+    note = message.split("\nno plot: ")[1]
+    assert note == "ValueError: values beyond 1e+307 in magnitude are too large to draw"
+
+
+@pytest.mark.parametrize(
+    "actual, expected",
+    [
+        pytest.param([1e308, 5e307], 5e307, id="one-sided"),
+        pytest.param([5e307, -5e307], 0.0, id="spread"),
+    ],
+)
+def test_large_values_that_can_be_drawn_still_are(
+    plot_dir: Path, actual: list[float], expected: float
+) -> None:
+    assert "\nplot: " in _fail("x", actual, [0.0, 1.0], expected=expected)

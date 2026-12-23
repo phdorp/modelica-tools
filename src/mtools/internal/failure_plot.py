@@ -30,6 +30,9 @@ _MAX_POINTS = 200
 #: Longer signals are thinned to a few real samples per bin, see ``_drawn_rows``.
 _MAX_ROWS = 10_000
 _BINS = 1_000
+#: A plot that fails with values beyond this is reported as too large to draw.
+#: Matplotlib fails from about 7e307, depending on the spread of the values.
+_LARGE = 1e307
 #: Longer reasons in a ``no plot:`` note are cut.
 _MAX_REASON = 200
 _COLORS = {
@@ -102,10 +105,26 @@ def _render(plot: SignalPlot) -> bytes:
 
         with style.context("default"):
             figure = Figure(figsize=(8, 4.5), layout="constrained")
-            _draw(figure.subplots(), plot)
             buffer = io.BytesIO()
-            figure.savefig(buffer, format="png")
+            try:
+                _draw(figure.subplots(), plot)
+                figure.savefig(buffer, format="png")
+            except (ArithmeticError, ValueError) as error:
+                if _is_large(plot):
+                    raise ValueError(f"values beyond {_LARGE:g} in magnitude are too large to draw") from error
+                raise
     return buffer.getvalue()
+
+
+def _is_large(plot: SignalPlot) -> bool:
+    """Whether a value, a time or a band edge of ``plot`` lies beyond ``_LARGE``."""
+    edges = [_floats("actual", plot.actual)]
+    if plot.time is not None:
+        edges.append(_floats("time", plot.time))
+    for name, values in plot.targets.items():
+        target = np.abs(_floats(name, values))
+        edges.append(target if plot.atol is None else target * (1 + float(plot.rtol)) + float(plot.atol))
+    return any(bool((np.abs(values) > _LARGE).any()) for values in edges)
 
 
 def _draw(axes: Axes, plot: SignalPlot) -> None:
