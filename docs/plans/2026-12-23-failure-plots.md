@@ -72,7 +72,8 @@ Drawing, which the tests read back:
 - Values convert to float; masked, missing and infinite ones become gaps. The marker sits at the actual value or, if that isn't finite, at the first finite target value there. When `time[first]` isn't finite, the x-axis falls back to the row index.
 - Text, complex and datetime values, arrays that aren't one-dimensional, and data without any finite value to draw raise inside `with_plot`, giving the note. Text such as `"1"` is not parsed as a number.
 - Draw samples as points too when there are 200 or fewer, so a single sample is visible.
-- Draw inside `matplotlib.style.context("default")` with `agg.path.chunksize` 10000 and warnings ignored.
+- Draw inside `matplotlib.style.context("default")` with warnings ignored.
+- Added later: signals above 10,000 samples are thinned to real samples that keep extremes, gaps and the first violation; samples whose band has no width get a bar; long titles wrap and are cut after 8 lines; values beyond 1e307 that fail to draw give a "too large to draw" note.
 
 Files: the directory is `MTOOLS_PLOT_DIR` or `<basetemp>/mtools-plots`. The name is `<test>-<signal>.png`, or `<signal>.png` outside a test. The test name comes from `PYTEST_CURRENT_TEST` without the file path and the phase. Each part keeps `[A-Za-z0-9_.-]`, replaces runs of anything else by `_`, and is cut to 100 characters. Render to memory first, then create the file in exclusive mode, adding `-2`, `-3`, … while the name is taken; remove a partly written file. Use plain file creation, not `mkstemp`, whose 0600 mode would block a CI upload by another user.
 
