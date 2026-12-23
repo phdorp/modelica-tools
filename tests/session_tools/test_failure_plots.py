@@ -5,6 +5,8 @@ import os
 import subprocess
 import sys
 import textwrap
+import types
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -65,7 +67,7 @@ def _bands(axes: Axes) -> dict[str, tuple[list[float], list[float]]]:
     """The tolerance bands of ``axes`` as ``label: (lower edge, upper edge)`` per x."""
     bands = {}
     for collection in axes.collections:
-        vertices = np.asarray(collection.get_paths()[0].vertices)
+        vertices = np.concatenate([np.asarray(path.vertices) for path in collection.get_paths()])
         edges = [vertices[vertices[:, 0] == x, 1] for x in np.unique(vertices[:, 0])]
         bands[str(collection.get_label())] = (
             [float(edge.min()) for edge in edges],
@@ -530,3 +532,64 @@ def test_matplotlib_is_not_imported_without_a_failure(tmp_path: Path) -> None:
 def test_the_plugin_stays_light(tmp_path: Path) -> None:
     names = ["matplotlib", "hydra", "pandas", "numpy"]
     assert _modules_after("import mtools.internal.pytest_plugin", tmp_path, names) == []
+
+
+def _failure(assertion: Callable[[], None]) -> str:
+    """The message of the failing ``assertion``."""
+    with pytest.raises(AssertionError) as error:
+        assertion()
+    return str(error.value)
+
+
+def _unplotted(assertion: Callable[[], None], monkeypatch: pytest.MonkeyPatch) -> str:
+    """The message of ``assertion`` as it reads with plots off."""
+    with monkeypatch.context() as patch:
+        patch.setenv("MTOOLS_NO_PLOTS", "1")
+        return _failure(assertion)
+
+
+def _comparison(
+    results: Any, reference_results: Any, base: type = testing.ExperimentReference, **attributes: Any
+) -> Callable[[], None]:
+    """``assert_matches_reference`` of a test class holding these results."""
+    namespace = {"name": "n", "results": results, "reference_results": reference_results, **attributes}
+    test = types.new_class("Comparison", (base,), exec_body=lambda body: body.update(namespace))()
+    return test.assert_matches_reference
+
+
+@pytest.mark.parametrize("interpolate", [False, True], ids=["rows", "interpolate"])
+@pytest.mark.parametrize("sweep", [False, True], ids=["single", "sweep"])
+def test_reference_comparison_plots_the_first_differing_signal(
+    plot_dir: Path,
+    drawn: list[Figure],
+    monkeypatch: pytest.MonkeyPatch,
+    sweep: bool,
+    interpolate: bool,
+) -> None:
+    reference: Any = pd.DataFrame({"time": [0.0, 1.0, 2.0], "x": [10.0, np.nan, 10.0], "y": [1.0, 1.0, 1.0]})
+    if interpolate:  # interpolates to x = 13 at time 2
+        results: Any = pd.DataFrame(
+            {"time": [0.0, 1.0, 1.5, 2.5], "x": [10.0, np.nan, 12.0, 14.0], "y": [5.0] * 4}
+        )
+    else:
+        results = pd.DataFrame({"time": [0.0, 1.0, 2.0], "x": [10.0, np.nan, 13.0], "y": [5.0, 1.0, 1.0]})
+    base = testing.ExperimentReference
+    if sweep:
+        results = {(0.1,): reference, (0.5,): results}
+        reference = {(0.1,): reference, (0.5,): reference}
+        base = testing.ExperimentSweepReference
+    assertion = _comparison(results, reference, base, eps=0.5, rtol=0.1, interpolate=interpolate)
+
+    message = _failure(assertion)
+
+    [png] = plot_dir.iterdir()
+    assert png.name.endswith("-x.png")
+    assert message == f"{_unplotted(assertion, monkeypatch)}\nplot: {png}"
+    [axes] = drawn[0].axes
+    lines = _lines(axes)
+    assert list(lines) == ["actual", "reference", "first violation"]
+    np.testing.assert_array_equal(lines["actual"], ([0.0, 1.0, 2.0], [10.0, np.nan, 13.0]))
+    np.testing.assert_array_equal(lines["reference"], ([0.0, 1.0, 2.0], [10.0, np.nan, 10.0]))
+    assert lines["first violation"] == ([2.0], [13.0])
+    assert _bands(axes) == {"reference tolerance": ([8.5, 8.5], [11.5, 11.5])}
+    assert (axes.get_title(), axes.get_xlabel()) == ("x", "time")

@@ -10,10 +10,12 @@ entry points (experiment base classes, aliases, sweep types) live in
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import re
-from collections.abc import Callable, Collection, Hashable, Mapping
+from collections.abc import Callable, Collection, Hashable, Iterator, Mapping
+from functools import partial
 from itertools import product
 from typing import TYPE_CHECKING, TypeAlias, cast
 
@@ -24,6 +26,7 @@ from omegaconf import DictConfig, OmegaConf
 
 from mtools import sim_tools
 from mtools.hydra_registry import EXPERIMENT_GROUP
+from mtools.internal.failure_plot import SignalPlot, with_plot
 
 if TYPE_CHECKING:
     from mtools.hydra_registry import RunConfig
@@ -319,6 +322,35 @@ def _compare_solutions(
         raise TypeError(f"{context}: unsupported reference solution type {type(reference).__name__!r}")
 
 
+@contextlib.contextmanager
+def _plot_on_failure(
+    actual: pd.Series | pd.DataFrame, reference: pd.Series | pd.DataFrame, build: Callable[[], SignalPlot]
+) -> Iterator[None]:
+    """Append the plot ``build`` describes to an ``AssertionError`` about two columns of equal shape."""
+    try:
+        yield
+    except AssertionError as error:
+        if actual.shape == reference.shape:
+            error.args = (with_plot(str(error), build),)
+        raise
+
+
+def _match_plot(
+    actual: pd.DataFrame, reference: pd.DataFrame, column: Hashable, atol: float, rtol: float
+) -> SignalPlot:
+    """The plot of ``column``, which differs by more than the tolerance."""
+    close = np.isclose(actual[column], reference[column], rtol=rtol, atol=atol, equal_nan=True)
+    return SignalPlot(
+        str(column),
+        actual[column],
+        reference["time"],
+        {"reference": reference[column]},
+        first=int(np.argmin(close)),
+        atol=atol,
+        rtol=rtol,
+    )
+
+
 def assert_solutions_match(
     actual: Solution,
     reference: Solution,
@@ -369,13 +401,15 @@ def assert_solutions_match(
         for column in reference.columns:
             if interpolate and column == "time":
                 continue
-            np.testing.assert_allclose(
-                actual[column],
-                reference[column],
-                rtol=rtol,
-                atol=atol,
-                err_msg=f"{context}: signal {column!r} differs",
-            )
+            build = partial(_match_plot, actual, reference, column, atol, rtol)
+            with _plot_on_failure(actual[column], reference[column], build):
+                np.testing.assert_allclose(
+                    actual[column],
+                    reference[column],
+                    rtol=rtol,
+                    atol=atol,
+                    err_msg=f"{context}: signal {column!r} differs",
+                )
 
     _compare_solutions(actual, reference, compare_tables, context=context)
 
