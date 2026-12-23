@@ -65,7 +65,7 @@ def _bands(axes: Axes) -> dict[str, tuple[list[float], list[float]]]:
     """The tolerance bands of ``axes`` as ``label: (lower edge, upper edge)`` per x."""
     bands = {}
     for collection in axes.collections:
-        vertices = collection.get_paths()[0].vertices
+        vertices = np.asarray(collection.get_paths()[0].vertices)
         edges = [vertices[vertices[:, 0] == x, 1] for x in np.unique(vertices[:, 0])]
         bands[str(collection.get_label())] = (
             [float(edge.min()) for edge in edges],
@@ -76,7 +76,9 @@ def _bands(axes: Axes) -> dict[str, tuple[list[float], list[float]]]:
 
 def _vertical_lines(axes: Axes) -> list[list[float]]:
     return [
-        list(line.get_xdata()) for line in axes.lines if str(line.get_label()).startswith("_")
+        np.asarray(line.get_xdata(), dtype=float).tolist()
+        for line in axes.lines
+        if str(line.get_label()).startswith("_")
     ]
 
 

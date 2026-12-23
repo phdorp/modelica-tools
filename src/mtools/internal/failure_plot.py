@@ -157,7 +157,7 @@ def _floats(label: str, values: ArrayLike) -> NDArray[np.float64]:
         result = data.astype(float)
     else:
         raise TypeError(f"{label} is not real numbers but {data.dtype}")
-    result[np.ma.getmaskarray(values) | ~np.isfinite(result)] = np.nan
+    result[np.ma.getmaskarray(np.ma.asanyarray(values)) | ~np.isfinite(result)] = np.nan
     return result
 
 
