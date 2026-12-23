@@ -125,7 +125,8 @@ def _draw(axes: Axes, plot: SignalPlot) -> None:
             margin = float(plot.atol) + float(plot.rtol) * np.abs(target)
             low = target if name == "upper" else target - margin
             high = target if name == "lower" else target + margin
-            axes.fill_between(x, low, high, label=f"{name} tolerance", color=color, alpha=0.2, linewidth=3)
+            axes.fill_between(x, low, high, label=f"{name} tolerance", color=color, alpha=0.2, linewidth=0)
+            _mark_lone_samples(axes, x, low, high, color)
     label = "first difference" if plot.atol is None else "first violation"
     candidates = [values[plot.first] for values in (actual, *targets.values())]
     y = next((value for value in candidates if np.isfinite(value)), np.nan)
@@ -141,6 +142,19 @@ def _draw(axes: Axes, plot: SignalPlot) -> None:
     axes.set_xlabel("row index" if time is None else "time")
     axes.grid(alpha=0.3)
     axes.legend(loc="upper left", bbox_to_anchor=(1, 1))
+
+
+def _mark_lone_samples(
+    axes: Axes, x: NDArray[np.float64], low: NDArray[np.float64], high: NDArray[np.float64], color: str
+) -> None:
+    """A bar where the band has no width: no neighbouring band sample at another x."""
+    drawable = np.isfinite(x) & np.isfinite(low) & np.isfinite(high)
+    joined = drawable[:-1] & drawable[1:] & (x[:-1] != x[1:])
+    lone = drawable.copy()
+    lone[:-1] &= ~joined
+    lone[1:] &= ~joined
+    if lone.any():
+        axes.vlines(x[lone], low[lone], high[lone], color=color, alpha=0.4, linewidth=6, capstyle="butt")
 
 
 def _floats(label: str, values: ArrayLike) -> NDArray[np.float64]:

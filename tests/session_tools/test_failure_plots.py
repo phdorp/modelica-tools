@@ -17,6 +17,7 @@ import pandas as pd
 import pytest
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.collections import LineCollection
 from matplotlib.figure import Figure
 
 from mtools import testing
@@ -69,6 +70,8 @@ def _bands(axes: Axes) -> dict[str, tuple[list[float], list[float]]]:
     """The tolerance bands of ``axes`` as ``label: (lower edge, upper edge)`` per x."""
     bands = {}
     for collection in axes.collections:
+        if isinstance(collection, LineCollection):  # the bar of a lone sample
+            continue
         vertices = np.concatenate([np.asarray(path.vertices) for path in collection.get_paths()])
         edges = [vertices[vertices[:, 0] == x, 1] for x in np.unique(vertices[:, 0])]
         bands[str(collection.get_label())] = (
@@ -244,16 +247,27 @@ def test_the_band_of_a_sample_without_neighbours_is_visible(
     with_plot("failed", lambda: SignalPlot("x", actual, time, {"reference": reference}, 0, atol=0.5))
     figure = drawn[0]
     [axes] = figure.axes
-    [band] = axes.collections
 
     shown = _pixels(figure)
-    band.set_visible(False)
+    for collection in axes.collections:
+        collection.set_visible(False)
     hidden = _pixels(figure)
 
     # Around a point of the band that no line or marker of the target covers.
     column, row = axes.transData.transform((time[sample], 0.35)).round().astype(int)
     window = (slice(shown.shape[0] - row - 3, shown.shape[0] - row + 3), slice(column - 3, column + 4))
     assert (shown[window] != hidden[window]).any()
+    # The band ends at the tolerance, 0.5.
+    top = shown.shape[0] - int(axes.transData.transform((time[sample], 0.5))[1])
+    above = (slice(top - 8, top - 2), window[1])
+    np.testing.assert_array_equal(shown[above], hidden[above])
+
+
+def test_an_ordinary_band_ends_at_the_tolerance(plot_dir: Path, drawn: list[Figure]) -> None:
+    """An edge would widen it, so that a violation just past the limit looks inside."""
+    _fail()
+    [band] = drawn[0].axes[0].collections
+    assert np.asarray(band.get_linewidth()).tolist() == [0.0]
 
 
 @pytest.mark.parametrize("count, marker", [(1, "."), (200, "."), (201, "None")])
