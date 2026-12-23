@@ -2,7 +2,9 @@
 
 Requires the ``testing`` extra (``pip install modelica-tools[testing]``)
 for the ``pytest``/``numpy`` imports used below. It includes Matplotlib: a failing
-:func:`assert_signal` saves a plot and names it in the message.
+time-series check (:func:`assert_signal`, ``assert_matches_reference()``,
+``assert_matches_repeat()``, :func:`assert_solutions_identical`) saves a plot and
+names it in the message.
 
 Test classes inherit the aliases directly and provide model-specific wiring
 via pytest fixtures; this module contains no model imports::
@@ -740,6 +742,9 @@ class _ReferenceComparisonMixin(Generic[ResultType]):
         With ``interpolate = True`` the candidate is aligned onto the
         reference's time points first (see :attr:`ExperimentBase.interpolate`)
         and ``time`` isn't compared.
+
+        A differing value also saves a plot of the first such signal with its
+        tolerance band, named in the message as for :func:`assert_signal`.
         """
         _internal.assert_solutions_match(
             cast("_internal.Solution", self.results),
@@ -866,7 +871,10 @@ class Repeated(ExperimentBase):
         cls.fetch_repeat(registry, tmp_path_factory)
 
     def assert_matches_repeat(self) -> None:
-        """Assert the repeat run equals the first run in every bit (tolerance: none)."""
+        """Assert the repeat run equals the first run in every bit (tolerance: none).
+
+        A differing value also saves a plot, see :func:`assert_solutions_identical`.
+        """
         assert_solutions_identical(
             self.repeat_results,
             self.results,

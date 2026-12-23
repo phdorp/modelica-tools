@@ -264,6 +264,12 @@ in. Outside pytest, plots are saved only when `MTOOLS_PLOT_DIR` is set. Set
 `MTOOLS_NO_PLOTS=1` to switch them off. If a plot can't be saved, the assertion
 still fails and ends with `no plot: <reason>`.
 
+The comparisons against a reference model or a repeat run plot their failures
+too. The location and both variables are the same.
+`assert_matches_reference()` shows the first differing signal, the reference,
+its tolerance band and the first violation. Failures that aren't about signal
+values, such as a missing signal or a different length, save no plot.
+
 ### Check that a run is reproducible
 
 List `Repeated` before an experiment base of `mtools.testing` to run its
@@ -298,6 +304,11 @@ To compare any two results yourself, call
 `assert_solutions_identical(actual, reference, context="...")`. Unlike a
 tolerance of zero, it also tells `0.0` from `-0.0` and checks data types and
 column order.
+
+A failed `assert_matches_repeat()` or `assert_solutions_identical()` saves one
+plot of the first differing signal. It shows both results and marks the first
+sample that differs in any bit. There is no tolerance band. Signals that aren't
+numbers, such as text, end with `no plot: <reason>` instead.
 
 ### Breaking changes
 

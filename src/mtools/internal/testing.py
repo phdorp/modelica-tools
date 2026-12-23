@@ -383,6 +383,9 @@ def assert_solutions_match(
     ``context`` is extended with each key so failures identify the offending
     experiment or sweep combination.
 
+    A differing value also saves a plot of the first such signal with its
+    tolerance band, see :mod:`mtools.internal.failure_plot`.
+
     Args:
         actual: Candidate solution structure (data frame or dict of them).
         reference: Reference solution structure to compare against.
@@ -435,6 +438,10 @@ def assert_solutions_identical(actual: Solution, reference: Solution, *, context
     missing value equals only the same kind of missing value. Dict solutions
     require the same key set and are compared recursively; ``context`` is
     extended with each key.
+
+    A differing value also saves a plot of the first such signal, without a
+    tolerance band, and names it in the message as
+    :func:`mtools.testing.assert_signal` does.
 
     Args:
         actual: Candidate solution structure (data frame or dict of them).
