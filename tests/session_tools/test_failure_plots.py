@@ -1025,6 +1025,7 @@ def _extents(figure: Figure) -> tuple[Any, Any, Any]:
     return figure.bbox, axes.get_window_extent(), axes.title.get_window_extent()
 
 
+@pytest.mark.filterwarnings("ignore:Glyph")  # the test draws again; the default font lacks CJK
 @pytest.mark.parametrize("signal", _LONG_NAMES.values(), ids=list(_LONG_NAMES))
 def test_a_long_title_is_wrapped_to_lie_inside_the_figure(
     plot_dir: Path, drawn: list[Figure], signal: str
