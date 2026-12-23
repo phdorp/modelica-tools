@@ -1,11 +1,10 @@
 """A multirun over slots: each job builds and runs the class its slot options select."""
 
-import dataclasses
 import itertools
 from pathlib import Path
 
-import hydra_zen
 import pytest
+from models.composition import CLASSES, MODEL, composition_registry
 from omegaconf import OmegaConf
 
 from mtools import testing
@@ -14,21 +13,11 @@ from mtools.hydra_registry import HydraZenRegistry
 from mtools.internal.sim_tools import simulate_run
 from mtools.sim_tools import SweepResult, simulate
 
-MODEL = Path(__file__).parents[1] / "omc_backend" / "models" / "Composition.mo"
-CLASSES = {"one": "Composition.One", "two": "Composition.Two"}
 LAST_OUTPUT = {"one": 1.0, "two": 20.0}
 
 
-@dataclasses.dataclass
-class NoParameters:
-    """Parameter dataclass without any parameter."""
-
-
 def test_multirun_over_two_slots_runs_every_combination(tmp_path: Path) -> None:
-    registry = HydraZenRegistry(store=hydra_zen.ZenStore())
-    registry.register_group_options("settings/parameters", {"default": NoParameters()}, default="default")
-    registry.register_slot("c", CLASSES, default="one")
-    registry.register_slot("M", CLASSES, default="one")
+    registry = composition_registry("c", "M")
     run = registry.create_run(model_name="Composition.Holder", model_path=MODEL, name="holder")
 
     results = simulate(
@@ -52,10 +41,7 @@ def test_multirun_over_two_slots_runs_every_combination(tmp_path: Path) -> None:
 
 
 def test_a_multirun_fills_choices_with_the_slot_options(tmp_path: Path) -> None:
-    registry = HydraZenRegistry(store=hydra_zen.ZenStore())
-    registry.register_group_options("settings/parameters", {"default": NoParameters()}, default="default")
-    registry.register_slot("c", CLASSES, default="one")
-    registry.register_slot("M", CLASSES, default="one")
+    registry = composition_registry("c", "M")
     run = registry.create_run(model_name="Composition.Holder", model_path=MODEL, name="holder")
 
     results = simulate(
@@ -82,8 +68,7 @@ FILTER = {"five": "Composition.FilterFive"}
 
 
 def _nested_registry() -> HydraZenRegistry:
-    registry = HydraZenRegistry(store=hydra_zen.ZenStore())
-    registry.register_group_options("settings/parameters", {"default": NoParameters()}, default="default")
+    registry = composition_registry()
     registry.register_slot("c", {"two": "Composition.Two", "filtered": "Composition.WithFilter"})
     registry.register_slot("c.filter", FILTER, name="filter")
     registry.create_run(model_name="Composition.Holder", model_path=MODEL, name="holder")
@@ -122,8 +107,7 @@ def test_a_valid_composition_through_a_registry_still_runs() -> None:
 
 
 def test_a_stale_choice_in_a_multirun_job_names_the_slot_group(tmp_path: Path) -> None:
-    registry = HydraZenRegistry(store=hydra_zen.ZenStore())
-    registry.register_group_options("settings/parameters", {"default": NoParameters()}, default="default")
+    registry = composition_registry()
     registry.register_slot("c", {"two": "Composition.Two", "filtered": "Composition.WithFilter"})
     registry.register_slot("c.filter", FILTER, name="filter")
     run = registry.create_run(model_name="Composition.Holder", model_path=MODEL, name="holder")
@@ -140,9 +124,7 @@ def test_a_stale_choice_in_a_multirun_job_names_the_slot_group(tmp_path: Path) -
 
 def test_an_experiment_sweep_runs_the_class_each_slot_option_selects(tmp_path_factory):
     # Untyped like the other tests of ``mtools.testing``: mypy rejects class-level access to ``T.results``.
-    registry = HydraZenRegistry(store=hydra_zen.ZenStore())
-    registry.register_group_options("settings/parameters", {"default": NoParameters()}, default="default")
-    registry.register_slot("c", CLASSES, default="one")
+    registry = composition_registry("c")
     run = registry.create_run(
         model_name="Composition.Holder",
         model_path=MODEL,

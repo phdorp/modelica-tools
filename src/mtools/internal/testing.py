@@ -4,7 +4,8 @@ This module contains implementation details not intended for direct use:
 sweep-value serialization, result-key hashing, positional-to-field
 normalization, per-job config inspection, and the sweep planner. Public
 entry points (experiment base classes, aliases, sweep types) live in
-:mod:`mtools.testing` and delegate here.
+:mod:`mtools.testing` and delegate here, except
+:func:`assert_solutions_identical`, which that module re-exports.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-from collections.abc import Hashable, Mapping
+from collections.abc import Callable, Collection, Hashable, Mapping
 from itertools import product
 from typing import TYPE_CHECKING, TypeAlias, cast
 
@@ -275,6 +276,49 @@ def align(
     return pd.DataFrame(aligned), reference
 
 
+def _assert_same_keys(
+    actual: Collection[Hashable], reference: Collection[Hashable], *, what: str, context: str
+) -> None:
+    """Assert both sides hold the same keys in any order; a failure lists the missing and unexpected ones."""
+    missing = [key for key in reference if key not in actual]
+    extra = [key for key in actual if key not in reference]
+    if missing or extra:
+        raise AssertionError(f"{context}: {what} differ; missing {missing!r}, unexpected {extra!r}")
+
+
+def _compare_solutions(
+    actual: object,
+    reference: object,
+    compare_tables: Callable[[pd.DataFrame, pd.DataFrame, str], None],
+    *,
+    context: str,
+) -> None:
+    """Walk two solution structures and call ``compare_tables(actual, reference, context)`` per table pair.
+
+    Both sides must have the same shape: the same keys at every mapping level
+    and the same columns, in any order, in every table. ``context`` is
+    extended with each mapping key.
+
+    Raises:
+        AssertionError: If mapping keys or table columns differ.
+        TypeError: If ``reference`` is not a supported solution structure, or
+            ``actual`` is not the same shape as ``reference``.
+    """
+    if isinstance(reference, pd.DataFrame):
+        if not isinstance(actual, pd.DataFrame):
+            raise TypeError(f"{context}: expected a solution table, got {type(actual).__name__!r}")
+        _assert_same_keys(actual.columns, reference.columns, what="output signals", context=context)
+        compare_tables(actual, reference, context)
+    elif isinstance(reference, dict):
+        if not isinstance(actual, dict):
+            raise TypeError(f"{context}: expected a result mapping, got {type(actual).__name__!r}")
+        _assert_same_keys(actual, reference, what="result keys", context=context)
+        for key, reference_solution in reference.items():
+            _compare_solutions(actual[key], reference_solution, compare_tables, context=f"{context}[{key!r}]")
+    else:
+        raise TypeError(f"{context}: unsupported reference solution type {type(reference).__name__!r}")
+
+
 def assert_solutions_match(
     actual: Solution,
     reference: Solution,
@@ -313,15 +357,8 @@ def assert_solutions_match(
             differ.
         TypeError: If ``reference`` is not a supported solution structure.
     """
-    if isinstance(reference, pd.DataFrame):
-        if not isinstance(actual, pd.DataFrame):
-            raise TypeError(f"{context}: expected a solution table, got {type(actual).__name__!r}")
-        missing = [column for column in reference.columns if column not in actual.columns]
-        extra = [column for column in actual.columns if column not in reference.columns]
-        if missing or extra:
-            raise AssertionError(
-                f"{context}: output signals differ; missing {missing!r}, unexpected {extra!r}"
-            )
+
+    def compare_tables(actual: pd.DataFrame, reference: pd.DataFrame, context: str) -> None:
         if interpolate:
             actual, reference = align(actual, reference, context)
         elif len(actual) != len(reference):
@@ -339,27 +376,87 @@ def assert_solutions_match(
                 atol=atol,
                 err_msg=f"{context}: signal {column!r} differs",
             )
+
+    _compare_solutions(actual, reference, compare_tables, context=context)
+
+
+def assert_solutions_identical(actual: Solution, reference: Solution, *, context: str) -> None:
+    """Recursively assert that solutions are equal in every bit.
+
+    The exact counterpart of :func:`assert_solutions_match`, for checks such
+    as "two runs of the same config give identical results". Data frames must
+    have the same columns in the same order, the same row count and, for the
+    row index and each column, the same dtype and values. Floats and complex
+    numbers are also compared by their raw bytes, so NaN equals NaN only with
+    the same payload and ``0.0`` differs from ``-0.0``. In columns of Python
+    objects such as text, each pair of values must have the same type, and a
+    missing value equals only the same kind of missing value. Dict solutions
+    require the same key set and are compared recursively; ``context`` is
+    extended with each key.
+
+    Args:
+        actual: Candidate solution structure (data frame or dict of them).
+        reference: Reference solution structure to compare against.
+        context: Human-readable location prefix used in failure messages.
+
+    Raises:
+        AssertionError: If the structures, signal sets or their order,
+            lengths, dtypes or any bit of the values differ.
+        TypeError: If ``reference`` is not a supported solution structure, or
+            ``actual`` is not the same shape as ``reference``.
+    """
+    _compare_solutions(actual, reference, _assert_tables_identical, context=context)
+
+
+def _assert_tables_identical(actual: pd.DataFrame, reference: pd.DataFrame, context: str) -> None:
+    """Assert two solution tables are equal in every bit, given that they have the same set of columns."""
+    if list(actual.columns) != list(reference.columns):
+        raise AssertionError(
+            f"{context}: output signal order differs; {list(actual.columns)!r} != {list(reference.columns)!r}"
+        )
+    if len(actual) != len(reference):
+        raise AssertionError(f"{context}: solution length differs ({len(actual)} != {len(reference)})")
+    _assert_values_identical(actual.index, reference.index, f"{context}: row index")
+    for position, column in enumerate(reference.columns):  # by position, since names can repeat
+        _assert_values_identical(
+            actual.iloc[:, position], reference.iloc[:, position], f"{context}: signal {column!r}"
+        )
+
+
+def _assert_values_identical(
+    actual: pd.Series | pd.Index, reference: pd.Series | pd.Index, label: str
+) -> None:
+    """Assert two equally long columns or indexes have the same dtype and are equal in every bit."""
+    # Extension dtypes (e.g. ``Float64``) can convert to the same NumPy dtype, so compare them first.
+    if actual.dtype != reference.dtype:
+        raise AssertionError(f"{label} dtype differs ({actual.dtype} != {reference.dtype})")
+    # A nullable integer column would convert to float, which rounds large integers.
+    as_dtype = object if isinstance(reference.dtype, pd.api.extensions.ExtensionDtype) else None
+    actual_values = actual.to_numpy(dtype=as_dtype)
+    reference_values = reference.to_numpy(dtype=as_dtype)
+    if reference_values.dtype.kind == "O":
+        for row, (value, expected) in enumerate(zip(actual_values, reference_values, strict=True)):
+            if not _is_same_object_value(value, expected):
+                raise AssertionError(f"{label} differs in row {row} ({value!r} != {expected!r})")
         return
-    if isinstance(reference, dict):
-        if not isinstance(actual, dict):
-            raise TypeError(f"{context}: expected a result mapping, got {type(actual).__name__!r}")
-        missing_keys = [key for key in reference if key not in actual]
-        extra_keys = [key for key in actual if key not in reference]
-        if missing_keys or extra_keys:
-            raise AssertionError(
-                f"{context}: result keys differ; missing {missing_keys!r}, unexpected {extra_keys!r}"
-            )
-        for key, reference_solution in reference.items():
-            assert_solutions_match(
-                actual[key],
-                reference_solution,
-                atol=atol,
-                context=f"{context}[{key!r}]",
-                rtol=rtol,
-                interpolate=interpolate,
-            )
-        return
-    raise TypeError(f"{context}: unsupported reference solution type {type(reference).__name__!r}")
+    np.testing.assert_array_equal(actual_values, reference_values, strict=True, err_msg=f"{label} differs")
+    if reference_values.dtype.kind in "fc":
+        np.testing.assert_array_equal(
+            np.ascontiguousarray(actual_values).view(np.uint8),
+            np.ascontiguousarray(reference_values).view(np.uint8),
+            strict=True,
+            err_msg=f"{label} differs in its bit pattern",
+        )
+
+
+def _is_same_object_value(value: object, expected: object) -> bool:
+    """Return whether two values of an object column have the same type and are equal, floats bit for bit."""
+    if type(value) is not type(expected):
+        return False
+    if isinstance(value, (float, complex, np.generic)):
+        return np.asarray(value).tobytes() == np.asarray(expected).tobytes()
+    # Identity first: ``pd.NA`` and ``pd.NaT`` don't equal themselves.
+    return value is expected or bool(value == expected)
 
 
 _SLOT_GROUP_PREFIX = "build/slot/"

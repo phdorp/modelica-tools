@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 from kinematic_vehicle.kinematic_vehicle import registry as kinematic_registry
 
-from mtools.testing import Experiment, Experiments, ExperimentSweep, SweepValue
+from mtools.testing import (Experiment, Experiments, ExperimentSweep, Repeated,
+                            SweepValue)
 
 
 @pytest.fixture(scope="module")
@@ -127,6 +128,15 @@ class TestProtectedOutput(Experiment):
     def test_protected_derivatives_match_state_derivatives(self):
         for name, state in (("px", "vehicle.px"), ("py", "vehicle.py"), ("theta", "vehicle.theta")):
             np.testing.assert_allclose(self.results[f"vehicle.{name}_dot"], self.results[f"der({state})"])
+
+
+class TestTurnLeftRepeat(Repeated, Experiment):
+    """A second run with a fresh build reproduces the first one bit for bit."""
+
+    name = "turn_left"
+
+    def test_outputs_identical(self):
+        self.assert_matches_repeat()
 
 
 def test_example_builds_and_solves_with_cpp_target():

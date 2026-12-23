@@ -250,6 +250,41 @@ from `"exact"`, `"solver-limited"`, or `"source-limited"` to describe the
 basis of the tolerance. A failed assertion reports the first violating sample
 and includes `unit` and `frame` when supplied.
 
+### Check that a run is reproducible
+
+List `Repeated` before an experiment base of `mtools.testing` to run its
+experiment twice and compare both results bit for bit:
+
+```python
+import pytest
+from my_project.config import registry as project_registry  # your HydraZenRegistry
+
+from mtools.testing import Experiment, Repeated
+
+
+@pytest.fixture(scope="module")
+def registry():
+    return project_registry
+
+
+class TestReproducible(Repeated, Experiment):
+    name = "default"  # a registered experiment
+
+    def test_outputs_identical(self):
+        self.assert_matches_repeat()
+```
+
+`results` holds the first run and `repeat_results` the second. `Repeated` works
+with every experiment base: a sweep repeats each combination, and a reference
+base repeats only its candidate. The second run builds the model again instead
+of using the build cache, which takes one build per combination in a sweep. Set
+`rebuild_repeat = False` on the test class to reuse the cached build.
+
+To compare any two results yourself, call
+`assert_solutions_identical(actual, reference, context="...")`. Unlike a
+tolerance of zero, it also tells `0.0` from `-0.0` and checks data types and
+column order.
+
 ### Breaking changes
 
 Replacing Pydelica with the in-repo OMC backend changed the following:
