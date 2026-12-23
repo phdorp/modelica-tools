@@ -1,5 +1,6 @@
 """Failure plots of the time-series assertions, observed through the public assertions."""
 
+import ast
 import os
 import subprocess
 import sys
@@ -493,3 +494,37 @@ def test_long_paths_are_drawn_in_chunks(plot_dir: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(Figure, "savefig", record)
     _fail()
     assert chunk_sizes == [10000]
+
+
+def _modules_after(code: str, cwd: Path, names: list[str]) -> list[str]:
+    """Which of ``names`` are imported after running ``code`` in a fresh process."""
+    result = subprocess.run(
+        [sys.executable, "-c", f"{code}\nimport sys\nprint([n for n in {names!r} if n in sys.modules])"],
+        cwd=cwd,
+        env=os.environ | {"MTOOLS_PLOT_DIR": "plots"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return ast.literal_eval(result.stdout.splitlines()[-1])
+
+
+def test_matplotlib_is_not_imported_without_a_failure(tmp_path: Path) -> None:
+    code = textwrap.dedent(
+        """\
+        from mtools import testing
+
+        testing.assert_signal("x", [0.0], [0.0], expected=0.0, atol=0, rtol=0, tolerance_level="exact")
+        try:
+            testing.assert_signal("x", [1.0], [0.0], expected=0.0, atol=-1, rtol=0, tolerance_level="exact")
+        except ValueError:
+            pass
+        """
+    )
+    assert _modules_after(code, tmp_path, ["matplotlib"]) == []
+    assert not (tmp_path / "plots").exists()
+
+
+def test_the_plugin_stays_light(tmp_path: Path) -> None:
+    names = ["matplotlib", "hydra", "pandas", "numpy"]
+    assert _modules_after("import mtools.internal.pytest_plugin", tmp_path, names) == []
