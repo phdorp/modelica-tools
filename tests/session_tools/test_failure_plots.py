@@ -7,6 +7,7 @@ import sys
 import textwrap
 import types
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -632,3 +633,102 @@ def test_reference_plot_takes_the_first_of_repeated_time_columns(
     [axes] = drawn[0].axes
     assert axes.get_xlabel() == "time"
     assert _lines(axes)["actual"] == ([0.0, 0.5], [1.0, 9.0])
+
+
+def _solutions_identical(actual: Any, reference: Any) -> None:
+    testing.assert_solutions_identical(actual, reference, context="runs")
+
+
+def _matches_repeat(repeat: Any, first: Any) -> None:
+    namespace = {"name": "n", "results": first, "repeat_results": repeat}
+    bases = (testing.Repeated, testing.Experiment)
+    types.new_class("Repeat", bases, exec_body=lambda body: body.update(namespace))().assert_matches_repeat()
+
+
+_EXACT = [_solutions_identical, _matches_repeat]
+_OTHER_NAN = np.frombuffer(np.uint64(0x7FF8000000000001).tobytes(), dtype=float)[0]
+
+
+@pytest.mark.parametrize("compare", _EXACT)
+@pytest.mark.parametrize(
+    "actual, reference, first",
+    [
+        pytest.param([1.0, 1.5, 2.0], [1.0, 1.0, 1.0], 1, id="value"),
+        pytest.param([1.0, 0.0, -0.0], [1.0, 0.0, 0.0], 2, id="negative-zero"),
+        pytest.param([1.0, np.nan, _OTHER_NAN], [1.0, np.nan, np.nan], 2, id="nan-payload"),
+        # The message names row 2, where the values are unequal too.
+        pytest.param([1.0, -0.0, 2.0], [1.0, 0.0, 1.0], 1, id="first-bit-difference"),
+        pytest.param([1, 2, 3], [1, 2, 4], 2, id="integer"),
+        pytest.param([True, False, True], [True, True, True], 1, id="boolean"),
+        pytest.param(
+            pd.Series([1.0, pd.NA, 3.0], dtype="Float64"),
+            pd.Series([1.0, pd.NA, 4.0], dtype="Float64"),
+            2,
+            id="extension",
+        ),
+        pytest.param(
+            pd.Series([1.0, 2.0, 3.0], dtype=object),
+            pd.Series([1.0, 2.0, 4.0], dtype=object),
+            2,
+            id="object",
+        ),
+    ],
+)
+def test_exact_comparison_plots_the_first_differing_signal(
+    plot_dir: Path,
+    drawn: list[Figure],
+    monkeypatch: pytest.MonkeyPatch,
+    compare: Callable[[Any, Any], None],
+    actual: Any,
+    reference: Any,
+    first: int,
+) -> None:
+    time = [0.0, 0.5, 1.0]
+    tables = [
+        pd.DataFrame({"time": time, "x": values, "y": [offset] * 3})
+        for values, offset in ((actual, 1.0), (reference, 2.0))
+    ]
+    assertion = partial(compare, *tables)
+
+    message = _failure(assertion)
+
+    [png] = plot_dir.iterdir()
+    assert png.name.endswith("-x.png")
+    assert message == f"{_unplotted(assertion, monkeypatch)}\nplot: {png}"
+    [axes] = drawn[0].axes
+    lines = _lines(axes)
+    assert list(lines) == ["actual", "reference", "first difference"]
+    for name, table in zip(("actual", "reference"), tables):
+        np.testing.assert_array_equal(lines[name], (time, table["x"].to_numpy(dtype=float, na_value=np.nan)))
+    assert lines["first difference"][0] == [time[first]]
+    assert not axes.collections
+    assert (axes.get_title(), axes.get_xlabel()) == ("x", "time")
+
+
+@pytest.mark.parametrize("compare", _EXACT)
+def test_exact_plot_picks_columns_by_position(
+    plot_dir: Path, drawn: list[Figure], compare: Callable[[Any, Any], None]
+) -> None:
+    actual = pd.DataFrame([[0.0, 1.0, 5.0]], columns=["time", "x", "x"])
+    reference = pd.DataFrame([[0.0, 1.0, 6.0]], columns=["time", "x", "x"])
+    _failure(partial(compare, actual, reference))
+    assert _lines(drawn[0].axes[0])["reference"] == ([0.0], [6.0])
+
+
+@pytest.mark.parametrize("compare", _EXACT)
+def test_exact_plot_of_time_itself_uses_the_row_index(
+    plot_dir: Path, drawn: list[Figure], compare: Callable[[Any, Any], None]
+) -> None:
+    _failure(partial(compare, pd.DataFrame({"time": [0.0, 2.0]}), pd.DataFrame({"time": [0.0, 1.0]})))
+    [axes] = drawn[0].axes
+    assert (axes.get_title(), axes.get_xlabel()) == ("time", "row index")
+
+
+@pytest.mark.parametrize("compare", _EXACT)
+def test_exact_comparison_of_text_leaves_a_note(
+    plot_dir: Path, monkeypatch: pytest.MonkeyPatch, compare: Callable[[Any, Any], None]
+) -> None:
+    assertion = partial(compare, pd.DataFrame({"tag": ["a"]}), pd.DataFrame({"tag": ["b"]}))
+    old, note = _failure(assertion).split("\nno plot: ")
+    assert old == _unplotted(assertion, monkeypatch)
+    assert "tag" not in note and "not real numbers" in note

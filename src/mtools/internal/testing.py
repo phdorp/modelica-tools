@@ -462,9 +462,22 @@ def _assert_tables_identical(actual: pd.DataFrame, reference: pd.DataFrame, cont
         raise AssertionError(f"{context}: solution length differs ({len(actual)} != {len(reference)})")
     _assert_values_identical(actual.index, reference.index, f"{context}: row index")
     for position, column in enumerate(reference.columns):  # by position, since names can repeat
-        _assert_values_identical(
-            actual.iloc[:, position], reference.iloc[:, position], f"{context}: signal {column!r}"
-        )
+        values, expected = actual.iloc[:, position], reference.iloc[:, position]
+        build = partial(_identity_plot, values, expected, _time_axis(reference, column), column)
+        with _plot_on_failure(values, expected, build):
+            _assert_values_identical(values, expected, f"{context}: signal {column!r}")
+
+
+def _identity_plot(
+    actual: pd.Series, reference: pd.Series, time: pd.Series | None, column: Hashable
+) -> SignalPlot:
+    """The plot of ``column``, whose values differ in some bit."""
+    actual_values, reference_values = _values_of(actual, reference)
+    if reference_values.dtype.kind == "O":
+        same = map(_is_same_object_value, actual_values, reference_values)
+    else:
+        same = (value.tobytes() == expected.tobytes() for value, expected in zip(actual_values, reference_values))
+    return SignalPlot(str(column), actual, time, {"reference": reference}, first=list(same).index(False))
 
 
 def _assert_values_identical(
@@ -474,10 +487,7 @@ def _assert_values_identical(
     # Extension dtypes (e.g. ``Float64``) can convert to the same NumPy dtype, so compare them first.
     if actual.dtype != reference.dtype:
         raise AssertionError(f"{label} dtype differs ({actual.dtype} != {reference.dtype})")
-    # A nullable integer column would convert to float, which rounds large integers.
-    as_dtype = object if isinstance(reference.dtype, pd.api.extensions.ExtensionDtype) else None
-    actual_values = actual.to_numpy(dtype=as_dtype)
-    reference_values = reference.to_numpy(dtype=as_dtype)
+    actual_values, reference_values = _values_of(actual, reference)
     if reference_values.dtype.kind == "O":
         for row, (value, expected) in enumerate(zip(actual_values, reference_values, strict=True)):
             if not _is_same_object_value(value, expected):
@@ -491,6 +501,15 @@ def _assert_values_identical(
             strict=True,
             err_msg=f"{label} differs in its bit pattern",
         )
+
+
+def _values_of(
+    actual: pd.Series | pd.Index, reference: pd.Series | pd.Index
+) -> tuple[np.ndarray, np.ndarray]:
+    """The values of two columns or indexes of the same dtype, as compared bit for bit."""
+    # A nullable integer column would convert to float, which rounds large integers.
+    as_dtype = object if isinstance(reference.dtype, pd.api.extensions.ExtensionDtype) else None
+    return actual.to_numpy(dtype=as_dtype), reference.to_numpy(dtype=as_dtype)
 
 
 def _is_same_object_value(value: object, expected: object) -> bool:
