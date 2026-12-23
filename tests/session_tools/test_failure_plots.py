@@ -269,7 +269,7 @@ def test_a_tolerance_of_zero_marks_the_first_violation(plot_dir: Path, drawn: li
 def test_a_masked_time_or_target_is_missing_in_the_plot(plot_dir: Path, drawn: list[Figure]) -> None:
     time = np.ma.masked_array([0.0, 1.0, 2.0], mask=[False, False, True])
     expected = np.ma.masked_array([7.0, 1.0, 1.0], mask=[True, False, False])
-    with_plot("failed", lambda: SignalPlot("x", [1.0, 9.0, 1.0], time, {"expected": expected}, 1, atol=0.5))
+    _fail(actual=[1.0, 9.0, 1.0], time=time, expected=expected)
     lines = _lines(drawn[0].axes[0])
     np.testing.assert_array_equal(lines["actual"][0], [0.0, 1.0, np.nan])
     np.testing.assert_array_equal(lines["expected"][1], [np.nan, 1.0, 1.0])
