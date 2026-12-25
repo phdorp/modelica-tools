@@ -19,8 +19,9 @@ WORK_DIR_VARIABLE = "MTOOLS_WORK_DIR"
 NO_CACHE_VARIABLE = "MTOOLS_NO_CACHE"
 KEEP_RUNS_VARIABLE = "MTOOLS_KEEP_RUNS"
 
-# Relative ``MTOOLS_WORK_DIR`` values resolve against this directory: the one the
-# process started in, not whatever a later ``chdir`` (e.g. Hydra's) moved to.
+# Relative ``MTOOLS_WORK_DIR`` and ``MTOOLS_PLOT_DIR`` values resolve against this
+# directory: the one the process started in, not whatever a later ``chdir`` (e.g.
+# Hydra's) moved to.
 START_DIR = Path.cwd()
 
 
@@ -45,11 +46,11 @@ def tmp_dir() -> Path:
 
 
 def no_cache() -> bool:
-    return _enabled(NO_CACHE_VARIABLE)
+    return enabled(NO_CACHE_VARIABLE)
 
 
 def keep_runs() -> bool:
-    return _enabled(KEEP_RUNS_VARIABLE)
+    return enabled(KEEP_RUNS_VARIABLE)
 
 
 def new_run_directory(prefix: str = "run-") -> Path:
@@ -83,7 +84,7 @@ def _subdirectory(name: str) -> Path:
     return directory
 
 
-def _enabled(variable: str) -> bool:
+def enabled(variable: str) -> bool:
     return os.environ.get(variable, "").strip().lower() in {"1", "true", "yes"}
 
 

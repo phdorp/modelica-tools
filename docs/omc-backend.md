@@ -93,6 +93,8 @@ The plotting tool (`uv run python -m mtools <directory>`) lists the `.csv` files
 | `MTOOLS_WORK_DIR` | Work directory holding `builds/` (the cache) and `runs/`. Defaults to `<system temp dir>/mtools-<user>/`; a relative path resolves against the directory the process starts in. |
 | `MTOOLS_NO_CACHE=1` | Build into a throwaway directory and skip the cache. A sweep passes it on to its jobs, also to worker processes that are already running. |
 | `MTOOLS_KEEP_RUNS=1` | Keep run directories and uncached builds, log their paths at INFO, and add `Run directory: <path>` to failure diagnostics. |
+| `MTOOLS_PLOT_DIR` | Directory for the failure plots of the time-series checks in [`mtools.testing`](../README.md#assert-a-sampled-signal). Defaults to `mtools-plots/` below pytest's base temporary directory; outside pytest no plot is saved without it. A relative path resolves against the directory the process starts in. |
+| `MTOOLS_NO_PLOTS=1` | Save no failure plots, even with `MTOOLS_PLOT_DIR` set. |
 
 Run directories and uncached builds are otherwise deleted when `simulate` ends. Hydra's output directory is never touched except by `save_solutions`.
 

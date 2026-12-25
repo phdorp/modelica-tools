@@ -1,7 +1,10 @@
 """Pytest base classes and signal assertions for Modelica experiment tests.
 
 Requires the ``testing`` extra (``pip install modelica-tools[testing]``)
-for the ``pytest``/``numpy`` imports used below.
+for the ``pytest``/``numpy`` imports used below. It includes Matplotlib: a failing
+time-series check (:func:`assert_signal`, ``assert_matches_reference()``,
+``assert_matches_repeat()``, :func:`assert_solutions_identical`) saves a plot and
+names it in the message.
 
 Test classes inherit the aliases directly and provide model-specific wiring
 via pytest fixtures; this module contains no model imports::
@@ -84,6 +87,7 @@ from numpy.typing import NDArray
 
 import mtools.internal.testing as _internal
 from mtools import sim_tools
+from mtools.internal.failure_plot import SignalPlot, with_plot
 from mtools.internal.omc import workdir as _workdir
 from mtools.internal.testing import assert_solutions_identical
 
@@ -510,6 +514,11 @@ def assert_signal(
     Raises ``AssertionError`` at the first violating sample in input order,
     or ``ValueError`` for invalid target combinations, shapes, tolerances,
     tolerance levels, or complex values.
+
+    A failure also saves a PNG of the signal, targets, tolerance bands and first
+    violation, and ends the message with ``plot: <path>`` or ``no plot: <reason>``.
+    It goes to ``MTOOLS_PLOT_DIR``, else below pytest's base temporary directory;
+    ``MTOOLS_NO_PLOTS=1`` switches it off.
     """
     if expected is not None and (lower is not None or upper is not None):
         raise ValueError("expected cannot be combined with lower or upper")
@@ -570,7 +579,22 @@ def assert_signal(
             details.append(f"unit={unit}")
         if frame is not None:
             details.append(f"frame={frame}")
-        raise AssertionError(f"{signal!r} failed at " + ", ".join(details))
+        message = f"{signal!r} failed at " + ", ".join(details)
+
+        def plot() -> SignalPlot:
+            return SignalPlot(
+                signal=signal,
+                actual=np.ma.masked_array(samples, masked["actual"]),
+                time=np.ma.masked_array(times, masked["time"]),
+                targets={name: np.ma.masked_array(target, masked[name]) for name, target in targets.items()},
+                first=int(first),
+                atol=atol,
+                rtol=rtol,
+                unit=unit,
+                frame=frame,
+            )
+
+        raise AssertionError(with_plot(message, plot))
 
 
 #: Scalar types expressible as Hydra override primitives.
@@ -718,6 +742,9 @@ class _ReferenceComparisonMixin(Generic[ResultType]):
         With ``interpolate = True`` the candidate is aligned onto the
         reference's time points first (see :attr:`ExperimentBase.interpolate`)
         and ``time`` isn't compared.
+
+        A differing value also saves a plot of the first such signal with its
+        tolerance band, named in the message as for :func:`assert_signal`.
         """
         _internal.assert_solutions_match(
             cast("_internal.Solution", self.results),
@@ -844,7 +871,10 @@ class Repeated(ExperimentBase):
         cls.fetch_repeat(registry, tmp_path_factory)
 
     def assert_matches_repeat(self) -> None:
-        """Assert the repeat run equals the first run in every bit (tolerance: none)."""
+        """Assert the repeat run equals the first run in every bit (tolerance: none).
+
+        A differing value also saves a plot, see :func:`assert_solutions_identical`.
+        """
         assert_solutions_identical(
             self.repeat_results,
             self.results,

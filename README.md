@@ -221,15 +221,15 @@ mtools builds and runs models with OpenModelica's `omc` and caches builds across
 - [how a run works](docs/omc-backend.md#how-a-run-works);
 - [what a result contains](docs/omc-backend.md#results) and [how it is saved](docs/omc-backend.md#saving-results);
 - [the C and Cpp targets](docs/omc-backend.md#targets);
-- [the environment variables](docs/omc-backend.md#environment-variables) (`MTOOLS_WORK_DIR`, `MTOOLS_NO_CACHE`, `MTOOLS_KEEP_RUNS`);
+- [the environment variables](docs/omc-backend.md#environment-variables) (`MTOOLS_WORK_DIR`, `MTOOLS_NO_CACHE`, `MTOOLS_KEEP_RUNS`, `MTOOLS_PLOT_DIR`, `MTOOLS_NO_PLOTS`);
 - [the build cache](docs/omc-backend.md#build-cache);
 - [errors and logging](docs/omc-backend.md#errors-and-logging).
 
 ### Assert a sampled signal
 
-Install the `testing` extra to use `mtools.testing` in your tests. Given a
-simulation result DataFrame, check equality with `expected` or set either or
-both of `lower` and `upper`.
+Install the `testing` extra to use `mtools.testing` in your tests. It includes
+Matplotlib for failure plots. Given a simulation result DataFrame, check
+equality with `expected` or set either or both of `lower` and `upper`.
 
 ```python
 from mtools.testing import assert_signal
@@ -253,6 +253,23 @@ inclusive bound expands outward by its own margin. Choose `tolerance_level`
 from `"exact"`, `"solver-limited"`, or `"source-limited"` to describe the
 basis of the tolerance. A failed assertion reports the first violating sample
 and includes `unit` and `frame` when supplied.
+
+A failed assertion also saves one PNG plot and ends its message with
+`plot: <path>`. The plot shows the signal, its targets, the tolerance bands and
+the first violation. Signals over 10,000 samples are drawn from selected
+samples, which keep the extremes, gaps and the first violation. Plots go to
+`mtools-plots/` below pytest's base temporary directory. Set `MTOOLS_PLOT_DIR`
+to save them elsewhere, for example to upload them from CI. A relative path
+resolves against the directory the process starts in. Outside pytest, plots are
+saved only when `MTOOLS_PLOT_DIR` is set. Set `MTOOLS_NO_PLOTS=1` to switch
+them off. If a plot can't be saved, the assertion still fails and ends with
+`no plot: <reason>`.
+
+The comparisons against a reference model or a repeat run plot their failures
+too. The location and both variables are the same.
+`assert_matches_reference()` shows the first differing signal, the reference,
+its tolerance band and the first violation. Failures that aren't about signal
+values, such as a missing signal or a different length, save no plot.
 
 ### Check that a run is reproducible
 
@@ -288,6 +305,11 @@ To compare any two results yourself, call
 `assert_solutions_identical(actual, reference, context="...")`. Unlike a
 tolerance of zero, it also tells `0.0` from `-0.0` and checks data types and
 column order.
+
+A failed `assert_matches_repeat()` or `assert_solutions_identical()` saves one
+plot of the first differing signal. It shows both results and marks the first
+sample that differs in any bit. There is no tolerance band. Signals that aren't
+numbers, such as text, end with `no plot: <reason>` instead.
 
 ### Breaking changes
 

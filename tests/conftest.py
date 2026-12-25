@@ -29,6 +29,15 @@ def isolate_global_state() -> Iterator[None]:
         logging.getLogger(name).setLevel(level)
 
 
+@pytest.fixture(autouse=True)
+def no_failure_plots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Switch failure plots off: the suite fails comparisons on purpose hundreds of times.
+
+    ``test_failure_plots.py`` switches them back on.
+    """
+    monkeypatch.setenv("MTOOLS_NO_PLOTS", "1")
+
+
 _FMU_TESTS = Path(__file__).parent / "fmu"
 
 
