@@ -239,7 +239,8 @@ sweep bases through direct class methods and `pytester`.
 - Stored or golden reference results. The reference is simulated live.
 - Sweeping candidate and reference parameters independently. The same
   `sweep_params` mapping is applied to both run configs.
-- Generating diff plots or comparison reports.
+- Generating diff plots or comparison reports. Diff plots for failed comparisons
+  were added later: see [ADR 0009](../adr/0009-failure-plots.md).
 
 ## Further Notes
 
