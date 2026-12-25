@@ -14,13 +14,14 @@ registry or a real one. Covered behavior:
 """
 
 import dataclasses
+from collections.abc import Hashable
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
-from hydra_zen import ZenStore
+from hydra_zen import ZenStore, builds
 from omegaconf import II, MISSING, OmegaConf
 from test_testing import FakeRegistry
 
@@ -320,6 +321,40 @@ def case_registry():
     )
     registry.register_experiment(name="case", base_run_config=base, overrides={"settings/parameters": _Case()})
     return registry
+
+
+@dataclasses.dataclass
+class _Built:
+    k: float = 1.0
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["parameters", "field"])
+def test_experiment_parameters_instantiates_built_configs_as_a_job_does(nested):
+    @dataclasses.dataclass
+    class _Holder:
+        part: Any = dataclasses.field(default_factory=builds(_Built, populate_full_signature=True))
+
+    registry = HydraZenRegistry(ZenStore())
+    parameters = _Holder() if nested else builds(_Built, populate_full_signature=True)()
+    registry.register_group_option("settings/parameters", "base", parameters, default=True)
+    base = registry.create_run(
+        model_name="M", model_path=Path("M.mo"), include_experiment_group=True, name="default"
+    )
+    registry.register_experiment(name="built", base_run_config=base, overrides={"settings/parameters": parameters})
+
+    params = testing.experiment_parameters(registry, "built")
+
+    assert (params.part if nested else params) == _Built(k=1.0)
+
+
+def test_experiment_parameters_accepts_the_parts_of_a_result_key(case_registry: HydraZenRegistry) -> None:
+    key: tuple[Hashable, ...] = ("lag", 1.0, 2.0)
+    slots = dict(zip(["body"], key))
+    values = dict(zip(["required", "body.tau"], key[len(slots) :], strict=True))
+
+    params = testing.experiment_parameters(case_registry, "case", slots=slots, values=values)
+
+    assert params.body == _LagBody(tau=2.0)
 
 
 def test_experiment_parameters_composes_a_required_swept_value(case_registry):

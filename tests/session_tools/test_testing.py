@@ -21,7 +21,6 @@ needed. Covered behavior:
   name from its composed config, then compares the two result structures.
 """
 
-import contextlib
 import dataclasses
 import typing
 from itertools import product as _product

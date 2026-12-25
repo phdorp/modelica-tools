@@ -1297,8 +1297,8 @@ def experiment_parameters(
     name: str,
     *,
     run_config: RunConfig | str | None = None,
-    slots: Mapping[str, str] | None = None,
-    values: Mapping[str, SweepValue] | None = None,
+    slots: Mapping[str, Hashable] | None = None,
+    values: Mapping[str, SweepValue] | Mapping[str, Hashable] | None = None,
     prefix: str = "settings.parameters",
 ) -> Any:
     """Return the parameters experiment ``name`` runs with, as the dataclass they were declared with.
@@ -1335,7 +1335,8 @@ def experiment_parameters(
             class's ``sweep_param_prefix``.
 
     Returns:
-        The ``settings.parameters`` node converted with ``OmegaConf.to_object``.
+        The ``settings.parameters`` node instantiated as a run instantiates it:
+        dataclasses as their instances, ``_target_`` nodes as their targets.
 
     Raises:
         KeyError: If no experiment is registered under ``name``, or

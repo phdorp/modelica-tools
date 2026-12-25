@@ -17,6 +17,7 @@ from collections.abc import Callable, Collection, Hashable, Mapping, Sequence
 from itertools import product
 from typing import TYPE_CHECKING, TypeAlias, cast
 
+import hydra_zen
 import numpy as np
 import pandas as pd
 import pytest
@@ -155,13 +156,14 @@ def compose_parameters(
     registry: Registry,
     experiment_name: str,
     run_config: RunConfig | str | None,
-    slots: Mapping[str, str],
-    values: Mapping[str, SweepValue],
+    slots: Mapping[str, Hashable],
+    values: Mapping[str, SweepValue] | Mapping[str, Hashable],
     prefix: str,
 ) -> object:
     """Compose and cache the parameters behind :func:`mtools.testing.experiment_parameters`."""
-    choices = slot_overrides(sorted(slots.items()))
-    thawed = {param: _thaw(value) for param, value in values.items()}
+    # A result key types its parts as ``Hashable``; they are option names and sweep values.
+    choices = slot_overrides(sorted(cast("Mapping[str, str]", slots).items()))
+    thawed = {param: _thaw(cast("SweepValue", value)) for param, value in values.items()}
     # Serialized values tell ``1``, ``1.0`` and ``True`` apart, which compare equal.
     # Their order is kept: where paths overlap, the later override wins.
     serialized = tuple((param, _to_hydra_value(value)) for param, value in thawed.items())
@@ -169,7 +171,8 @@ def compose_parameters(
     if key not in _composed_parameters:
         overrides = choices + value_overrides(registry, experiment_name, thawed, prefix, run_config)
         config = registry.compose_experiment(experiment_name, run_config=run_config, overrides=overrides or None)
-        _composed_parameters[key] = OmegaConf.to_object(config.settings.parameters)
+        # Instantiated as a job's config is, so ``_target_`` nodes become their targets.
+        _composed_parameters[key] = hydra_zen.instantiate(config.settings.parameters, _convert_="object")
     return _composed_parameters[key]
 
 
