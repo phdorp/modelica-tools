@@ -323,6 +323,55 @@ def _rounding(times: np.ndarray) -> float:
     return 16 * np.spacing(max(abs(times[0]), abs(times[-1])))
 
 
+def _widened(times: np.ndarray, slack: float | None, name: str) -> float:
+    """Return the slack ``name`` in effect: rounding for ``None``, nothing for ``0``.
+
+    Raises:
+        ValueError: If ``slack`` is negative or ``NaN``.
+    """
+    if slack is None:
+        return _rounding(times)
+    if not slack >= 0:
+        raise ValueError(f"{name} must not be negative, got {slack}")
+    return slack + _rounding(times) if slack > 0 else slack
+
+
+def snap_to_following(times: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """Move targets a rounding error before a time of ``times`` onto it.
+
+    Such a target then sees the value after an event at that time. A target
+    stays where it is if that would reach the next larger target, which is
+    a row of its own.
+
+    Args:
+        times: Non-empty non-decreasing times.
+        targets: Times within the span of ``times``.
+    """
+    following = times[np.minimum(np.searchsorted(times, targets), times.size - 1)]
+    ordered = np.unique(targets)
+    higher = np.append(ordered, np.inf)[np.searchsorted(ordered, targets, side="right")]
+    return np.where((following - targets <= _rounding(times)) & (following < higher), following, targets)
+
+
+def _align_events(times: np.ndarray, events: np.ndarray, slack: float) -> np.ndarray:
+    """Move each event of ``times`` within ``slack`` of one of ``events`` onto it.
+
+    Rows between the two event times move along, so ``times`` stays
+    non-decreasing and each row keeps its side of the jump.
+    """
+    moved = times.copy()
+    if not events.size:
+        return moved
+    for time in np.unique(times[1:][np.diff(times) == 0]):
+        event = events[np.argmin(np.abs(events - time))]
+        if abs(event - time) <= slack:
+            first, end = np.searchsorted(times, time), np.searchsorted(times, time, side="right")
+            moved[:first] = np.minimum(moved[:first], event)
+            moved[first:end] = event
+            moved[end:] = np.maximum(moved[end:], event)
+    return moved
+
+
 def clamp_to_span(
     times: np.ndarray, targets: np.ndarray, slack: float | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -348,19 +397,17 @@ def clamp_to_span(
         ValueError: If ``slack`` is negative or ``NaN``.
     """
     low, high = times[0], times[-1]
-    rounding = _rounding(times)
-    if slack is None:
-        slack = rounding
-    elif not slack >= 0:
-        raise ValueError(f"time_slack must not be negative, got {slack}")
-    elif slack > 0:
-        slack += rounding
+    slack = _widened(times, slack, "time_slack")
     inside = (targets >= low - slack) & (targets <= high + slack)
     return np.clip(targets, low, high), targets[~inside]
 
 
 def align(
-    actual: pd.DataFrame, reference: pd.DataFrame, context: str, time_slack: float | None = None
+    actual: pd.DataFrame,
+    reference: pd.DataFrame,
+    context: str,
+    time_slack: float | None = None,
+    event_slack: float | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return the candidate on the reference's time points and the deduplicated reference.
 
@@ -370,11 +417,18 @@ def align(
     one. Real columns are interpolated linearly; all other columns take the
     last value at or before each reference time.
 
+    A time that repeats is an event. A candidate event within ``event_slack``
+    of a reference event counts as at the reference's time; ``None`` forgives
+    rounding only (see :func:`_widened`). A reference time a rounding error
+    before a candidate time counts as that time (see :func:`snap_to_following`).
+
     Raises:
         AssertionError: If either table is empty, the candidate's times
             decrease, or a reference time (``NaN`` included) lies outside the
             candidate's span by more than ``time_slack`` (see :func:`clamp_to_span`).
+        ValueError: If ``time_slack`` or ``event_slack`` is negative or ``NaN``.
     """
+    events = reference["time"][reference["time"].duplicated()].to_numpy(dtype=float)
     reference = reference.drop_duplicates("time", keep="last")
     for side, frame in (("candidate", actual), ("reference", reference)):
         if frame.empty:
@@ -383,6 +437,7 @@ def align(
     targets = reference["time"].to_numpy(dtype=float)
     if not np.all(np.diff(times) >= 0):
         raise AssertionError(f"{context}: candidate times decrease; can't interpolate")
+    times = _align_events(times, events, _widened(times, event_slack, "event_slack"))
     low, high = times[0], times[-1]
     targets, outside = clamp_to_span(times, targets, time_slack)
     if outside.size:
@@ -390,10 +445,7 @@ def align(
             f"{context}: reference time {float(outside[0])!r} lies outside the candidate's "
             f"time span [{float(low)!r}, {float(high)!r}]; time_slack sets how far outside still counts"
         )
-    # A reference time a rounding error before a candidate's time counts as that time,
-    # so an event found that much later still compares the value after it.
-    following = times[np.minimum(np.searchsorted(times, targets), times.size - 1)]
-    targets = np.where(following - targets <= _rounding(times), following, targets)
+    targets = snap_to_following(times, targets)
     index = np.searchsorted(times, targets, side="right") - 1
     aligned = {}
     for column in actual.columns:
@@ -457,6 +509,7 @@ def assert_solutions_match(
     rtol: float = 0.0,
     interpolate: bool = False,
     time_slack: float | None = None,
+    event_slack: float | None = None,
 ) -> None:
     """Recursively assert that candidate solutions match reference solutions.
 
@@ -484,6 +537,9 @@ def assert_solutions_match(
         time_slack: With ``interpolate``, how far outside the candidate's span
             a reference time still counts as its end (see
             :func:`clamp_to_span`).
+        event_slack: With ``interpolate``, how far apart an event of the
+            candidate and of the reference may be and count as one (see
+            :func:`align`).
 
     Raises:
         AssertionError: If the structures, signal sets, lengths, or values
@@ -493,7 +549,7 @@ def assert_solutions_match(
 
     def compare_tables(actual: pd.DataFrame, reference: pd.DataFrame, context: str) -> None:
         if interpolate:
-            actual, reference = align(actual, reference, context, time_slack)
+            actual, reference = align(actual, reference, context, time_slack, event_slack)
         elif len(actual) != len(reference):
             raise AssertionError(
                 f"{context}: solution length differs ({len(actual)} != {len(reference)}); "

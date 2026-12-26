@@ -210,7 +210,7 @@ The same experiments and test classes run against an FMU through FMPy; install t
 - `create_run(..., fmu=FmuExport())` exports a Modelica model as an FMU and runs it; exports are cached.
 - `create_fmu_run(fmu_path=..., name_map={...})` runs an FMU you supply, translating names between the experiment and the FMU.
 - Each run is isolated in a child process, so a crashing FMU raises `SimulationError`; `settings.timeout` stops a hung one.
-- The class variables `rtol`, `interpolate` and `time_slack` on the reference test classes compare results on different time grids.
+- The class variables `rtol`, `interpolate`, `time_slack` and `event_slack` on the reference test classes compare results on different time grids.
 
 See [FMU runs](docs/fmu-runs.md) for settings, caching and known limits.
 

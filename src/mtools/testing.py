@@ -676,7 +676,8 @@ class ExperimentBase(ABC):
     #: time points (linearly for float columns, last value at or before the
     #: time for Integer and Boolean columns), and ``time`` isn't compared.
     #: Where a time repeats at an event, the reference's last row is compared
-    #: and the candidate keeps both, so a jump stays a step.
+    #: and the candidate keeps both, so a jump stays a step. A reference time
+    #: a rounding error before a candidate time counts as that time.
     #: Reference times must lie within the candidate's time span, up to
     #: :attr:`time_slack`.
     interpolate: ClassVar[bool] = False
@@ -684,6 +685,11 @@ class ExperimentBase(ABC):
     #: seconds, a reference time still counts as its end. ``None`` (default)
     #: forgives rounding only.
     time_slack: ClassVar[float | None] = None
+    #: With :attr:`interpolate`, how far apart, in seconds, an event of the
+    #: candidate and of the reference may be and count as the same time. An
+    #: event is a time that repeats, so a result without repeated rows (FMU
+    #: Co-Simulation) has none. ``None`` (default) forgives rounding only.
+    event_slack: ClassVar[float | None] = None
 
     #: Name of the fixture that populates ``results`` (private, set by each base).
     _results_fixture: ClassVar[str]
@@ -711,6 +717,7 @@ class _ReferenceComparisonMixin(Generic[ResultType]):
     interpolate: ClassVar[bool]
     #: How far outside the candidate's span a reference time may lie.
     time_slack: ClassVar[float | None]
+    event_slack: ClassVar[float | None]
     results: ResultType
     reference_results: ResultType
 
@@ -747,6 +754,7 @@ class _ReferenceComparisonMixin(Generic[ResultType]):
             rtol=self.rtol,
             interpolate=self.interpolate,
             time_slack=self.time_slack,
+            event_slack=self.event_slack,
             context=self._comparison_context(),
         )
 
@@ -1185,7 +1193,9 @@ def signal_values(
             that were sampled on different grids. Only floating-point signals
             can be resampled. At an event, where ``results`` repeats a time
             point, the last row (the value after the event) is used, so
-            resample both runs of a comparison onto the same ``time``.
+            resample both runs of a comparison onto the same ``time``. A point
+            a rounding error before a time of ``results`` counts as that time,
+            as in the reference comparison.
         time_slack: How far outside the result's span, in seconds, a point of
             ``time`` still counts as its end; ``None`` forgives rounding only.
             Unused without ``time``.
@@ -1217,7 +1227,7 @@ def signal_values(
             f"cannot resample {name!r}: time {float(outside[0])!r} lies outside the result's "
             f"time span [{float(times[0])!r}, {float(times[-1])!r}]; time_slack sets how far outside still counts"
         )
-    return np.interp(targets, times, values)
+    return np.interp(_internal.snap_to_following(times, targets), times, values)
 
 
 def vector_values(
@@ -1348,5 +1358,7 @@ def experiment_parameters(
             not exist or a value has the wrong type.
         omegaconf.errors.MissingMandatoryValue: If a required parameter is
             left unset.
+        hydra.errors.InstantiationException: If a ``_target_`` node's target
+            fails.
     """
     return _internal.compose_parameters(registry, name, run_config, slots or {}, values or {}, prefix)

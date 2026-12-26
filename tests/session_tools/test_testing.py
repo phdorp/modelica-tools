@@ -1075,6 +1075,59 @@ def test_interpolate_takes_the_value_after_an_event_a_rounding_error_early():
     T().assert_matches_reference()
 
 
+def _rows(times: list[float], values: list[float]) -> pd.DataFrame:
+    """Return a result of a Real and an Integer signal that jump together."""
+    return pd.DataFrame({"time": times, "y": np.array(values, float), "n": values})
+
+
+def _compare_events(candidate: pd.DataFrame, reference: pd.DataFrame, slack: float | None) -> None:
+    class T(testing.ExperimentReference):
+        name = "x"
+        interpolate = True
+        event_slack = slack
+        results = candidate
+        reference_results = reference
+
+    T().assert_matches_reference()
+
+
+_STEP = _rows([0.0, 2.0, 2.0, 3.0], [0, 0, 10, 10])
+
+
+@pytest.mark.parametrize("shift", [1e-10, -1e-10])
+@pytest.mark.parametrize("slack, passes", [(None, False), (0.0, False), (1e-11, False), (1e-9, True)])
+def test_interpolate_accepts_a_late_event_within_the_event_slack(shift, slack, passes):
+    candidate = _rows([0.0, 2.0 + shift, 2.0 + shift, 3.0], [0, 0, 10, 10])
+    # An early candidate event already shows the value after it at the reference's event.
+    passes = passes or shift < 0
+    with contextlib.nullcontext() if passes else pytest.raises(AssertionError, match="differs"):
+        _compare_events(candidate, _STEP, slack)
+
+
+def test_event_slack_covers_output_rows_between_the_two_event_times():
+    late = _rows([0.0, 2.0, 2.0 + 1e-10, 2.0 + 1e-10, 3.0], [0, 0, 0, 10, 10])
+    _compare_events(late, _rows([0.0, 2.0 - 1e-10, 2.0 - 1e-10, 2.0, 3.0], [0, 0, 10, 10, 10]), 1e-9)
+    early = _rows([0.0, 2.0 - 1e-10, 2.0 - 1e-10, 3.0], [0, 0, 10, 10])
+    _compare_events(early, _rows([0.0, 2.0 - 5e-11, 2.0, 2.0, 3.0], [0, 0, 0, 10, 10]), 1e-9)
+
+
+@pytest.mark.parametrize("slack", [-1.0, np.nan])
+def test_event_slack_must_not_be_negative(slack):
+    with pytest.raises(ValueError, match="event_slack must not be negative"):
+        _compare_events(_STEP, _STEP, slack)
+
+
+def test_interpolate_keeps_an_output_row_a_rounding_error_before_the_event():
+    reference = _rows([0.0, 0.3, 3 * 0.1, 1.0], [0, 0, 10, 10])
+    _compare_events(_rows([0.0, 3 * 0.1, 3 * 0.1, 1.0], [0, 0, 10, 10]), reference, None)
+
+
+def test_signal_values_and_the_comparison_agree_just_before_an_event():
+    before = np.nextafter(2.0, 0.0)
+    np.testing.assert_array_equal(testing.signal_values(_STEP, "y", time=before), [10.0])
+    np.testing.assert_array_equal(testing.signal_values(_STEP, "y", time=[0.3, before]), [0.0, 10.0])
+
+
 def test_interpolate_is_linear_for_real_and_last_value_for_integer_and_boolean():
     class T(testing.ExperimentReference):
         name = "x"
