@@ -5,7 +5,7 @@ import pytest
 from kinematic_vehicle.kinematic_vehicle import registry as kinematic_registry
 
 from mtools.testing import (Experiment, Experiments, ExperimentSweep, Repeated,
-                            SweepValue)
+                            SweepValue, experiment_parameters)
 
 
 @pytest.fixture(scope="module")
@@ -183,6 +183,13 @@ class TestSteeringLagParameterSweep(ExperimentSweep):
     name = "turn_left"
     sweep_slots: ClassVar[dict[str, list[str]]] = {"vehicle": ["steering_lag"]}
     sweep_params: ClassVar[dict[str, list[SweepValue]]] = {"vehicle.tau": [0.5, 2.0]}
+
+    def test_parameters_of_a_case_follow_from_its_result_key(self, registry):
+        key = ("steering_lag", 2.0)
+        slots = dict(zip(self.sweep_slots, key))
+        values = dict(zip(self.sweep_params, key[len(slots):], strict=True))
+        params = experiment_parameters(registry, self.name, slots=slots, values=values)
+        assert params.vehicle.tau == 2.0
 
     def test_longer_lag_turns_more_slowly(self):
         fast = self.results[("steering_lag", 0.5)]["vehicle.theta"].iloc[-1]

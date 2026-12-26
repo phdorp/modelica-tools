@@ -1051,6 +1051,83 @@ def test_interpolate_keeps_the_last_row_of_a_repeated_time():
     T().assert_matches_reference()
 
 
+def test_interpolate_holds_the_value_before_an_event():
+    class T(testing.ExperimentReference):
+        name = "x"
+        interpolate = True
+        results = pd.DataFrame({"time": [0.0, 1.0, 2.0, 2.0, 3.0], "y": [0.0, 0.0, 0.0, 10.0, 10.0]})
+        reference_results = pd.DataFrame({"time": [0.0, 1.5, 2.0, 3.0], "y": [0.0, 0.0, 10.0, 10.0]})
+
+    T().assert_matches_reference()
+
+
+def test_interpolate_takes_the_value_after_an_event_a_rounding_error_early():
+    class T(testing.ExperimentReference):
+        name = "x"
+        interpolate = True
+        results = pd.DataFrame(
+            {"time": [0.0, 2.0, 2.0, 3.0], "y": [0.0, 0.0, 10.0, 10.0], "n": [0, 0, 1, 1]}
+        )
+        reference_results = pd.DataFrame(
+            {"time": [np.nextafter(2.0, 0.0)], "y": [10.0], "n": [1]}
+        )
+
+    T().assert_matches_reference()
+
+
+def _rows(times: list[float], values: list[float]) -> pd.DataFrame:
+    """Return a result of a Real and an Integer signal that jump together."""
+    return pd.DataFrame({"time": times, "y": np.array(values, float), "n": values})
+
+
+def _compare_events(candidate: pd.DataFrame, reference: pd.DataFrame, slack: float | None) -> None:
+    class T(testing.ExperimentReference):
+        name = "x"
+        interpolate = True
+        event_slack = slack
+        results = candidate
+        reference_results = reference
+
+    T().assert_matches_reference()
+
+
+_STEP = _rows([0.0, 2.0, 2.0, 3.0], [0, 0, 10, 10])
+
+
+@pytest.mark.parametrize("shift", [1e-10, -1e-10])
+@pytest.mark.parametrize("slack, passes", [(None, False), (0.0, False), (1e-11, False), (1e-9, True)])
+def test_interpolate_accepts_a_late_event_within_the_event_slack(shift, slack, passes):
+    candidate = _rows([0.0, 2.0 + shift, 2.0 + shift, 3.0], [0, 0, 10, 10])
+    # An early candidate event already shows the value after it at the reference's event.
+    passes = passes or shift < 0
+    with contextlib.nullcontext() if passes else pytest.raises(AssertionError, match="differs"):
+        _compare_events(candidate, _STEP, slack)
+
+
+def test_event_slack_covers_output_rows_between_the_two_event_times():
+    late = _rows([0.0, 2.0, 2.0 + 1e-10, 2.0 + 1e-10, 3.0], [0, 0, 0, 10, 10])
+    _compare_events(late, _rows([0.0, 2.0 - 1e-10, 2.0 - 1e-10, 2.0, 3.0], [0, 0, 10, 10, 10]), 1e-9)
+    early = _rows([0.0, 2.0 - 1e-10, 2.0 - 1e-10, 3.0], [0, 0, 10, 10])
+    _compare_events(early, _rows([0.0, 2.0 - 5e-11, 2.0, 2.0, 3.0], [0, 0, 0, 10, 10]), 1e-9)
+
+
+@pytest.mark.parametrize("slack", [-1.0, np.nan])
+def test_event_slack_must_not_be_negative(slack):
+    with pytest.raises(ValueError, match="event_slack must not be negative"):
+        _compare_events(_STEP, _STEP, slack)
+
+
+def test_interpolate_keeps_an_output_row_a_rounding_error_before_the_event():
+    reference = _rows([0.0, 0.3, 3 * 0.1, 1.0], [0, 0, 10, 10])
+    _compare_events(_rows([0.0, 3 * 0.1, 3 * 0.1, 1.0], [0, 0, 10, 10]), reference, None)
+
+
+def test_signal_values_and_the_comparison_agree_just_before_an_event():
+    before = np.nextafter(2.0, 0.0)
+    np.testing.assert_array_equal(testing.signal_values(_STEP, "y", time=before), [10.0])
+    np.testing.assert_array_equal(testing.signal_values(_STEP, "y", time=[0.3, before]), [0.0, 10.0])
+
+
 def test_interpolate_is_linear_for_real_and_last_value_for_integer_and_boolean():
     class T(testing.ExperimentReference):
         name = "x"
@@ -1065,6 +1142,29 @@ def test_interpolate_is_linear_for_real_and_last_value_for_integer_and_boolean()
     T().assert_matches_reference()
 
 
+def test_interpolate_accepts_end_times_apart_by_rounding():
+    class T(testing.ExperimentReference):
+        name = "x"
+        interpolate = True
+        results = pd.DataFrame({"time": [0.0, 0.3], "y": [0.0, 1.0]})
+        reference_results = pd.DataFrame({"time": [0.0, 3 * 0.1], "y": [0.0, 1.0]})
+
+    T().assert_matches_reference()
+
+
+@pytest.mark.parametrize("slack, passes", [(None, False), (0.1, True)])
+def test_interpolate_accepts_times_within_the_time_slack(slack, passes):
+    class T(testing.ExperimentReference):
+        name = "x"
+        interpolate = True
+        time_slack = slack
+        results = pd.DataFrame({"time": [0.0, 1.0], "y": [0.0, 1.0]})
+        reference_results = pd.DataFrame({"time": [0.0, 1.05], "y": [0.0, 1.0]})
+
+    with contextlib.nullcontext() if passes else pytest.raises(AssertionError, match="outside"):
+        T().assert_matches_reference()
+
+
 def test_interpolate_rejects_reference_times_outside_the_candidate_span():
     class T(testing.ExperimentReference):
         name = "x"
@@ -1073,13 +1173,13 @@ def test_interpolate_rejects_reference_times_outside_the_candidate_span():
         reference_results = pd.DataFrame({"time": [0.0, 2.0], "y": [0.0, 1.0]})
 
     with pytest.raises(
-        AssertionError, match=r"reference time 2 lies outside the candidate's time span \[0, 1\]"
+        AssertionError, match=r"reference time 2\.0 lies outside the candidate's time span \[0\.0, 1\.0\].*time_slack"
     ):
         T().assert_matches_reference()
 
 
 @pytest.mark.parametrize(
-    "reference_times, outside", [([0.0, float("nan")], "nan"), ([-1.0, 0.0], "-1")], ids=["nan", "before"]
+    "reference_times, outside", [([0.0, float("nan")], "nan"), ([-1.0, 0.0], "-1.0")], ids=["nan", "before"]
 )
 def test_interpolate_rejects_every_reference_time_outside_the_span(reference_times, outside):
     class T(testing.ExperimentReference):
@@ -1099,7 +1199,7 @@ def test_interpolate_rejects_unsorted_candidate_times():
         results = pd.DataFrame({"time": [0.0, 1.0, 0.5], "y": [0.0, 1.0, 0.5]})
         reference_results = pd.DataFrame({"time": [0.0, 1.0], "y": [0.0, 1.0]})
 
-    with pytest.raises(AssertionError, match="candidate times aren't increasing"):
+    with pytest.raises(AssertionError, match="candidate times decrease"):
         T().assert_matches_reference()
 
 

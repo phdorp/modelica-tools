@@ -1,4 +1,4 @@
-"""Pytest base classes and signal assertions for Modelica experiment tests.
+"""Pytest base classes, signal assertions and test helpers for Modelica experiment tests.
 
 Requires the ``testing`` extra (``pip install modelica-tools[testing]``)
 for the ``pytest``/``numpy`` imports used below.
@@ -64,6 +64,14 @@ distinct::
         sweep_params = {"phi": [0.1, 0.2]}
 
     # results keys: ("pn", 0.1), ("pn", 0.2), ("pp", 0.1), ("pp", 0.2)
+
+Helpers shared by test definitions, so a test states its scenario and
+acceptance condition and not the mechanics: :func:`signal_values` and
+:func:`vector_values` read a signal of a result table, optionally resampled
+onto another time grid; :func:`experiment_parameters` returns the parameters
+an experiment runs with, from its run config and, for one sweep case, the
+chosen slot options and swept values; :func:`replace_parameters` derives a
+variant of them by parameter path.
 """
 
 from __future__ import annotations
@@ -80,7 +88,7 @@ from typing import (TYPE_CHECKING, Any, ClassVar, Generic, Literal, Protocol,
 import numpy as np
 import pandas as pd
 import pytest
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 import mtools.internal.testing as _internal
 from mtools import sim_tools
@@ -109,6 +117,10 @@ __all__ = [
     "SweepValue",
     "assert_signal",
     "assert_solutions_identical",
+    "experiment_parameters",
+    "replace_parameters",
+    "signal_values",
+    "vector_values",
 ]
 
 _SignalSamples: TypeAlias = (
@@ -591,6 +603,7 @@ SweepValue: TypeAlias = (
     SweepScalar | DataclassInstance | list["SweepValue"] | tuple["SweepValue", ...] | dict[str, "SweepValue"]
 )
 
+ParamsType = TypeVar("ParamsType", bound=DataclassInstance)
 NameType = TypeVar("NameType", bound="str | list[str]")
 ResultType = TypeVar("ResultType")
 SweepResultType = TypeVar("SweepResultType")
@@ -659,12 +672,24 @@ class ExperimentBase(ABC):
     rtol: ClassVar[float] = 0.0
     #: Compare reference tests on the reference's time points (default
     #: ``False``: same row count, every column including ``time`` row by
-    #: row). When ``True``, the last row of each repeated time is kept on
-    #: both sides, the candidate is interpolated onto the reference's time
-    #: points (linearly for float columns, last value at or before the time
-    #: for Integer and Boolean columns), and ``time`` isn't compared.
-    #: Reference times must lie within the candidate's time span.
+    #: row). When ``True``, the candidate is interpolated onto the reference's
+    #: time points (linearly for float columns, last value at or before the
+    #: time for Integer and Boolean columns), and ``time`` isn't compared.
+    #: Where a time repeats at an event, the reference's last row is compared
+    #: and the candidate keeps both, so a jump stays a step. A reference time
+    #: a rounding error before a candidate time counts as that time.
+    #: Reference times must lie within the candidate's time span, up to
+    #: :attr:`time_slack`.
     interpolate: ClassVar[bool] = False
+    #: With :attr:`interpolate`, how far outside the candidate's time span, in
+    #: seconds, a reference time still counts as its end. ``None`` (default)
+    #: forgives rounding only.
+    time_slack: ClassVar[float | None] = None
+    #: With :attr:`interpolate`, how far apart, in seconds, an event of the
+    #: candidate and of the reference may be and count as the same time. An
+    #: event is a time that repeats, so a result without repeated rows (FMU
+    #: Co-Simulation) has none. ``None`` (default) forgives rounding only.
+    event_slack: ClassVar[float | None] = None
 
     #: Name of the fixture that populates ``results`` (private, set by each base).
     _results_fixture: ClassVar[str]
@@ -690,6 +715,9 @@ class _ReferenceComparisonMixin(Generic[ResultType]):
     rtol: ClassVar[float]
     #: Align the candidate onto the reference's time points first.
     interpolate: ClassVar[bool]
+    #: How far outside the candidate's span a reference time may lie.
+    time_slack: ClassVar[float | None]
+    event_slack: ClassVar[float | None]
     results: ResultType
     reference_results: ResultType
 
@@ -725,6 +753,8 @@ class _ReferenceComparisonMixin(Generic[ResultType]):
             atol=self.eps,
             rtol=self.rtol,
             interpolate=self.interpolate,
+            time_slack=self.time_slack,
+            event_slack=self.event_slack,
             context=self._comparison_context(),
         )
 
@@ -1144,3 +1174,191 @@ ExperimentSweepReference = ExperimentSweepReferenceT[str, dict[tuple[Hashable, .
 ExperimentSweepsReference = ExperimentSweepReferenceT[
     list[str], dict[str, dict[tuple[Hashable, ...], pd.DataFrame]]
 ]
+
+
+def signal_values(
+    results: pd.DataFrame,
+    name: str,
+    *,
+    time: ArrayLike | None = None,
+    time_slack: float | None = None,
+) -> np.ndarray:
+    """Return the signal ``name`` of a result table as an array.
+
+    Args:
+        results: Result table with a ``time`` column.
+        name: Column name of the signal.
+        time: Optional time points to resample the signal onto, by linear
+            interpolation over ``results["time"]``; use it to compare runs
+            that were sampled on different grids. Only floating-point signals
+            can be resampled. At an event, where ``results`` repeats a time
+            point, the last row (the value after the event) is used, so
+            resample both runs of a comparison onto the same ``time``. A point
+            a rounding error before a time of ``results`` counts as that time,
+            as in the reference comparison.
+        time_slack: How far outside the result's span, in seconds, a point of
+            ``time`` still counts as its end; ``None`` forgives rounding only.
+            Unused without ``time``.
+
+    Returns:
+        The signal's values, one per row of ``results`` or per entry of
+        ``time`` (a scalar ``time`` gives one entry).
+
+    Raises:
+        KeyError: If ``results`` has no column ``name``.
+        TypeError: If ``time`` is given and the signal is not floating-point.
+        ValueError: If ``time`` is given and has a point outside the time span
+            of ``results`` by more than ``time_slack``, ``time_slack`` is
+            negative, or the times of ``results`` are empty or decrease.
+    """
+    values = results[name].to_numpy()
+    if time is None:
+        return values
+    if not pd.api.types.is_float_dtype(values):
+        raise TypeError(f"cannot resample {name!r}: {values.dtype} values are not floating-point")
+    # Both rows of an event stay, so it remains a step; np.interp takes the later one at its time.
+    times = results["time"].to_numpy(dtype=float)
+    if not times.size or not np.all(np.diff(times) >= 0):
+        raise ValueError(f"cannot resample {name!r}: result times are empty or decrease")
+    targets = np.atleast_1d(np.asarray(time, dtype=float))
+    targets, outside = _internal.clamp_to_span(times, targets, time_slack)
+    if outside.size:
+        raise ValueError(
+            f"cannot resample {name!r}: time {float(outside[0])!r} lies outside the result's "
+            f"time span [{float(times[0])!r}, {float(times[-1])!r}]; time_slack sets how far outside still counts"
+        )
+    return np.interp(_internal.snap_to_following(times, targets), times, values)
+
+
+def vector_values(
+    results: pd.DataFrame,
+    name: str,
+    size: int,
+    *,
+    time: ArrayLike | None = None,
+    time_slack: float | None = None,
+) -> np.ndarray:
+    """Return the vector signal ``name`` of a result table as an ``(n, size)`` array.
+
+    A Modelica vector ``name`` is stored as the columns ``name[1]`` to
+    ``name[size]``; column ``k`` of the result holds ``name[k + 1]``.
+
+    Args:
+        results: Result table with a ``time`` column.
+        name: Name of the vector signal, without index.
+        size: Number of components to read.
+        time: Optional time points to resample onto (see :func:`signal_values`).
+        time_slack: As in :func:`signal_values`.
+
+    Returns:
+        One row per row of ``results`` or per entry of ``time``.
+
+    Raises:
+        KeyError: If a component column is missing.
+        TypeError: If ``time`` is given and a component is not floating-point.
+        ValueError: If ``time`` cannot be resampled onto (see :func:`signal_values`).
+    """
+    return np.stack(
+        [signal_values(results, f"{name}[{i}]", time=time, time_slack=time_slack) for i in range(1, size + 1)],
+        axis=1,
+    )
+
+
+def replace_parameters(params: ParamsType, values: Mapping[str, Any]) -> ParamsType:
+    """Return a copy of a dataclass parameter tree with fields replaced by parameter path.
+
+    Each key of ``values`` is a dotted path through nested dataclasses, as in
+    ``sweep_params`` (``"vehicle.thrust.p"``); its value replaces that field.
+    Every field not named keeps its value, and ``params`` is left unchanged.
+    The copy is shallow: nested objects on no replaced path are shared with
+    ``params``, so do not mutate them.
+
+    Nothing is recomputed, so a parameter interpolated from a replaced one keeps
+    its old value; for the parameters of a sweep case use
+    :func:`experiment_parameters`.
+
+    Args:
+        params: Dataclass instance at the root of the parameter tree.
+        values: Mapping of dotted parameter path to its new value.
+
+    Returns:
+        The new parameter tree, built with ``dataclasses.replace``.
+
+    Raises:
+        TypeError: If a path names a field the dataclass does not have.
+        AttributeError: If an intermediate path element does not exist.
+    """
+    for path, value in values.items():
+        params = _replace_parameter(params, path.split("."), value)
+    return params
+
+
+def _replace_parameter(params: Any, path: Sequence[str], value: Any) -> Any:
+    """Replace the field at ``path`` (split into its elements) below ``params``."""
+    head, *tail = path
+    if tail:
+        value = _replace_parameter(getattr(params, head), tail, value)
+    return dataclasses.replace(params, **{head: value})
+
+
+def experiment_parameters(
+    registry: Registry,
+    name: str,
+    *,
+    run_config: RunConfig | str | None = None,
+    slots: Mapping[str, Hashable] | None = None,
+    values: Mapping[str, SweepValue] | Mapping[str, Hashable] | None = None,
+    prefix: str = "settings.parameters",
+) -> Any:
+    """Return the parameters experiment ``name`` runs with, as the dataclass they were declared with.
+
+    The parameters are read from the composed run config
+    (``registry.compose_experiment(name).settings.parameters``), so a test's
+    expectation follows the run config rather than a module-level default.
+    Each combination of arguments is composed once per process. Every call
+    returns its own deep copy, so changing it affects no other caller.
+
+    ``slots`` and ``values`` are composed as the overrides of a sweep job, so
+    slot-option parameters, required parameters and interpolations come out as
+    the job has them. The parameters of the sweep case with result key
+    ``key`` are::
+
+        slots = dict(zip(cls.sweep_slots, key))
+        values = dict(zip(cls.sweep_params, key[len(slots):], strict=True))
+        experiment_parameters(registry, cls.name, slots=slots, values=values)
+
+    Args:
+        registry: Registry the experiment is registered in. It is part of the
+            cache key, so it must be hashable.
+        name: Experiment name.
+        run_config: Run config to compose with, such as the
+            ``reference_run_config`` of a reference test; defaults to the run
+            config the experiment was registered with.
+        slots: Slot group name to option name, each composed as
+            ``build/slot/<name>=<option>``.
+        values: Parameter path to one value, in any form ``sweep_params``
+            accepts or a result key holds. They apply in the given order, and
+            positional values map onto fields as in the sweep.
+        prefix: Package the paths of ``values`` are relative to, as the test
+            class's ``sweep_param_prefix``.
+
+    Returns:
+        The ``settings.parameters`` node instantiated as a run instantiates it:
+        dataclasses as their instances, ``_target_`` nodes as their targets.
+
+    Raises:
+        KeyError: If no experiment is registered under ``name``, or
+            ``run_config`` names an unknown run config.
+        ValueError: If ``run_config`` is not bound to the experiment, a
+            positional value has the wrong number of fields, or a dict key
+            is not an identifier.
+        TypeError: If a value cannot be written as a Hydra override, or a
+            ``_target_`` node's target cannot be deep-copied.
+        hydra.errors.ConfigCompositionException: If a slot, option or path does
+            not exist or a value has the wrong type.
+        omegaconf.errors.MissingMandatoryValue: If a required parameter is
+            left unset.
+        hydra.errors.InstantiationException: If a ``_target_`` node's target
+            fails.
+    """
+    return _internal.compose_parameters(registry, name, run_config, slots or {}, values or {}, prefix)

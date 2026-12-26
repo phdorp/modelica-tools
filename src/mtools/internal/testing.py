@@ -10,13 +10,15 @@ entry points (experiment base classes, aliases, sweep types) live in
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
 import re
-from collections.abc import Callable, Collection, Hashable, Mapping
+from collections.abc import Callable, Collection, Hashable, Mapping, Sequence
 from itertools import product
 from typing import TYPE_CHECKING, TypeAlias, cast
 
+import hydra_zen
 import numpy as np
 import pandas as pd
 import pytest
@@ -76,21 +78,104 @@ def _to_hydra_value(value: SweepValue) -> str:
     raise TypeError(f"sweep value of type {type(value).__name__!r} is not supported by Hydra overrides")
 
 
+class _FrozenDict(tuple):
+    """A dict as a result key holds it: its sorted ``(key, value)`` pairs.
+
+    Equals and hashes like the plain tuple of pairs, and stays distinct from a
+    swept tuple of pairs, so :func:`_thaw` gets the dict back.
+    """
+
+
 def _to_hashable(value: SweepValue) -> Hashable:
     """Return a hashable form of a sweep value for use in result keys.
 
     ``list``/``tuple`` become ``tuple`` (recursively frozen); ``dict``
-    becomes a sorted tuple of ``(key, frozen value)`` pairs; dataclass
+    becomes a :class:`_FrozenDict` of ``(key, frozen value)`` pairs; dataclass
     instances are coerced via ``asdict`` and frozen as dicts; other values
     are returned unchanged.
     """
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return _to_hashable(dataclasses.asdict(value))
     if isinstance(value, dict):
-        return tuple(sorted(((key, _to_hashable(item)) for key, item in value.items()), key=str))
+        return _FrozenDict(sorted(((key, _to_hashable(item)) for key, item in value.items()), key=str))
     if isinstance(value, (list, tuple)):
         return tuple(_to_hashable(item) for item in value)
     return cast(Hashable, value)
+
+
+def _thaw(value: SweepValue) -> SweepValue:
+    """Turn every :class:`_FrozenDict` in a sweep value back into a dict.
+
+    Tuples become lists: both serialize to the same override and are mapped
+    onto fields alike by :func:`_normalize_sweep_value`.
+    """
+    if isinstance(value, _FrozenDict):
+        return {key: _thaw(item) for key, item in value}
+    if isinstance(value, (list, tuple)):
+        return [_thaw(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _thaw(item) for key, item in value.items()}
+    return value
+
+
+def _param_override(prefix: str, param: str, values: Sequence[SweepValue]) -> str:
+    """Return the override setting a parameter to a value, or sweeping it over several."""
+    return f"{prefix}.{param}={','.join(_to_hydra_value(value) for value in values)}"
+
+
+def value_overrides(
+    registry: Registry,
+    experiment_name: str,
+    values: Mapping[str, SweepValue],
+    prefix: str,
+    run_config: RunConfig | str | None,
+) -> list[str]:
+    """Return the overrides setting each parameter to one sweep value, as a sweep job does.
+
+    ``values`` are thawed (see :func:`_thaw`). Positional values are mapped
+    onto the fields the sweep maps them onto.
+    """
+    result = []
+    for param, value in values.items():
+        if isinstance(value, list):
+            field_names = _resolve_field_names(registry, experiment_name, param, prefix, run_config)
+            value = _normalize_sweep_value(value, field_names, param)
+        result.append(_param_override(prefix, param, [value]))
+    return result
+
+
+#: Results of :func:`compose_parameters`, one per combination of arguments.
+_composed_parameters: dict[tuple, object] = {}
+
+
+def clear_composed_parameters() -> None:
+    """Drop every cached result of :func:`compose_parameters`."""
+    _composed_parameters.clear()
+
+
+def compose_parameters(
+    registry: Registry,
+    experiment_name: str,
+    run_config: RunConfig | str | None,
+    slots: Mapping[str, Hashable],
+    values: Mapping[str, SweepValue] | Mapping[str, Hashable],
+    prefix: str,
+) -> object:
+    """Compose and cache the parameters behind :func:`mtools.testing.experiment_parameters`."""
+    # A result key types its parts as ``Hashable``; they are option names and sweep values.
+    choices = slot_overrides(sorted(cast("Mapping[str, str]", slots).items()))
+    thawed = {param: _thaw(cast("SweepValue", value)) for param, value in values.items()}
+    # Serialized values tell ``1``, ``1.0`` and ``True`` apart, which compare equal.
+    # Their order is kept: where paths overlap, the later override wins.
+    serialized = tuple((param, _to_hydra_value(value)) for param, value in thawed.items())
+    key = (registry, experiment_name, run_config, tuple(choices), prefix, serialized)
+    if key not in _composed_parameters:
+        overrides = choices + value_overrides(registry, experiment_name, thawed, prefix, run_config)
+        config = registry.compose_experiment(experiment_name, run_config=run_config, overrides=overrides or None)
+        # Instantiated as a job's config is, so ``_target_`` nodes become their targets.
+        _composed_parameters[key] = hydra_zen.instantiate(config.settings.parameters, _convert_="object")
+    # A copy, so a caller that changes it doesn't change what later callers get.
+    return copy.deepcopy(_composed_parameters[key])
 
 
 def _resolve_field_names(
@@ -98,7 +183,7 @@ def _resolve_field_names(
     experiment_name: str,
     param: str,
     prefix: str,
-    run_config: RunConfig | None = None,
+    run_config: RunConfig | str | None = None,
 ) -> list[str] | None:
     """Return the config keys of the node targeted by a sweep param, if mapping-like.
 
@@ -235,36 +320,134 @@ def _select_job_value(config: object, path: str) -> object:
     return node
 
 
+def _rounding(times: np.ndarray) -> float:
+    """Return the rounding error forgiven between times of this span."""
+    return 16 * np.spacing(max(abs(times[0]), abs(times[-1])))
+
+
+def _widened(times: np.ndarray, slack: float | None, name: str) -> float:
+    """Return the slack ``name`` in effect: rounding for ``None``, nothing for ``0``.
+
+    Raises:
+        ValueError: If ``slack`` is negative or ``NaN``.
+    """
+    if slack is None:
+        return _rounding(times)
+    if not slack >= 0:
+        raise ValueError(f"{name} must not be negative, got {slack}")
+    return slack + _rounding(times) if slack > 0 else slack
+
+
+def snap_to_following(times: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """Move targets a rounding error before a time of ``times`` onto it.
+
+    Such a target then sees the value after an event at that time. A target
+    stays where it is if that would reach the next larger target, which is
+    a row of its own.
+
+    Args:
+        times: Non-empty non-decreasing times.
+        targets: Times within the span of ``times``.
+    """
+    following = times[np.minimum(np.searchsorted(times, targets), times.size - 1)]
+    ordered = np.unique(targets)
+    higher = np.append(ordered, np.inf)[np.searchsorted(ordered, targets, side="right")]
+    return np.where((following - targets <= _rounding(times)) & (following < higher), following, targets)
+
+
+def _align_events(times: np.ndarray, events: np.ndarray, slack: float) -> np.ndarray:
+    """Move each event of ``times`` within ``slack`` of one of ``events`` onto it.
+
+    Rows between the two event times move along, so ``times`` stays
+    non-decreasing and each row keeps its side of the jump.
+    """
+    moved = times.copy()
+    if not events.size:
+        return moved
+    for time in np.unique(times[1:][np.diff(times) == 0]):
+        event = events[np.argmin(np.abs(events - time))]
+        if abs(event - time) <= slack:
+            first, end = np.searchsorted(times, time), np.searchsorted(times, time, side="right")
+            moved[:first] = np.minimum(moved[:first], event)
+            moved[first:end] = event
+            moved[end:] = np.maximum(moved[end:], event)
+    return moved
+
+
+def clamp_to_span(
+    times: np.ndarray, targets: np.ndarray, slack: float | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Clamp resampling targets to the span of ``times``, forgiving rounding.
+
+    Runs of one experiment can end a few units in the last place apart (Model
+    Exchange against Co-Simulation, say), so targets that close to an end count
+    as that end.
+
+    Args:
+        times: Non-empty increasing times spanning the range.
+        targets: Times to resample onto.
+        slack: How far outside the span, in seconds, a target still counts as
+            the end. ``None`` forgives rounding only, ``0`` nothing, and a
+            positive value is widened by rounding, so a target exactly that far
+            outside counts too.
+
+    Returns:
+        The clamped targets, and the targets outside the span by more than
+        ``slack`` (``NaN`` included).
+
+    Raises:
+        ValueError: If ``slack`` is negative or ``NaN``.
+    """
+    low, high = times[0], times[-1]
+    slack = _widened(times, slack, "time_slack")
+    inside = (targets >= low - slack) & (targets <= high + slack)
+    return np.clip(targets, low, high), targets[~inside]
+
+
 def align(
-    actual: pd.DataFrame, reference: pd.DataFrame, context: str
+    actual: pd.DataFrame,
+    reference: pd.DataFrame,
+    context: str,
+    time_slack: float | None = None,
+    event_slack: float | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return the candidate on the reference's time points and the deduplicated reference.
 
-    Where a time repeats, only the last row (the value after an event) is
-    kept on both sides. Real columns are interpolated linearly; all other
-    columns take the last value at or before each reference time.
+    Where a time repeats in the reference, only the last row (the value after
+    an event) is compared. The candidate keeps all its rows, so a jump stays a
+    step: before the event it holds the earlier value, at its time the later
+    one. Real columns are interpolated linearly; all other columns take the
+    last value at or before each reference time.
+
+    A time that repeats is an event. A candidate event within ``event_slack``
+    of a reference event counts as at the reference's time; ``None`` forgives
+    rounding only (see :func:`_widened`). A reference time a rounding error
+    before a candidate time counts as that time (see :func:`snap_to_following`).
 
     Raises:
-        AssertionError: If either table is empty, the candidate's times aren't
-            increasing, or a reference time (``NaN`` included) lies outside the
-            candidate's span.
+        AssertionError: If either table is empty, the candidate's times
+            decrease, or a reference time (``NaN`` included) lies outside the
+            candidate's span by more than ``time_slack`` (see :func:`clamp_to_span`).
+        ValueError: If ``time_slack`` or ``event_slack`` is negative or ``NaN``.
     """
-    actual = actual.drop_duplicates("time", keep="last")
+    events = reference["time"][reference["time"].duplicated()].to_numpy(dtype=float)
     reference = reference.drop_duplicates("time", keep="last")
     for side, frame in (("candidate", actual), ("reference", reference)):
         if frame.empty:
             raise AssertionError(f"{context}: {side} solution is empty; nothing to interpolate")
     times = actual["time"].to_numpy(dtype=float)
     targets = reference["time"].to_numpy(dtype=float)
-    if not np.all(np.diff(times) > 0):
-        raise AssertionError(f"{context}: candidate times aren't increasing; can't interpolate")
+    if not np.all(np.diff(times) >= 0):
+        raise AssertionError(f"{context}: candidate times decrease; can't interpolate")
+    times = _align_events(times, events, _widened(times, event_slack, "event_slack"))
     low, high = times[0], times[-1]
-    outside = targets[~((targets >= low) & (targets <= high))]
+    targets, outside = clamp_to_span(times, targets, time_slack)
     if outside.size:
         raise AssertionError(
-            f"{context}: reference time {outside[0]:g} lies outside the candidate's "
-            f"time span [{low:g}, {high:g}]"
+            f"{context}: reference time {float(outside[0])!r} lies outside the candidate's "
+            f"time span [{float(low)!r}, {float(high)!r}]; time_slack sets how far outside still counts"
         )
+    targets = snap_to_following(times, targets)
     index = np.searchsorted(times, targets, side="right") - 1
     aligned = {}
     for column in actual.columns:
@@ -327,6 +510,8 @@ def assert_solutions_match(
     context: str,
     rtol: float = 0.0,
     interpolate: bool = False,
+    time_slack: float | None = None,
+    event_slack: float | None = None,
 ) -> None:
     """Recursively assert that candidate solutions match reference solutions.
 
@@ -351,6 +536,12 @@ def assert_solutions_match(
         rtol: Relative tolerance passed to ``numpy.testing.assert_allclose``.
         interpolate: Align the candidate onto the reference's time points
             instead of comparing row by row.
+        time_slack: With ``interpolate``, how far outside the candidate's span
+            a reference time still counts as its end (see
+            :func:`clamp_to_span`).
+        event_slack: With ``interpolate``, how far apart an event of the
+            candidate and of the reference may be and count as one (see
+            :func:`align`).
 
     Raises:
         AssertionError: If the structures, signal sets, lengths, or values
@@ -360,7 +551,7 @@ def assert_solutions_match(
 
     def compare_tables(actual: pd.DataFrame, reference: pd.DataFrame, context: str) -> None:
         if interpolate:
-            actual, reference = align(actual, reference, context)
+            actual, reference = align(actual, reference, context, time_slack, event_slack)
         elif len(actual) != len(reference):
             raise AssertionError(
                 f"{context}: solution length differs ({len(actual)} != {len(reference)}); "
@@ -462,6 +653,11 @@ def _is_same_object_value(value: object, expected: object) -> bool:
 _SLOT_GROUP_PREFIX = "build/slot/"
 
 
+def slot_overrides(slots: Sequence[tuple[str, str]]) -> list[str]:
+    """Return the Hydra overrides that choose an option per slot group name."""
+    return [f"{_SLOT_GROUP_PREFIX}{name}={option}" for name, option in slots]
+
+
 class _SweepPlan:
     """Per-sweep state and steps for one multirun parameter sweep.
 
@@ -557,12 +753,12 @@ class _SweepPlan:
         """Return the Hydra override strings selecting the experiment and sweeping each param."""
         return [
             f"{EXPERIMENT_GROUP}={self.experiment}",
-            *(
-                f"{_SLOT_GROUP_PREFIX}{slot}={','.join(options)}"
+            *slot_overrides([
+                (slot, ",".join(options))
                 for slot, options in zip(self.slots, self.options_per_slot, strict=True)
-            ),
+            ]),
             *(
-                f"{self.prefix}.{param}={','.join(_to_hydra_value(value) for value in normalized)}"
+                _param_override(self.prefix, param, normalized)
                 for param, normalized in zip(self.params, self.normalized_per_param, strict=True)
             ),
         ]

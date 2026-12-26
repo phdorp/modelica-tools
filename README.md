@@ -210,7 +210,7 @@ The same experiments and test classes run against an FMU through FMPy; install t
 - `create_run(..., fmu=FmuExport())` exports a Modelica model as an FMU and runs it; exports are cached.
 - `create_fmu_run(fmu_path=..., name_map={...})` runs an FMU you supply, translating names between the experiment and the FMU.
 - Each run is isolated in a child process, so a crashing FMU raises `SimulationError`; `settings.timeout` stops a hung one.
-- The class variables `rtol` and `interpolate` on the reference test classes compare results on different time grids.
+- The class variables `rtol`, `interpolate`, `time_slack` and `event_slack` on the reference test classes compare results on different time grids.
 
 See [FMU runs](docs/fmu-runs.md) for settings, caching and known limits.
 
@@ -288,6 +288,14 @@ To compare any two results yourself, call
 `assert_solutions_identical(actual, reference, context="...")`. Unlike a
 tolerance of zero, it also tells `0.0` from `-0.0` and checks data types and
 column order.
+
+### Share test mechanics
+
+`mtools.testing` also has helpers for test definitions:
+
+- `signal_values(results, "x", time=...)` and `vector_values(results, "r", 3)` read signals of a result, optionally resampled.
+- `experiment_parameters(registry, "turn_left", run_config=..., slots=..., values=...)` returns the parameters a run config, its slot options and swept values give, such as those of one sweep case.
+- `replace_parameters(params, {"vehicle.tau": 2.0})` derives a variant by parameter path, without recomputing interpolations.
 
 ### Breaking changes
 
