@@ -226,6 +226,14 @@ def test_experiment_parameters_composes_once_per_name():
     assert registry.composed == ["a", "bb"]
 
 
+def test_experiment_parameters_returns_a_copy_of_the_cached_parameters():
+    registry = _ParameterRegistry()
+    first = testing.experiment_parameters(registry, "a")
+    first.engine.thrust = 99.0
+    assert testing.experiment_parameters(registry, "a") == _Vehicle(mass=1.0)
+    assert registry.composed == ["a"]
+
+
 def test_experiment_parameters_composes_with_run_config():
     registry = _ParameterRegistry()
     testing.experiment_parameters(registry, "a")

@@ -1315,9 +1315,8 @@ def experiment_parameters(
     The parameters are read from the composed run config
     (``registry.compose_experiment(name).settings.parameters``), so a test's
     expectation follows the run config rather than a module-level default.
-    Each combination of arguments is composed once per process; the returned
-    instance is shared, so treat it as read-only and derive variants with
-    :func:`replace_parameters`.
+    Each combination of arguments is composed once per process. Every call
+    returns its own deep copy, so changing it affects no other caller.
 
     ``slots`` and ``values`` are composed as the overrides of a sweep job, so
     slot-option parameters, required parameters and interpolations come out as
@@ -1353,7 +1352,8 @@ def experiment_parameters(
         ValueError: If ``run_config`` is not bound to the experiment, a
             positional value has the wrong number of fields, or a dict key
             is not an identifier.
-        TypeError: If a value cannot be written as a Hydra override.
+        TypeError: If a value cannot be written as a Hydra override, or a
+            ``_target_`` node's target cannot be deep-copied.
         hydra.errors.ConfigCompositionException: If a slot, option or path does
             not exist or a value has the wrong type.
         omegaconf.errors.MissingMandatoryValue: If a required parameter is

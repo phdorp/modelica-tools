@@ -10,6 +10,7 @@ entry points (experiment base classes, aliases, sweep types) live in
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
 import re
@@ -173,7 +174,8 @@ def compose_parameters(
         config = registry.compose_experiment(experiment_name, run_config=run_config, overrides=overrides or None)
         # Instantiated as a job's config is, so ``_target_`` nodes become their targets.
         _composed_parameters[key] = hydra_zen.instantiate(config.settings.parameters, _convert_="object")
-    return _composed_parameters[key]
+    # A copy, so a caller that changes it doesn't change what later callers get.
+    return copy.deepcopy(_composed_parameters[key])
 
 
 def _resolve_field_names(
