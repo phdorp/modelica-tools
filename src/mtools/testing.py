@@ -672,10 +672,11 @@ class ExperimentBase(ABC):
     rtol: ClassVar[float] = 0.0
     #: Compare reference tests on the reference's time points (default
     #: ``False``: same row count, every column including ``time`` row by
-    #: row). When ``True``, the last row of each repeated time is kept on
-    #: both sides, the candidate is interpolated onto the reference's time
-    #: points (linearly for float columns, last value at or before the time
-    #: for Integer and Boolean columns), and ``time`` isn't compared.
+    #: row). When ``True``, the candidate is interpolated onto the reference's
+    #: time points (linearly for float columns, last value at or before the
+    #: time for Integer and Boolean columns), and ``time`` isn't compared.
+    #: Where a time repeats at an event, the reference's last row is compared
+    #: and the candidate keeps both, so a jump stays a step.
     #: Reference times must lie within the candidate's time span, up to
     #: :attr:`time_slack`.
     interpolate: ClassVar[bool] = False
@@ -1185,8 +1186,6 @@ def signal_values(
             can be resampled. At an event, where ``results`` repeats a time
             point, the last row (the value after the event) is used, so
             resample both runs of a comparison onto the same ``time``.
-            The reference comparison with ``interpolate`` drops the row before
-            an event instead, so it ramps towards a jump.
         time_slack: How far outside the result's span, in seconds, a point of
             ``time`` still counts as its end; ``None`` forgives rounding only.
             Unused without ``time``.

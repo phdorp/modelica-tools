@@ -318,6 +318,11 @@ def _select_job_value(config: object, path: str) -> object:
     return node
 
 
+def _rounding(times: np.ndarray) -> float:
+    """Return the rounding error forgiven between times of this span."""
+    return 16 * np.spacing(max(abs(times[0]), abs(times[-1])))
+
+
 def clamp_to_span(
     times: np.ndarray, targets: np.ndarray, slack: float | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -343,7 +348,7 @@ def clamp_to_span(
         ValueError: If ``slack`` is negative or ``NaN``.
     """
     low, high = times[0], times[-1]
-    rounding = 16 * np.spacing(max(abs(low), abs(high)))
+    rounding = _rounding(times)
     if slack is None:
         slack = rounding
     elif not slack >= 0:
@@ -359,24 +364,25 @@ def align(
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return the candidate on the reference's time points and the deduplicated reference.
 
-    Where a time repeats, only the last row (the value after an event) is
-    kept on both sides. Real columns are interpolated linearly; all other
-    columns take the last value at or before each reference time.
+    Where a time repeats in the reference, only the last row (the value after
+    an event) is compared. The candidate keeps all its rows, so a jump stays a
+    step: before the event it holds the earlier value, at its time the later
+    one. Real columns are interpolated linearly; all other columns take the
+    last value at or before each reference time.
 
     Raises:
-        AssertionError: If either table is empty, the candidate's times aren't
-            increasing, or a reference time (``NaN`` included) lies outside the
+        AssertionError: If either table is empty, the candidate's times
+            decrease, or a reference time (``NaN`` included) lies outside the
             candidate's span by more than ``time_slack`` (see :func:`clamp_to_span`).
     """
-    actual = actual.drop_duplicates("time", keep="last")
     reference = reference.drop_duplicates("time", keep="last")
     for side, frame in (("candidate", actual), ("reference", reference)):
         if frame.empty:
             raise AssertionError(f"{context}: {side} solution is empty; nothing to interpolate")
     times = actual["time"].to_numpy(dtype=float)
     targets = reference["time"].to_numpy(dtype=float)
-    if not np.all(np.diff(times) > 0):
-        raise AssertionError(f"{context}: candidate times aren't increasing; can't interpolate")
+    if not np.all(np.diff(times) >= 0):
+        raise AssertionError(f"{context}: candidate times decrease; can't interpolate")
     low, high = times[0], times[-1]
     targets, outside = clamp_to_span(times, targets, time_slack)
     if outside.size:
@@ -384,6 +390,10 @@ def align(
             f"{context}: reference time {float(outside[0])!r} lies outside the candidate's "
             f"time span [{float(low)!r}, {float(high)!r}]; time_slack sets how far outside still counts"
         )
+    # A reference time a rounding error before a candidate's time counts as that time,
+    # so an event found that much later still compares the value after it.
+    following = times[np.minimum(np.searchsorted(times, targets), times.size - 1)]
+    targets = np.where(following - targets <= _rounding(times), following, targets)
     index = np.searchsorted(times, targets, side="right") - 1
     aligned = {}
     for column in actual.columns:

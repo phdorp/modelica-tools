@@ -136,7 +136,7 @@ The key of an exported FMU is the native key plus the FMI version (`2.0`), `fmu_
 | `interpolate` | `False` | Align the two time grids before comparing. |
 | `time_slack` | `None` | With `interpolate`, seconds a reference time may lie outside the candidate's span; `None` forgives rounding only. |
 
-By default the tables need the same number of rows, and every column including `time` is compared row by row. With `interpolate = True`, where a time repeats only the last row is kept (the value after an event) on both sides. The candidate is then interpolated onto the reference's time points, linearly for Real and by the last value at or before the time point for Boolean and Integer, and every signal is compared at every reference row. A reference time point outside the candidate's span fails; nothing is extrapolated. A time point that lies outside by no more than `time_slack` counts as the span's end. `signal_values` and `vector_values` take the same `time_slack`.
+By default the tables need the same number of rows, and every column including `time` is compared row by row. With `interpolate = True`, where a time repeats in the reference only the last row (the value after an event) is compared. The result keeps all its rows, so a jump stays a step. It is interpolated onto the reference's time points, linearly for Real and by the last value at or before the time point for Boolean and Integer, and every signal is compared at every reference row. A reference time point outside the candidate's span fails; nothing is extrapolated. A time point that lies outside by no more than `time_slack` counts as the span's end. `signal_values` and `vector_values` take the same `time_slack`.
 
 ```python
 class TestTurnLeftFmuReference(ExperimentReference):

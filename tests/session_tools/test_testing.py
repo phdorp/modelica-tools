@@ -1051,6 +1051,30 @@ def test_interpolate_keeps_the_last_row_of_a_repeated_time():
     T().assert_matches_reference()
 
 
+def test_interpolate_holds_the_value_before_an_event():
+    class T(testing.ExperimentReference):
+        name = "x"
+        interpolate = True
+        results = pd.DataFrame({"time": [0.0, 1.0, 2.0, 2.0, 3.0], "y": [0.0, 0.0, 0.0, 10.0, 10.0]})
+        reference_results = pd.DataFrame({"time": [0.0, 1.5, 2.0, 3.0], "y": [0.0, 0.0, 10.0, 10.0]})
+
+    T().assert_matches_reference()
+
+
+def test_interpolate_takes_the_value_after_an_event_a_rounding_error_early():
+    class T(testing.ExperimentReference):
+        name = "x"
+        interpolate = True
+        results = pd.DataFrame(
+            {"time": [0.0, 2.0, 2.0, 3.0], "y": [0.0, 0.0, 10.0, 10.0], "n": [0, 0, 1, 1]}
+        )
+        reference_results = pd.DataFrame(
+            {"time": [np.nextafter(2.0, 0.0)], "y": [10.0], "n": [1]}
+        )
+
+    T().assert_matches_reference()
+
+
 def test_interpolate_is_linear_for_real_and_last_value_for_integer_and_boolean():
     class T(testing.ExperimentReference):
         name = "x"
@@ -1122,7 +1146,7 @@ def test_interpolate_rejects_unsorted_candidate_times():
         results = pd.DataFrame({"time": [0.0, 1.0, 0.5], "y": [0.0, 1.0, 0.5]})
         reference_results = pd.DataFrame({"time": [0.0, 1.0], "y": [0.0, 1.0]})
 
-    with pytest.raises(AssertionError, match="candidate times aren't increasing"):
+    with pytest.raises(AssertionError, match="candidate times decrease"):
         T().assert_matches_reference()
 
 
