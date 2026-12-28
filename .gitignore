@@ -13,6 +13,9 @@ wheels/
 outputs
 multirun
 
+# Failure plots of mtools.testing
+mtools-plots/
+
 # Extension
 .mypy_cache
 

@@ -17,7 +17,6 @@ import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike, NDArray
 
-from mtools.internal import pytest_plugin
 from mtools.internal.omc import workdir
 
 if TYPE_CHECKING:
@@ -97,8 +96,7 @@ def _directory() -> Path | None:
     configured = os.environ.get(PLOT_DIR_VARIABLE)
     if configured:
         return (workdir.START_DIR / configured).absolute()
-    base = pytest_plugin.base_temp()
-    return None if base is None else base / "mtools-plots"
+    return workdir.START_DIR / "mtools-plots" if _current_test() else None
 
 
 def _render(plot: SignalPlot) -> bytes:

@@ -18,7 +18,6 @@ import matplotlib
 import numpy as np
 import pandas as pd
 import pytest
-from _pytest.config import _iter_rewritable_modules
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.collections import LineCollection
@@ -26,13 +25,15 @@ from matplotlib.figure import Figure
 
 from mtools import testing
 from mtools.internal.failure_plot import SignalPlot, with_plot
+from mtools.internal.omc import workdir
 
 pytest_plugins = ["pytester"]
 
 
 @pytest.fixture(autouse=True)
-def plots_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Undo the suite-wide switch, and keep an inherited plot directory out."""
+def plots_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo the suite-wide switch, and keep plots out of the repository."""
+    monkeypatch.setattr(workdir, "START_DIR", tmp_path)
     monkeypatch.delenv("MTOOLS_NO_PLOTS", raising=False)
     monkeypatch.delenv("MTOOLS_PLOT_DIR", raising=False)
 
@@ -380,77 +381,14 @@ _FAILING_TEST = textwrap.dedent(
 )
 
 
-@pytest.mark.parametrize("workers, where", [((), ""), (("-n", "2"), "popen-gw*")])
-def test_default_location_is_below_the_base_temporary_directory(
-    pytester: pytest.Pytester, workers: tuple[str, ...], where: str
+@pytest.mark.parametrize("workers", [(), ("-n", "2")], ids=["serial", "xdist"])
+def test_default_location_is_below_the_start_directory(
+    pytester: pytest.Pytester, workers: tuple[str, ...]
 ) -> None:
-    pytester.makepyfile(_FAILING_TEST)
-    base = pytester.path / "base"
-    pytester.runpytest_subprocess(f"--basetemp={base}", *workers).assert_outcomes(passed=1)
-    [png] = base.rglob("*.png")
-    assert png.parent.parent.name == "mtools-plots"
-    assert png.parent.parent.parent.match(str(base / where))
-
-
-def test_a_pytest_session_takes_the_start_directory_before_its_conftest(
-    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The plugin imports ``workdir``, whose start directory a later ``chdir`` leaves alone."""
-    monkeypatch.setenv("MTOOLS_PLOT_DIR", "plots")
-    pytester.makeconftest("import os\n\nos.mkdir('elsewhere')\nos.chdir('elsewhere')\n\nimport mtools.testing\n")
-    pytester.makepyfile(_FAILING_TEST)
-    pytester.runpytest_subprocess().assert_outcomes(passed=1)
-    [png] = pytester.path.rglob("*.png")
-    assert png.parent.parent == pytester.path / "plots"
-
-
-def test_a_session_without_tmpdir_still_runs(pytester: pytest.Pytester) -> None:
-    pytester.makepyfile(_FAILING_TEST)
-    pytester.runpytest_subprocess("-p", "no:tmpdir").assert_outcomes(passed=1)
-
-
-@pytest.mark.parametrize(
-    "scope, body",
-    [
-        pytest.param("function", "return 1", id="narrower-scope"),
-        pytest.param("session", "pytest.exit('stop', 3)", id="exits"),
-        pytest.param("session", "yield 1; raise RuntimeError", id="raises-in-teardown"),
-    ],
-)
-def test_an_unused_tmp_path_factory_override_does_not_run(
-    pytester: pytest.Pytester, scope: str, body: str
-) -> None:
-    """The plots still go below pytest's own base temporary directory."""
-    base = pytester.path / "base"
-    override = f"\n\n@pytest.fixture(scope={scope!r})\ndef tmp_path_factory():\n    {body}\n"
-    pytester.makepyfile(_FAILING_TEST + override)
-    pytester.runpytest_subprocess(f"--basetemp={base}").assert_outcomes(passed=1)
-    assert len(list((base / "mtools-plots").rglob("*.png"))) == 1
-
-
-def test_an_abort_while_configuring_keeps_its_exit_status(pytester: pytest.Pytester) -> None:
-    """A conftest configures before the plugin, which then has nothing to clean up."""
-    pytester.makeconftest("import pytest\n\ndef pytest_configure():\n    pytest.exit('stop', 3)\n")
-    result = pytester.runpytest_subprocess()
-    assert result.ret == 3
-    assert "Traceback" not in result.stderr.str()
-
-
-def test_an_inner_session_keeps_to_its_own_directory_and_restores_the_outer(
-    pytester: pytest.Pytester, tmp_path_factory: pytest.TempPathFactory
-) -> None:
-    outer = tmp_path_factory.getbasetemp() / "mtools-plots"
-    inner = pytester.path / "base"
-    pytester.makepyfile(_FAILING_TEST)
-
-    before = Path(_fail().split("\nplot: ")[1])
-    pytester.runpytest_inprocess(f"--basetemp={inner}", "-p", "no:dash").assert_outcomes(passed=1)
-    after = Path(_fail().split("\nplot: ")[1])
-
-    # The inner session unsets PYTEST_CURRENT_TEST, so ``after`` has no module directory.
-    assert before.is_relative_to(outer) and after.is_relative_to(outer)
-    [png] = inner.rglob("*.png")
-    assert png.parent.parent == inner / "mtools-plots"
+    pytester.makepyfile(test_pendulum=_FAILING_TEST)
+    pytester.runpytest_subprocess(*workers).assert_outcomes(passed=1)
+    plots = pytester.path / "mtools-plots"
+    assert [png.relative_to(plots).as_posix() for png in plots.rglob("*.png")] == ["test_pendulum/test_fails-x.png"]
 
 
 def test_file_name_holds_the_test_and_the_signal(plot_dir: Path) -> None:
@@ -704,26 +642,6 @@ def test_matplotlib_is_not_imported_by_comparisons_that_save_no_plot(tmp_path: P
     )
     assert _modules_after(code, tmp_path, ["matplotlib"]) == []
     assert not (tmp_path / "plots").exists()
-
-
-def test_the_plugin_stays_light(tmp_path: Path) -> None:
-    names = ["matplotlib", "hydra", "pandas", "numpy"]
-    assert _modules_after("import mtools.internal.pytest_plugin", tmp_path, names) == []
-
-
-def test_pytest_rewrites_the_plugins_package_not_its_modules_as_top_level_ones() -> None:
-    """Without ``mtools/__init__.py``, pytest marks ``__main__`` and warns about it."""
-    source = Path(__file__).parents[2] / "src"
-    files = [path.relative_to(source).as_posix() for path in source.glob("mtools/**/*.py")]
-    names = set(_iter_rewritable_modules(files))
-    assert "mtools" in names and "__main__" not in names
-
-
-def test_marking_the_imported_package_for_rewriting_does_not_warn(pytester: pytest.Pytester) -> None:
-    """pytest does so at startup with a wheel, also after a script imported mtools."""
-    pytester.makeconftest("import mtools, pytest\n\npytest.register_assert_rewrite('mtools')\n")
-    pytester.makepyfile("def test_passes():\n    pass\n")
-    pytester.runpytest_subprocess("-W", "error", "-p", "no:dash").assert_outcomes(passed=1)
 
 
 def _failure(assertion: Callable[[], None]) -> str:

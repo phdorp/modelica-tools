@@ -258,7 +258,8 @@ A failed assertion also saves one PNG plot and ends its message with
 `plot: <path>`. The plot shows the signal, its targets, the tolerance bands and
 the first violation. Signals over 10,000 samples are drawn from selected
 samples, which keep the extremes, gaps and the first violation. Plots go to
-`mtools-plots/` below pytest's base temporary directory. Set `MTOOLS_PLOT_DIR`
+`mtools-plots/` in the directory pytest starts in; add it to your `.gitignore`.
+Nothing removes old plots, so a later run adds `-2`, `-3`, … to the names. Set `MTOOLS_PLOT_DIR`
 to save them elsewhere, for example to upload them from CI. A relative path
 resolves against the directory the process starts in. In that directory, each
 test file gets one named after it, so a failure in `test_pendulum.py` is saved

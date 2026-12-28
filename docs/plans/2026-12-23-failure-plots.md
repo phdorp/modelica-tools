@@ -2,7 +2,7 @@
 
 **Goal:** Every failing time-series comparison in `mtools.testing` saves one PNG of the signal against its target and names the file in the assertion message.
 
-**Architecture:** `mtools.internal.failure_plot` owns everything about a plot: the switch, the location, the file name, the drawing and the error handling. Each comparison keeps its own semantics and calls one function, `with_plot(message, build)`. A light `pytest11` plugin hands that module pytest's base temporary directory.
+**Architecture:** `mtools.internal.failure_plot` owns everything about a plot: the switch, the location, the file name, the drawing and the error handling. Each comparison keeps its own semantics and calls one function, `with_plot(message, build)`.
 
 **Tech Stack:** Python 3.11, NumPy, pandas, pytest (`pytester`, `pytest-xdist`), Matplotlib (`Figure`, Agg).
 
@@ -15,7 +15,7 @@
 - Reference comparisons stop at the first differing signal, as today. Neither comparison is rewritten on top of another.
 - Missing or unexpected columns, column order, differing lengths, dtypes, row indexes or result keys, alignment errors and invalid arguments save nothing and add no note.
 - `MTOOLS_NO_PLOTS=1` is parsed like `MTOOLS_NO_CACHE`, wins over `MTOOLS_PLOT_DIR` and leaves the message as it is today. Both variables are read when a comparison fails.
-- `MTOOLS_PLOT_DIR` is created if needed; a relative path resolves against the directory the process started in, like `MTOOLS_WORK_DIR`. Unset: below pytest's base temporary directory. Unset outside pytest: nothing is saved and the message is unchanged.
+- `MTOOLS_PLOT_DIR` is created if needed; a relative path resolves against the directory the process started in, like `MTOOLS_WORK_DIR`. Unset: `mtools-plots/` in the directory pytest starts in. Unset outside pytest: nothing is saved and the message is unchanged.
 - If a plot can't be saved, the original `AssertionError` is still raised with a short note saying why.
 - Matplotlib is imported only when a plot is saved; use `matplotlib.figure.Figure`, never `pyplot`. The user's rcParams, figures and backend stay untouched.
 - The plugin must not import Matplotlib, Hydra, pandas or NumPy, and must not break a session run with `-p no:tmpdir`.
@@ -75,9 +75,9 @@ Drawing, which the tests read back:
 - Draw inside `matplotlib.style.context("default")` with warnings ignored.
 - Added later: signals above 10,000 samples are thinned to real samples that keep extremes, gaps and the first violation; samples whose band has no width get a bar; long titles wrap and are cut after 8 lines; values beyond 1e307 that fail to draw give a "too large to draw" note.
 
-Files: the directory is `MTOOLS_PLOT_DIR` or `<basetemp>/mtools-plots`. The name is `<test file>/<test>-<signal>.png` below it, or `<signal>.png` outside a test. The test name comes from `PYTEST_CURRENT_TEST` without the file path and the phase. Each part keeps `[A-Za-z0-9_.-]`, replaces runs of anything else by `_`, and is cut to 100 characters. Render to memory first, then create the file in exclusive mode, adding `-2`, `-3`, … while the name is taken; remove a partly written file. Use plain file creation, not `mkstemp`, whose 0600 mode would block a CI upload by another user.
+Files: the directory is `MTOOLS_PLOT_DIR` or `<start directory>/mtools-plots`. The name is `<test file>/<test>-<signal>.png` below it, or `<signal>.png` outside a test. The test name comes from `PYTEST_CURRENT_TEST` without the file path and the phase. Each part keeps `[A-Za-z0-9_.-]`, replaces runs of anything else by `_`, and is cut to 100 characters. Render to memory first, then create the file in exclusive mode, adding `-2`, `-3`, … while the name is taken; remove a partly written file. Use plain file creation, not `mkstemp`, whose 0600 mode would block a CI upload by another user.
 
-Plugin: `pytest_configure` keeps a stack of the running sessions' configs, and a config cleanup removes each one. The base directory comes from pytest's private `config._tmp_path_factory`, read when a plot is saved, so that a project's override of the `tmp_path_factory` fixture never runs because of mtools. `failure_plot` reads it through `pytest_plugin.base_temp() -> Path | None`. The plugin imports `workdir`, so its `START_DIR` is taken at session start.
+There is no pytest plugin (ADR 0009). The slices below that mention one, or pytest's base temporary directory, describe the first version.
 
 Work in slices, one failing test then its code and commit. Tests observe plots through the public assertion. A fixture `drawn` wraps `Figure.savefig` to record each figure.
 
