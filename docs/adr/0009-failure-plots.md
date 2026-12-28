@@ -2,7 +2,7 @@
 
 ## Status
 
-proposed
+accepted 2026-12-28
 
 ## Context
 
@@ -15,6 +15,7 @@ We will save one PNG for each failed time-series comparison and end the assertio
 - Plots are on by default. `MTOOLS_NO_PLOTS` switches them off.
 - They go to `MTOOLS_PLOT_DIR` if set, otherwise to `mtools-plots/` below pytest's base temporary directory. Outside pytest they need `MTOOLS_PLOT_DIR`.
 - mtools registers a `pytest11` plugin to find that directory. It reads the private `config._tmp_path_factory`, so that no fixture of the project runs because of it.
+- In the plot directory, each test file gets a directory named after it, and each plot is `<test>-<signal>.png`. Outside a test it is `<signal>.png` in the top directory.
 - The `testing` extra includes Matplotlib.
 
 ## Consequences

@@ -260,7 +260,9 @@ the first violation. Signals over 10,000 samples are drawn from selected
 samples, which keep the extremes, gaps and the first violation. Plots go to
 `mtools-plots/` below pytest's base temporary directory. Set `MTOOLS_PLOT_DIR`
 to save them elsewhere, for example to upload them from CI. A relative path
-resolves against the directory the process starts in. Outside pytest, plots are
+resolves against the directory the process starts in. In that directory, each
+test file gets one named after it, so a failure in `test_pendulum.py` is saved
+as `test_pendulum/<test>-<signal>.png`. Outside pytest, plots are
 saved only when `MTOOLS_PLOT_DIR` is set. Set `MTOOLS_NO_PLOTS=1` to switch
 them off. If a plot can't be saved, the assertion still fails and ends with
 `no plot: <reason>`.

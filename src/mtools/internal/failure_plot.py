@@ -83,7 +83,7 @@ def with_plot(message: str, build: Callable[[], SignalPlot]) -> str:
         if directory is None:
             return message
         plot = build()
-        path = _write(directory, _stem(plot.signal), _render(plot))
+        path = _write(directory / _module(), _stem(plot.signal), _render(plot))
     except Exception as error:
         reason = " ".join(f"{type(error).__name__}: {error}".split())
         return f"{message}\nno plot: {reason[:_MAX_REASON]}"
@@ -293,11 +293,25 @@ def _float(label: str, value: Any) -> float:
 
 def _stem(signal: str) -> str:
     """``<test>-<signal>``, or ``<signal>`` outside a test, safe as a file name."""
-    parts = [signal]
-    current = os.environ.get("PYTEST_CURRENT_TEST")
-    if current:  # "<file>::<test> (<phase>)"
-        parts.insert(0, current.rsplit(" ", 1)[0].split("::", 1)[-1])
-    return "-".join(re.sub(r"[^A-Za-z0-9_.-]+", "_", part)[:100] for part in parts)
+    node = _current_test()
+    parts = [node.split("::", 1)[-1], signal] if node else [signal]
+    return "-".join(map(_safe, parts))
+
+
+def _module() -> str:
+    """The test file's name without its suffix, or ``""`` outside a test."""
+    return _safe(Path(_current_test().split("::", 1)[0]).stem)
+
+
+def _current_test() -> str:
+    """``<file>::<test>`` of the running pytest test, or ``""``."""
+    # pytest sets "<file>::<test> (<phase>)".
+    return os.environ.get("PYTEST_CURRENT_TEST", "").rsplit(" ", 1)[0]
+
+
+def _safe(name: str) -> str:
+    """``name`` as part of a file name."""
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", name)[:100]
 
 
 def _write(directory: Path, stem: str, data: bytes) -> Path:

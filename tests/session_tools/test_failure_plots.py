@@ -39,9 +39,9 @@ def plots_on(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def plot_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    directory = tmp_path / "plots"
-    monkeypatch.setenv("MTOOLS_PLOT_DIR", str(directory))
-    return directory
+    """Where this module's tests save their plots."""
+    monkeypatch.setenv("MTOOLS_PLOT_DIR", str(tmp_path / "plots"))
+    return tmp_path / "plots" / "test_failure_plots"
 
 
 @pytest.fixture
@@ -388,8 +388,8 @@ def test_default_location_is_below_the_base_temporary_directory(
     base = pytester.path / "base"
     pytester.runpytest_subprocess(f"--basetemp={base}", *workers).assert_outcomes(passed=1)
     [png] = base.rglob("*.png")
-    assert png.parent.name == "mtools-plots"
-    assert png.parent.parent.match(str(base / where))
+    assert png.parent.parent.name == "mtools-plots"
+    assert png.parent.parent.parent.match(str(base / where))
 
 
 def test_a_pytest_session_takes_the_start_directory_before_its_conftest(
@@ -401,7 +401,7 @@ def test_a_pytest_session_takes_the_start_directory_before_its_conftest(
     pytester.makepyfile(_FAILING_TEST)
     pytester.runpytest_subprocess().assert_outcomes(passed=1)
     [png] = pytester.path.rglob("*.png")
-    assert png.parent == pytester.path / "plots"
+    assert png.parent.parent == pytester.path / "plots"
 
 
 def test_a_session_without_tmpdir_still_runs(pytester: pytest.Pytester) -> None:
@@ -425,7 +425,7 @@ def test_an_unused_tmp_path_factory_override_does_not_run(
     override = f"\n\n@pytest.fixture(scope={scope!r})\ndef tmp_path_factory():\n    {body}\n"
     pytester.makepyfile(_FAILING_TEST + override)
     pytester.runpytest_subprocess(f"--basetemp={base}").assert_outcomes(passed=1)
-    assert len(list((base / "mtools-plots").iterdir())) == 1
+    assert len(list((base / "mtools-plots").rglob("*.png"))) == 1
 
 
 def test_an_abort_while_configuring_keeps_its_exit_status(pytester: pytest.Pytester) -> None:
@@ -447,9 +447,10 @@ def test_an_inner_session_keeps_to_its_own_directory_and_restores_the_outer(
     pytester.runpytest_inprocess(f"--basetemp={inner}", "-p", "no:dash").assert_outcomes(passed=1)
     after = Path(_fail().split("\nplot: ")[1])
 
-    assert (before.parent, after.parent) == (outer, outer)
+    # The inner session unsets PYTEST_CURRENT_TEST, so ``after`` has no module directory.
+    assert before.is_relative_to(outer) and after.is_relative_to(outer)
     [png] = inner.rglob("*.png")
-    assert png.parent == inner / "mtools-plots"
+    assert png.parent.parent == inner / "mtools-plots"
 
 
 def test_file_name_holds_the_test_and_the_signal(plot_dir: Path) -> None:
@@ -463,6 +464,17 @@ def test_file_name_replaces_other_characters(plot_dir: Path, case: str) -> None:
     _fail(f"$ {case}")
     [png] = plot_dir.iterdir()
     assert png.name == "test_file_name_replaces_other_characters_a_b_c_-_a_b_c.png"
+
+
+def test_each_test_module_gets_its_own_directory(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MTOOLS_PLOT_DIR", "plots")
+    pytester.makepyfile(test_pendulum=_FAILING_TEST, test_spring=_FAILING_TEST)
+    pytester.runpytest_subprocess().assert_outcomes(passed=2)
+    plots = pytester.path / "plots"
+    saved = sorted(png.relative_to(plots).as_posix() for png in plots.rglob("*.png"))
+    assert saved == ["test_pendulum/test_fails-x.png", "test_spring/test_fails-x.png"]
 
 
 def test_repeated_failures_of_one_signal_keep_both_plots(plot_dir: Path) -> None:
