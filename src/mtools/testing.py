@@ -517,7 +517,8 @@ def assert_signal(
 
     A failure also saves a PNG of the signal, targets, tolerance bands and first
     violation, and ends the message with ``plot: <path>`` or ``no plot: <reason>``.
-    It goes to ``MTOOLS_PLOT_DIR``, else below pytest's base temporary directory;
+    It goes to ``MTOOLS_PLOT_DIR``, else, while a test runs, to ``mtools-plots/``
+    in the working directory at the first import of mtools;
     ``MTOOLS_NO_PLOTS=1`` switches it off.
     """
     if expected is not None and (lower is not None or upper is not None):

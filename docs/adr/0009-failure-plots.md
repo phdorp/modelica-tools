@@ -13,7 +13,7 @@ A failed signal, reference or repeat-run comparison in `mtools.testing` reports 
 We will save one PNG for each failed time-series comparison and end the assertion message with `plot: <path>`, or with `no plot: <reason>` if saving fails. This reverses the spec's diff plot exclusion; comparison reports stay out of scope.
 
 - Plots are on by default, so the first failing run already has the picture. They are made only on failure and never change the result. `MTOOLS_NO_PLOTS` switches them off.
-- They go to `MTOOLS_PLOT_DIR` if set, otherwise to `mtools-plots/` in the directory pytest starts in. Outside pytest they need `MTOOLS_PLOT_DIR`.
+- They go to `MTOOLS_PLOT_DIR` if set, otherwise to `mtools-plots/` in the working directory at the first import of mtools, normally the one pytest starts in. Outside a running test they need `MTOOLS_PLOT_DIR`.
 - mtools adds no pytest plugin, so installing it changes nothing in other projects' test sessions. #114 asked for one and for plots below pytest's base temporary directory.
 - In the plot directory, each test file gets a directory named after it, and each plot is `<test>-<signal>.png`. Outside a test it is `<signal>.png` in the top directory.
 - The `testing` extra includes Matplotlib.

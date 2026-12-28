@@ -385,7 +385,9 @@ _FAILING_TEST = textwrap.dedent(
 def test_default_location_is_below_the_start_directory(
     pytester: pytest.Pytester, workers: tuple[str, ...]
 ) -> None:
-    pytester.makepyfile(test_pendulum=_FAILING_TEST)
+    # The test changes directory after the import; the plots stay where pytest started.
+    moving = _FAILING_TEST.replace("def test_fails():", "def test_fails(tmp_path, monkeypatch):\n    monkeypatch.chdir(tmp_path)")
+    pytester.makepyfile(test_pendulum=moving)
     pytester.runpytest_subprocess(*workers).assert_outcomes(passed=1)
     plots = pytester.path / "mtools-plots"
     assert [png.relative_to(plots).as_posix() for png in plots.rglob("*.png")] == ["test_pendulum/test_fails-x.png"]
