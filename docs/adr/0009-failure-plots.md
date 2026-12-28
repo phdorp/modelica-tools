@@ -17,6 +17,7 @@ We will save one PNG for each failed time-series comparison and end the assertio
 - mtools registers a `pytest11` plugin to find that directory. It reads the private `config._tmp_path_factory`, so that no fixture of the project runs because of it.
 - In the plot directory, each test file gets a directory named after it, and each plot is `<test>-<signal>.png`. Outside a test it is `<signal>.png` in the top directory.
 - The `testing` extra includes Matplotlib.
+- Signals over 10,000 samples are drawn from selected real samples, which keep the extremes, gaps and the first violation.
 
 ## Consequences
 
@@ -25,6 +26,7 @@ We will save one PNG for each failed time-series comparison and end the assertio
 - A pytest release that drops the private attribute leaves plots saved only with `MTOOLS_PLOT_DIR`.
 - `mtools` becomes a regular package, so pytest does not warn that it cannot rewrite its assertions.
 - The `testing` extra is larger.
+- A plot of a long signal does not show every sample. Very short finite runs may be missing, and the shape can distort if time goes backwards. Drawing every sample of a noisy signal took over 100 s at 500,000 samples and failed at 1,000,000; the reduced plot takes about 2 s at 1,000,000.
 
 ## Links
 
