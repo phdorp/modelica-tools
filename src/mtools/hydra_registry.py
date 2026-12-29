@@ -16,8 +16,8 @@ from omegaconf import DictConfig
 
 import mtools.internal.hydra_state as hydra_state
 import mtools.session_config as session_config
-from mtools.internal.nested_options import (is_plain_dataclass,
-                                           plain_fields, with_plain_fields)
+from mtools.internal.nested_options import (is_plain_dataclass, plain_fields,
+                                            with_plain_fields)
 from mtools.internal.typed_slot_parameters import (GroupSelection,
                                                    check_receiving_field,
                                                    dataclass_value,
