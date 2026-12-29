@@ -3,7 +3,7 @@
 import dataclasses
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import Any, Optional
 
 import hydra
 import hydra_zen
@@ -836,11 +836,15 @@ def test_typed_missing_parent_in_an_outer_option(registry, missing):
     assert instantiate(cfg).settings.parameters.unit.leaf.d == 4.0
 
 
+#: Typed `Any`, as `RunSettings.parameters` is for a type checker a dataclass.
+_DERIVED_NODE: Any = hydra_zen.builds(DerivedUnitOuter, unit=MISSING, populate_full_signature=True)
+
+
 @pytest.mark.parametrize(
     "settings",
     [
         TypedSettings(),
-        RunSettings(parameters=hydra_zen.builds(DerivedUnitOuter, unit=MISSING, populate_full_signature=True)),
+        RunSettings(parameters=_DERIVED_NODE),
     ],
     ids=["settings_subclass", "generated_node"],
 )
@@ -858,7 +862,7 @@ def test_typed_missing_parent_in_inline_settings(registry, settings):
 @dataclasses.dataclass
 class Unresolved:
     inner: Inner = dataclasses.field(default_factory=Inner)
-    note: "Optional[Unresolvable]" = None
+    note: "Optional[Unresolvable]" = None  # type: ignore[name-defined]
 
 
 def test_a_failed_new_form_keeps_the_stored_option(registry):
