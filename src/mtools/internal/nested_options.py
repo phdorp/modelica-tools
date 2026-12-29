@@ -14,6 +14,7 @@ from functools import partial
 from typing import Any, cast, get_type_hints
 
 from hydra_zen.wrapper import default_to_config
+from omegaconf import MISSING
 
 from mtools.internal.typed_slot_parameters import dataclass_value
 
@@ -23,14 +24,21 @@ def is_plain_dataclass(value: object) -> bool:
     return dataclasses.is_dataclass(value) and not isinstance(value, type) and not hasattr(value, "_target_")
 
 
-def bare_packages(group_configs: Mapping[str, Mapping[str, object]]) -> frozenset[str]:
+def bare_packages(
+    group_configs: Mapping[str, Mapping[str, object]], run_configs: Iterable[object]
+) -> frozenset[str]:
     """Return the packages whose plain options are stored as bare values.
 
     Args:
         group_configs: Registered options by dotted package and option name.
+        run_configs: Registered run configs, whose inline values also receive options.
     """
     plain = {package for package, options in group_configs.items() if any(map(is_plain_dataclass, options.values()))}
-    bare = {package for package in plain if _allows_bare(package, group_configs)}
+    run_configs = list(run_configs)
+    bare = {
+        package for package in plain
+        if _allows_bare(package, group_configs) and not any(_inline_unconverted(run, package) for run in run_configs)
+    }
     # A mapping of values would not fit around or inside a plain field.
     while dropped := {package for package in bare if any(overlap(package, other) for other in plain - bare)}:
         bare -= dropped
@@ -56,6 +64,20 @@ def _allows_bare(package: str, group_configs: Mapping[str, Mapping[str, object]]
                 return False
             reached = True
     return reached
+
+
+def _inline_unconverted(run_config: object, path: str) -> bool:
+    """Whether ``run_config`` has ``MISSING`` or a plain dataclass instance at ``path``.
+
+    hydra-zen generates no node there, so a mapping would arrive as written. A path that
+    ends earlier does not count.
+    """
+    value = run_config
+    for name in path.split("."):
+        if not dataclasses.is_dataclass(value):
+            return False
+        value = dataclass_value(value, name)
+    return (isinstance(value, str) and value == MISSING) or is_plain_dataclass(value)
 
 
 def _default_at(config: object, path: str) -> object:

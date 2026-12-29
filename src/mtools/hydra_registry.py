@@ -337,7 +337,7 @@ class HydraZenRegistry:
 
         options = {**self._group_configs.get(normalized_path, {}), name: config}
         group_configs = {**self._group_configs, normalized_path: options}
-        bare = bare_packages(group_configs)
+        bare = bare_packages(group_configs, self._run_configs.values())
         # Stored first: the store rejects a repeated name before anything is recorded.
         self._store_option(normalized_path, name, config, self._stored_form(normalized_path, config, group_configs, bare))
         self._group_configs = group_configs
@@ -369,7 +369,7 @@ class HydraZenRegistry:
 
     def _store_changed_options(self) -> None:
         """Store again the options whose form a registration changed."""
-        bare = bare_packages(self._group_configs)
+        bare = bare_packages(self._group_configs, self._run_configs.values())
         # Only those: an entry stored again is queued again for Hydra's global store.
         for (package, name), stored_form in list(self._stored_forms.items()):
             config = self._group_configs[package][name]
@@ -908,6 +908,7 @@ class HydraZenRegistry:
         """
         self._store(run_config, name=name)
         self._run_configs[name] = run_config
+        self._store_changed_options()
         defaults = _run_config_defaults(run_config)
         if defaults is not None and _defaults_include_group(defaults, EXPERIMENT_GROUP):
             for experiment_name in list(self._experiment_defaults):
