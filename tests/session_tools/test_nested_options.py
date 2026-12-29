@@ -68,6 +68,28 @@ class Siblings:
     series: Series = dataclasses.field(default_factory=Series)
 
 
+@dataclasses.dataclass
+class Unit:
+    leaf: Inner = dataclasses.field(default_factory=Inner)
+    der: Derived = dataclasses.field(default_factory=Derived)
+    series: Series = dataclasses.field(default_factory=Series)
+    k: float = 0.0
+    d: float = dataclasses.field(init=False)
+
+    def __post_init__(self) -> None:
+        self.d = 2 * self.leaf.x
+
+
+@dataclasses.dataclass
+class UnitOuter:
+    unit: Unit = dataclasses.field(default_factory=Unit)
+
+
+@dataclasses.dataclass
+class UnitWithValues:
+    unit: Unit = dataclasses.field(default_factory=lambda: Unit(leaf=Inner(x=3.0), k=7.0))
+
+
 @pytest.fixture
 def registry() -> HydraZenRegistry:
     return HydraZenRegistry(store=hydra_zen.ZenStore())
@@ -214,3 +236,48 @@ def test_target_mapping_option_still_fills_the_field(registry):
     cfg = _compose(registry, selections={"settings/parameters/inner": "mapping"})
 
     assert instantiate(cfg).settings.parameters == Outer(inner=Inner(x=2.0))
+
+
+def test_block_between_keeps_its_default_values(registry):
+    registry.register_group_option("settings/parameters", "outer", UnitWithValues, default=True)
+    registry.register_group_option("settings/parameters/unit/leaf", "plain", Inner(x=2.0))
+
+    unit = instantiate(_compose(registry)).settings.parameters.unit
+
+    assert unit.leaf == Inner(x=3.0)
+    assert unit.k == 7.0
+
+
+@pytest.mark.parametrize(
+    ("overrides", "selected", "own_d", "sibling_d"),
+    [
+        (["settings.parameters.unit.der.x=4"], False, 2.0, 8.0),
+        (["settings.parameters.unit.leaf.x=4"], False, 8.0, 2.0),
+        ([], True, 4.0, 2.0),
+    ],
+    ids=["sibling_override", "leaf_override", "leaf_option"],
+)
+def test_block_between_keeps_its_conversion(registry, overrides, selected, own_d, sibling_d):
+    registry.register_group_option("settings/parameters", "outer", UnitOuter, default=True)
+    registry.register_group_option("settings/parameters/unit/leaf", "plain", Inner(x=2.0))
+    selections = {"settings/parameters/unit/leaf": "plain"} if selected else None
+
+    unit = instantiate(_compose(registry, *overrides, selections=selections)).settings.parameters.unit
+
+    assert unit.d == own_d
+    assert unit.der.d == sibling_d
+    assert unit.series.values == [1.0, 2.0]
+
+
+def test_groups_on_a_block_and_inside_it(registry):
+    registry.register_group_option("settings/parameters", "root", Root, default=True)
+    registry.register_group_option("settings/parameters/unit", "block", Outer(inner=Inner(x=5.0)))
+    registry.register_group_option("settings/parameters/unit/inner", "plain", Inner(x=2.0))
+    block = {"settings/parameters/unit": "block"}
+    both = {**block, "settings/parameters/unit/inner": "plain"}
+
+    block_only = instantiate(_compose(registry, selections=block, name="block")).settings.parameters
+    cfg = _compose(registry, selections=both, name="both")
+
+    assert block_only == Root(unit=Outer(inner=Inner(x=5.0)))
+    assert instantiate(cfg).settings.parameters == Root(unit=Outer(inner=Inner(x=2.0)))
