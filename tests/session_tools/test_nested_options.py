@@ -426,7 +426,8 @@ def _block(
     """Instantiate ``settings.parameters.block``, with ``selected`` picked for it."""
     selections = {"settings/parameters/block": selected} if selected else None
     cfg = _compose(registry, *overrides, selections=selections, name=name)
-    return instantiate(cfg).settings.parameters.block
+    parameters: Any = instantiate(cfg).settings.parameters
+    return parameters.block
 
 
 @pytest.mark.parametrize(

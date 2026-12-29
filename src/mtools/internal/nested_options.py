@@ -19,7 +19,6 @@ from omegaconf import MISSING
 
 from mtools.internal.typed_slot_parameters import dataclass_value
 
-
 #: A path that ends before its last name.
 _ABSENT = object()
 
