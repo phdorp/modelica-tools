@@ -732,3 +732,52 @@ def test_option_does_not_lose_derived_values_in_an_unregistered_run_config(regis
 
     with registry.activated(run_config=run_config), pytest.raises(ConfigCompositionException):
         hydra_zen.launch(run_config, lambda cfg: cfg, version_base=None)
+
+
+def test_settings_options_without_parameters_leave_the_blocks_alone(registry):
+    registry.register_group_option("settings/parameters", "outer", DerivedOuter, default=True)
+    registry.register_group_option("settings/parameters/block", "two", Derived(x=2.0), default=True)
+    registry.register_group_option("settings", "fast", RunSettings(parameters=MISSING, stop_time=3.0))
+    run_config = _experiment_run(registry)
+
+    before = _block(registry, "settings.parameters.block.x=4", name="before")
+    registry.register_experiment(
+        name="long", base_run_config=run_config,
+        overrides={"settings": RunSettings(parameters=MISSING, stop_time=100.0)},
+    )
+    after = _block(registry, "settings.parameters.block.x=4", name="after")
+
+    assert (before.d, after.d) == (8.0, 8.0)
+
+
+def test_frozen_block_next_to_an_unselected_settings_option(registry):
+    registry.register_group_option("settings/parameters", "outer", FrozenOuter, default=True)
+    registry.register_group_option("settings/parameters/block", "two", Frozen(x=2.0))
+    registry.register_group_option("settings", "fast", RunSettings(parameters=MISSING, stop_time=3.0))
+
+    assert _block(registry, selected="two") == Frozen(x=2.0)
+
+
+@dataclasses.dataclass
+class Loose:
+    k: float = 0.0
+    leaf: Any = MISSING
+    d: float = dataclasses.field(init=False)
+
+    def __post_init__(self) -> None:
+        self.d = 2 * self.k
+
+
+@dataclasses.dataclass
+class LooseOuter:
+    block: Loose = dataclasses.field(default_factory=Loose)
+
+
+def test_group_inside_a_block_that_no_option_reaches(registry):
+    registry.register_group_option("settings/parameters", "outer", LooseOuter, default=True)
+    registry.register_group_option("settings/parameters/block", "one", Loose(k=1.0))
+    registry.register_group_option("settings/parameters/block/leaf", "two", Inner(x=2.0))
+
+    block = _block(registry, "settings.parameters.block.k=4", "settings.parameters.block.leaf={}")
+
+    assert block.d == 8.0

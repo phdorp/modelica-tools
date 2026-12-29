@@ -34,8 +34,10 @@ def bare_packages(
     """Return the packages whose plain options are stored as bare values.
 
     A package qualifies when every value that can receive its options is a generated
-    node of their type. The decision covers all of a package's plain options, and a
-    package around or inside one that does not qualify does not qualify either.
+    node of their type. The decision covers all of a package's plain options. A
+    package also does not qualify when a plain option of an enclosing package that does
+    not qualify reaches it, or when one of its own plain options reaches such a package
+    inside it.
 
     Args:
         group_configs: Registered options by dotted package and option name.
@@ -49,7 +51,16 @@ def bare_packages(
         and not any(_inline_rejects(run, package, group_configs[package].values()) for run in run_configs)
     }
     # A mapping of values would not fit around or inside a plain field.
-    while dropped := {package for package in bare if any(overlap(package, other) for other in plain - bare)}:
+    links = [
+        (outer, inner) for outer in plain for inner in plain
+        if inner.startswith(f"{outer}.") and any(
+            _reaches(option, inner[len(outer) + 1:])
+            for option in group_configs[outer].values() if is_plain_dataclass(option)
+        )
+    ]
+    while dropped := {
+        package for link in links for package, other in (link, link[::-1]) if package in bare and other not in bare
+    }:
         bare -= dropped
     return frozenset(bare)
 
@@ -79,7 +90,7 @@ def _allows_bare(package: str, group_configs: Mapping[str, Mapping[str, object]]
                 continue
             if not _is_user_type(config):
                 return False
-            default = _default_at(config, package[len(outer) + 1:])
+            default = _walk(config, package[len(outer) + 1:])
             if default is _ABSENT:
                 continue
             if not all(_matches(option, default) for option in plain):
@@ -92,14 +103,12 @@ def _inline_rejects(run_config: object, path: str, options: Iterable[object]) ->
     """Whether the inline value of ``run_config`` at ``path`` takes no bare values.
 
     Only a generated node of the type of every plain option does: hydra-zen generates
-    none for ``MISSING`` or a plain dataclass instance. A path that ends earlier, at
-    ``MISSING`` or another value that is no dataclass, does not count.
+    none for ``MISSING`` or a plain dataclass instance. A path that ends earlier does
+    not count.
     """
-    value = run_config
-    for name in path.split("."):
-        if not dataclasses.is_dataclass(value):
-            return False
-        value = dataclass_value(value, name)
+    value = _walk(run_config, path)
+    if value is _ABSENT:
+        return False
     return not all(_is_node_of(value, option) for option in options if is_plain_dataclass(option))
 
 
@@ -114,24 +123,26 @@ def _is_node_of(node: object, option: object) -> bool:
     )
 
 
-def _default_at(config: object, path: str) -> object:
-    """Return the default at ``path`` below the user-written dataclass type ``config``.
+def _walk(config: object, path: str) -> object:
+    """Follow ``path`` through a dataclass type, instance or generated node.
 
     Returns:
-        ``_ABSENT`` when the path ends earlier, at ``MISSING`` or a missing field, and
-        ``None``, which no option matches, when another value is in the way.
+        The value or default at ``path``, or ``_ABSENT`` when the path ends earlier, at
+        a missing or ``init=False`` field or at a value that is no dataclass.
     """
-    names = path.split(".")
-    for depth, name in enumerate(names, start=1):
-        field = next((f for f in dataclasses.fields(cast(Any, config)) if f.name == name), None)
-        if field is None:
+    for name in path.split("."):
+        if not dataclasses.is_dataclass(config):
             return _ABSENT
-        if not field.init:
-            return None
+        if not any(field.name == name and field.init for field in dataclasses.fields(config)):
+            return _ABSENT
         config = dataclass_value(config, name)
-        if depth < len(names) and not is_plain_dataclass(config):
-            return _ABSENT if isinstance(config, str) and config == MISSING else None
     return config
+
+
+def _reaches(option: object, path: str) -> bool:
+    """Whether the plain ``option`` puts a value at ``path``; ``MISSING`` puts none."""
+    value = _walk(option, path)
+    return not (value is _ABSENT or isinstance(value, str) and value == MISSING)
 
 
 def _matches(option: object, default: object) -> bool:
