@@ -3,7 +3,7 @@
 import dataclasses
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 import hydra
 import hydra_zen
@@ -989,7 +989,7 @@ class NoInitOuter:
     ("group", "option"),
     [
         ("settings/parameters", NoInitOuter()),
-        ("settings", RunSettings(parameters={"block": Derived(x=5.0)})),
+        ("settings", RunSettings(parameters=cast(Any, {"block": Derived(x=5.0)}))),
     ],
     ids=["init_false_field", "mapping"],
 )
