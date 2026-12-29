@@ -13,7 +13,7 @@ from collections.abc import Iterable, Mapping, Sequence, Set
 from functools import partial
 from typing import Any, cast, get_type_hints
 
-from hydra_zen import get_target
+from hydra_zen import builds, get_target
 from hydra_zen.wrapper import default_to_config
 from omegaconf import MISSING
 
@@ -164,8 +164,12 @@ def _holds_dataclass(value: object) -> bool:
 
 
 def bare_values(option: object) -> dict[str, object]:
-    """Return the ``init`` values of a dataclass instance, without ``_target_``."""
-    values = {}
+    """Return the ``init`` values of a dataclass instance and its type as ``_target_``.
+
+    The generated node has the same ``_target_``. Without a node, as when no outer option
+    is selected, it still builds the type, and a plain field rejects it.
+    """
+    values: dict[str, object] = {"_target_": cast(Any, builds(type(option)))._target_}
     for field in dataclasses.fields(cast(Any, option)):
         if field.init:
             value = getattr(option, field.name)

@@ -16,7 +16,7 @@ from mtools.errors import ConfigError
 from mtools.hydra_registry import HydraZenRegistry, SlotOption, SlotRef
 from mtools.internal.hydra_state import config_store_scope
 from mtools.internal.run_config import instantiate
-from mtools.session_config import RunSettings
+from mtools.session_config import Build, RunSettings, SimulationRun
 
 
 @dataclasses.dataclass
@@ -710,3 +710,25 @@ def test_inline_generated_node_of_another_type_gets_no_bare_values(registry):
         return
 
     assert unit.leaf == Inner(x=2.0)
+
+
+def test_option_builds_its_type_without_an_outer_option(registry):
+    registry.register_group_option("settings/parameters", "outer", DerivedOuter)
+    registry.register_group_option("settings/parameters/block", "plain", Derived(x=2.0))
+
+    cfg = _compose(registry, selections={"settings/parameters/block": "plain"})
+
+    assert instantiate(cfg).settings.parameters["block"].d == 4.0
+
+
+def test_option_does_not_lose_derived_values_in_an_unregistered_run_config(registry):
+    outer = dataclasses.make_dataclass("OuterDerivedMissing", [("block", Derived, MISSING)])
+    registry.register_group_option("settings/parameters", "outer", DerivedOuter)
+    registry.register_group_option("settings/parameters/block", "plain", Derived(x=2.0))
+    run_config = registry.build_run_config(
+        base=SimulationRun, build=Build(model_path=Path("M.mo"), model_name="M"),
+        settings=RunSettings(parameters=outer()), selections={"settings/parameters/block": "plain"},
+    )
+
+    with registry.activated(run_config=run_config), pytest.raises(ConfigCompositionException):
+        hydra_zen.launch(run_config, lambda cfg: cfg, version_base=None)

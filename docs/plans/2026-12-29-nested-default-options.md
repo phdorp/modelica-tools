@@ -136,3 +136,5 @@ Existing tests keep passing. Change an existing assertion only if it states a li
 **Docs.** In "Config groups", limit the stated drawbacks (frozen, `init=False`, mixed groups) to what is left: groups with an option whose type differs from the field's default, blocks that are `MISSING` or come from an option registered as an instance, and blocks around or inside those. Say that such an option matters even when it is not selected. Update the docstrings that describe the old behaviour, `add_to_hydra_store` included.
 
 **Checks:** `uv run pytest tests`, `uv run mypy src tests`, `uv run isort --check-only src tests examples`, and `uv run pytest tests` in `examples/`.
+
+**Amendment.** The mapping carries `_target_` after all, at every level. It is the same as in the generated node, so it merges there. Without a receiving node (no outer option selected) the option still becomes its dataclass, where values alone stayed a mapping and lost derived values without an error. In a plain field, as an unregistered run config can have, it is an error instead of a stale value.
