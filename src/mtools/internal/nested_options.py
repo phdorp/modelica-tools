@@ -13,10 +13,15 @@ from collections.abc import Iterable, Mapping, Sequence, Set
 from functools import partial
 from typing import Any, cast, get_type_hints
 
+from hydra_zen import get_target
 from hydra_zen.wrapper import default_to_config
 from omegaconf import MISSING
 
 from mtools.internal.typed_slot_parameters import dataclass_value
+
+
+#: A path that ends before its last name.
+_ABSENT = object()
 
 
 def is_plain_dataclass(value: object) -> bool:
@@ -37,7 +42,8 @@ def bare_packages(
     run_configs = list(run_configs)
     bare = {
         package for package in plain
-        if _allows_bare(package, group_configs) and not any(_inline_unconverted(run, package) for run in run_configs)
+        if _allows_bare(package, group_configs)
+        and not any(_inline_rejects(run, package, group_configs[package].values()) for run in run_configs)
     }
     # A mapping of values would not fit around or inside a plain field.
     while dropped := {package for package in bare if any(overlap(package, other) for other in plain - bare)}:
@@ -70,32 +76,58 @@ def _allows_bare(package: str, group_configs: Mapping[str, Mapping[str, object]]
                 continue
             if not _is_user_type(config):
                 return False
-            if not _leads_to_field(config, package[len(outer) + 1:]):
-                continue
             default = _default_at(config, package[len(outer) + 1:])
+            if default is _ABSENT:
+                continue
             if not all(_matches(option, default) for option in plain):
                 return False
             reached = True
     return reached
 
 
-def _inline_unconverted(run_config: object, path: str) -> bool:
-    """Whether ``run_config`` has ``MISSING`` or a plain dataclass instance at ``path``.
+def _inline_rejects(run_config: object, path: str, options: Iterable[object]) -> bool:
+    """Whether the inline value of ``run_config`` at ``path`` takes no bare values.
 
-    hydra-zen generates no node there, so a mapping would arrive as written. A path that
-    ends earlier does not count.
+    Only a generated node of the type of every plain option does: hydra-zen generates
+    none for ``MISSING`` or a plain dataclass instance. A path that ends earlier, at
+    ``MISSING`` or another value that is no dataclass, does not count.
     """
     value = run_config
     for name in path.split("."):
         if not dataclasses.is_dataclass(value):
             return False
         value = dataclass_value(value, name)
-    return (isinstance(value, str) and value == MISSING) or is_plain_dataclass(value)
+    return not all(_is_node_of(value, option) for option in options if is_plain_dataclass(option))
+
+
+def _is_node_of(node: object, option: object) -> bool:
+    """Whether ``node`` is generated for the type of ``option``, nested nodes included."""
+    if not (dataclasses.is_dataclass(node) and hasattr(node, "_target_")):
+        return False
+    return get_target(cast(Any, node)) is type(option) and all(
+        _is_node_of(dataclass_value(node, field.name), value)
+        for field in dataclasses.fields(cast(Any, option))
+        if field.init and _is_instance(value := getattr(option, field.name))
+    )
 
 
 def _default_at(config: object, path: str) -> object:
-    for name in path.split("."):
+    """Return the default at ``path`` below the user-written dataclass type ``config``.
+
+    Returns:
+        ``_ABSENT`` when the path ends earlier, at ``MISSING`` or a missing field, and
+        ``None``, which no option matches, when another value is in the way.
+    """
+    names = path.split(".")
+    for depth, name in enumerate(names, start=1):
+        field = next((f for f in dataclasses.fields(cast(Any, config)) if f.name == name), None)
+        if field is None:
+            return _ABSENT
+        if not field.init:
+            return None
         config = dataclass_value(config, name)
+        if depth < len(names) and not is_plain_dataclass(config):
+            return _ABSENT if isinstance(config, str) and config == MISSING else None
     return config
 
 
@@ -166,17 +198,6 @@ def _is_user_type(config: object) -> bool:
     if not (isinstance(config, type) and dataclasses.is_dataclass(config)) or config.__module__ == "types":
         return False
     return all(field.name != "_target_" for field in dataclasses.fields(config))
-
-
-def _leads_to_field(config: object, path: str) -> bool:
-    """Whether plain defaults lead from ``config`` to an ``init`` field at ``path``."""
-    parents, _, name = path.rpartition(".")
-    if parents:
-        if not _leads_over_plain_defaults(config, parents):
-            return False
-        for parent in parents.split("."):
-            config = dataclass_value(config, parent)
-    return any(field.name == name and field.init for field in dataclasses.fields(cast(type, config)))
 
 
 def _leads_over_plain_defaults(config: object, path: str) -> bool:

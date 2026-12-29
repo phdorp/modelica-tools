@@ -12,6 +12,7 @@ from hydra.core.config_store import ConfigStore
 from hydra.errors import ConfigCompositionException
 from hydra_zen import MISSING
 
+from mtools.errors import ConfigError
 from mtools.hydra_registry import HydraZenRegistry, SlotOption, SlotRef
 from mtools.internal.hydra_state import config_store_scope
 from mtools.internal.run_config import instantiate
@@ -665,3 +666,46 @@ def test_dataclass_type_option_inside_a_block_with_a_plain_option(registry):
     cfg = _compose(registry, selections=selections)
 
     assert instantiate(cfg).settings.parameters.unit.leaf == Sub()
+
+
+@dataclasses.dataclass
+class StageNode:
+    unit: Any = hydra_zen.builds(Stage, leaf=Sub(), populate_full_signature=True)
+
+
+@dataclasses.dataclass
+class StageNone:
+    unit: Optional[Stage] = None
+
+
+@pytest.mark.parametrize("other", [StageNode, StageNone], ids=["generated_node_between", "none_between"])
+def test_outer_option_without_a_plain_default_between_gets_no_bare_values(registry, other):
+    registry.register_group_option("settings/parameters", "typed", StageOuter, default=True)
+    registry.register_group_option("settings/parameters", "other", other)
+    registry.register_group_option("settings/parameters/unit/leaf", "two", Inner(x=2.0))
+    selections = {"settings/parameters": "other", "settings/parameters/unit/leaf": "two"}
+
+    # Such an option never took a plain option for certain: the right value or an error.
+    try:
+        unit = instantiate(_compose(registry, selections=selections)).settings.parameters.unit
+    except (ConfigCompositionException, ConfigError):
+        return
+
+    assert unit.leaf == Inner(x=2.0)
+
+
+def test_inline_generated_node_of_another_type_gets_no_bare_values(registry):
+    registry.register_group_option("settings/parameters", "typed", StageOuter, default=True)
+    registry.register_group_option("settings/parameters/unit/leaf", "two", Inner(x=2.0))
+    registry.create_run(
+        model_name="M", model_path=Path("M.mo"), name="inline", settings=RunSettings(parameters=StageNode()),
+        selections={"settings/parameters": None, "settings/parameters/unit/leaf": "two"},
+    )
+
+    # The right value or an error.
+    try:
+        unit = instantiate(registry.compose("inline")).settings.parameters.unit
+    except ConfigCompositionException:
+        return
+
+    assert unit.leaf == Inner(x=2.0)
