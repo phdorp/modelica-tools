@@ -111,11 +111,13 @@ A group can also fill a nested parameter block, for example `settings/parameters
 Under an outer option registered as a type, such a block usually stays as hydra-zen generates it, and the option only sets its values: a frozen block can be filled and overridden, and its `init=False` values follow. Otherwise the block behaves as a plain structured config: a frozen block cannot be filled or overridden, its `init=False` values are not recomputed, a `Sequence[float]` field is rejected, and `_target_` mappings in the group no longer fit. That happens when:
 
 - an option of the group differs in type from the field's default, for example a subclass, or holds a dataclass where the default holds none, or in a list or mapping;
-- the block is `MISSING` or a plain instance in the outer option or in the inline settings of a run config, or comes from an outer option registered as an instance;
+- the block is `MISSING` or a plain instance in an outer option or in the inline settings of a run config;
+- the block is below a field that is `MISSING` or `None` and annotated with a dataclass, such as `unit: Unit = MISSING`;
+- an outer option registered as an instance holds a value for the block;
 - an outer option is a mapping or a `hydra_zen.builds` node, or a group at or inside the block has a dataclass type or `builds` node as an option;
-- a block around or inside it is in one of these cases.
+- a block around or inside it is in one of these cases, and the options of the outer one hold the inner one.
 
-Such an option or run config counts even when it is not selected.
+Such an option or run config counts even when it is not selected. A `settings` option with `parameters=MISSING` holds no block.
 
 Group options are shared by every run config in the registry.
 
@@ -209,7 +211,7 @@ registry.register_experiment(
 
 - `overrides` maps a group to a config instance that replaces that group's default. `selections` maps a group to the name of a registered option, or to `None` to drop that group's default for this experiment only.
 - Each experiment is bound to every run config whose defaults include the `experiment` group, both the ones registered now and the ones registered later. A reference model's run config therefore gets the same experiments.
-- An experiment can set a group that the run config does not select. This fails with "No match in the defaults list" when another bound run config does list the group, when a listed group or a slot fills part of the same block, or when a group option has a `defaults` list of its own. Create the run config with `selections={group: None}` then, which lists the group without choosing an option.
+- An experiment can set a group that the run config does not select. This fails with "No match in the defaults list" when another bound run config does list the group, when a listed group or a slot fills part of the same block, when a group option has a `defaults` list of its own, or when the group fills `_global_`. Create the run config with `selections={group: None}` then, which lists the group without choosing an option.
 - `ExperimentSpec(name, overrides, selections)` with `register_experiments(specs, base_run_config=...)` replays one set of experiments in several registries.
 - `compose_experiment(name, run_config=...)` returns the composed config, and `get_experiment_run_config` returns the run config it uses. The `mtools.testing` base classes run experiments in pytest, and their sweep bases sweep slot options with `sweep_slots` (slot group name to option names, swept as `build/slot/<name>=a,b`).
 
