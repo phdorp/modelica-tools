@@ -16,6 +16,7 @@ from omegaconf import DictConfig
 
 import mtools.internal.hydra_state as hydra_state
 import mtools.session_config as session_config
+from mtools.internal.nested_options import conversion_arguments, plain_fields
 from mtools.internal.typed_slot_parameters import (GroupSelection,
                                                    check_receiving_field,
                                                    dataclass_value,
@@ -319,12 +320,10 @@ class HydraZenRegistry:
             canonical_group = self._package_to_group[normalized_path]
 
         # Reuse or create the ZenStore for this package's normalized path.
-        group_store = self._group_stores.get(normalized_path)
-        if group_store is None:
-            group_store = self._store(group=canonical_group, package=normalized_path)
-            self._group_stores[normalized_path] = group_store
+        if normalized_path not in self._group_stores:
+            self._group_stores[normalized_path] = self._store(group=canonical_group, package=normalized_path)
 
-        group_store(config, name=name)
+        self._store_option(normalized_path, name, config)
         self._group_configs.setdefault(normalized_path, {})[name] = config
 
         if default:
@@ -332,6 +331,16 @@ class HydraZenRegistry:
                 raise ValueError(f"The `group_id` {canonical_group} is already present in the defaults list.")
             else:
                 self._hydra_defaults[canonical_group] = name
+
+    def _store_option(self, package: str, name: str, config: Any) -> None:
+        """Store a group option, leaving plain the nested defaults that a group fills."""
+        plain = plain_fields(config, self._nested_paths(package))
+        self._group_stores[package](config, name=name, **conversion_arguments(config, plain))
+
+    def _nested_paths(self, package: str) -> list[str]:
+        """Return the registered packages below ``package``, relative to it."""
+        prefix = f"{package}."
+        return [other[len(prefix):] for other in self._package_to_group if other.startswith(prefix)]
 
     def register_group_options(
         self,
