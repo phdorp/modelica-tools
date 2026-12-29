@@ -106,6 +106,8 @@ To run an FMU instead of a native build, pass `fmu=FmuExport()` to `create_run`,
 - **`settings/parameters`** holds parameter dataclass instances. Select one with `settings/parameters=<option>`.
 - **`settings`** holds `RunSettings` instances. Their `parameters` are merged with the `settings/parameters` group, so leave them `MISSING`.
 
+A group can also fill a nested parameter block, for example `settings/parameters/atmosphere`, with a plain dataclass instance. The field may have a `default_factory`, whose default applies when no option is selected, or be `MISSING`, in which case an option must be selected. Register such options as instances, not as `hydra_zen.builds` nodes.
+
 Group options are shared by every run config in the registry.
 
 ## Slots

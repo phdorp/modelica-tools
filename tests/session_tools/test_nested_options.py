@@ -6,8 +6,10 @@ from pathlib import Path
 
 import hydra_zen
 import pytest
+from hydra_zen import MISSING
 
 from mtools.hydra_registry import HydraZenRegistry
+from mtools.internal.hydra_state import config_store_scope
 from mtools.internal.run_config import instantiate
 
 
@@ -19,6 +21,21 @@ class Inner:
 @dataclasses.dataclass
 class Outer:
     inner: Inner = dataclasses.field(default_factory=Inner)
+
+
+@dataclasses.dataclass
+class OuterMissing:
+    inner: Inner = MISSING
+
+
+@dataclasses.dataclass
+class Root:
+    unit: Outer = dataclasses.field(default_factory=Outer)
+
+
+@dataclasses.dataclass
+class Sub(Inner):
+    y: float = 5.0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -96,3 +113,93 @@ def test_sibling_defaults_keep_their_conversion(registry):
     assert parameters.name == 1.0
     assert parameters.derived.d == 8.0
     assert parameters.series.values == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("as_instance", [False, True], ids=["type", "instance"])
+@pytest.mark.parametrize("outer", [OuterMissing, Outer], ids=["missing", "default_factory"])
+def test_missing_and_default_factory_fields_accept_the_same_option(registry, outer, as_instance):
+    option = outer() if as_instance else outer
+    registry.register_group_option("settings/parameters", "outer", option, default=True)
+    registry.register_group_option("settings/parameters/inner", "plain", Inner(x=2.0))
+
+    cfg = _compose(registry, selections={"settings/parameters/inner": "plain"})
+
+    assert cfg.settings.parameters.inner.x == 2.0
+
+
+def test_default_applies_without_a_selection(registry):
+    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+    registry.register_group_option("settings/parameters/inner", "plain", Inner(x=2.0))
+
+    unselected = _compose(registry)
+    overridden = registry.compose("run", overrides=["settings.parameters.inner.x=4"])
+
+    assert unselected.settings.parameters.inner.x == 1.0
+    assert overridden.settings.parameters.inner.x == 4.0
+
+
+def test_nested_group_registered_after_composing(registry):
+    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+    _compose(registry, name="before")
+    registry.register_group_option("settings/parameters/inner", "plain", Inner(x=2.0))
+
+    cfg = _compose(registry, selections={"settings/parameters/inner": "plain"}, name="after")
+
+    assert cfg.settings.parameters.inner.x == 2.0
+
+
+def test_experiment_override_fills_default_factory_field(registry):
+    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+    run_config = registry.create_run(
+        model_name="M", model_path=Path("M.mo"), name="run", include_experiment_group=True
+    )
+    registry.register_experiment(
+        name="filled", base_run_config=run_config, overrides={"settings/parameters/inner": Inner(x=3.0)}
+    )
+    # Hydra only overrides a group in the defaults list, so compose a run config created afterwards.
+    later = registry.create_run(
+        model_name="M", model_path=Path("M.mo"), name="later", include_experiment_group=True,
+        selections={"settings/parameters/inner": None},
+    )
+
+    cfg = registry.compose_experiment("filled", run_config=later)
+
+    assert cfg.settings.parameters.inner.x == 3.0
+
+
+def test_option_two_levels_down(registry):
+    registry.register_group_option("settings/parameters", "root", Root, default=True)
+    registry.register_group_option("settings/parameters/unit/inner", "plain", Inner(x=2.0))
+
+    cfg = _compose(registry, selections={"settings/parameters/unit/inner": "plain"})
+
+    assert cfg.settings.parameters.unit.inner.x == 2.0
+
+
+def test_subclass_option_adds_its_fields(registry):
+    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+    registry.register_group_option("settings/parameters/inner", "sub", Sub())
+
+    cfg = _compose(registry, selections={"settings/parameters/inner": "sub"})
+
+    assert cfg.settings.parameters.inner.y == 5.0
+
+
+def test_nested_group_elsewhere_leaves_the_option_alone(registry):
+    registry.register_group_option("settings/parameters", "siblings", Siblings, default=True)
+    registry.register_group_option("other/inner", "plain", Inner(x=2.0))
+
+    cfg = _compose(registry, "settings.parameters.frozen.x=4", "settings.parameters.derived.x=4")
+    parameters = instantiate(cfg).settings.parameters
+
+    assert parameters.frozen == Frozen(x=4.0)
+    assert parameters.derived.d == 8.0
+
+
+def test_unchanged_options_are_not_queued_again(registry):
+    registry.register_group_option("settings/parameters", "outer", Outer)
+    with config_store_scope():
+        registry.add_to_hydra_store()
+        registry.register_group_option("settings/parameters/unrelated", "plain", Inner())
+
+        registry.add_to_hydra_store()

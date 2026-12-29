@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Iterable
-from typing import Any, get_type_hints
+from typing import Any, cast, get_type_hints
 
 from hydra_zen.wrapper import default_to_config
 
@@ -62,7 +62,7 @@ def with_plain_fields(config: type, plain: frozenset[str]) -> type:
     """
     if not plain:
         return config
-    generated = default_to_config(config)
+    generated = cast(type, default_to_config(config))
     hints = get_type_hints(config)
     # Redeclared rather than passed to `builds`, whose options share names such as `frozen`.
     redeclared = [
