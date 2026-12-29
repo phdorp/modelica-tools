@@ -5,8 +5,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Optional
 
+import hydra
 import hydra_zen
 import pytest
+from hydra.core.config_store import ConfigStore
 from hydra.errors import ConfigCompositionException
 from hydra_zen import MISSING
 
@@ -529,3 +531,96 @@ def test_inline_settings_of_a_run_config_keep_derived_values(registry, parameter
     )
 
     assert instantiate(registry.compose("inline")).settings.parameters.block.d == 4.0
+
+
+@dataclasses.dataclass
+class Stage:
+    leaf: Inner = dataclasses.field(default_factory=Inner)
+    k: float = 0.0
+    d: float = dataclasses.field(init=False)
+
+    def __post_init__(self) -> None:
+        self.d = 2 * self.leaf.x
+
+
+@dataclasses.dataclass
+class SubStage(Stage):
+    extra: float = 1.0
+
+
+@dataclasses.dataclass
+class StageOuter:
+    unit: Stage = dataclasses.field(default_factory=Stage)
+
+
+@pytest.mark.parametrize(
+    ("block", "leaf"),
+    [(None, Inner(x=2.0)), (Stage(k=1.0), Inner(x=2.0)), (Stage(k=1.0), Sub(x=2.0)), (SubStage(k=1.0), Inner(x=2.0))],
+    ids=["leaf_only", "both", "subclass_leaf", "subclass_block"],
+)
+def test_groups_two_levels_down_recompute_derived_values(registry, block, leaf):
+    registry.register_group_option("settings/parameters", "outer", StageOuter, default=True)
+    registry.register_group_option("settings/parameters/unit/leaf", "two", leaf)
+    selections = {"settings/parameters/unit/leaf": "two"}
+    if block is not None:
+        registry.register_group_option("settings/parameters/unit", "block", block)
+        selections["settings/parameters/unit"] = "block"
+
+    cfg = _compose(registry, selections=selections)
+    unit = instantiate(cfg).settings.parameters.unit
+
+    assert unit.leaf == leaf
+    # The fallback does not recompute `init=False` values.
+    exact = type(leaf) is Inner and type(block) is not SubStage
+    assert unit.d == (4.0 if exact else 2.0)
+    assert unit.k == (0.0 if block is None else 1.0)
+    assert type(unit) is (Stage if block is None else type(block))
+
+
+@pytest.mark.parametrize("to_hydra_store", [False, True], ids=["compose", "hydra_store"])
+def test_a_later_subclass_option_moves_the_group_to_the_fallback(registry, to_hydra_store):
+    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+    registry.register_group_option("settings/parameters/inner", "exact", Inner(x=2.0), default=True)
+    registry.create_run(model_name="M", model_path=Path("M.mo"), name="run")
+    with config_store_scope():
+        if to_hydra_store:
+            registry.add_to_hydra_store()
+        else:
+            registry.compose("run", overrides=["settings/parameters/inner=exact"])
+        registry.register_group_option("settings/parameters/inner", "sub", Sub(x=3.0))
+        if to_hydra_store:
+            registry.add_to_hydra_store(overwrite_ok=True)
+
+        for name, option in {"exact": Inner(x=2.0), "sub": Sub(x=3.0)}.items():
+            override = [f"settings/parameters/inner={name}"]
+            if to_hydra_store:
+                with hydra.initialize(version_base=None, config_path=None):
+                    cfg = hydra.compose("run", overrides=override)
+            else:
+                cfg = registry.compose("run", overrides=override)
+            assert instantiate(cfg).settings.parameters == Outer(inner=option)
+
+
+@pytest.mark.parametrize("listed", [False, True], ids=["unlisted", "listed"])
+def test_experiment_override_recomputes_a_derived_block(registry, listed):
+    registry.register_group_option("settings/parameters", "outer", DerivedOuter, default=True)
+    if listed:
+        registry.register_group_option("settings/parameters/block", "two", Derived(x=2.0), default=True)
+    registry.register_experiment(
+        name="filled", base_run_config=_experiment_run(registry),
+        overrides={"settings/parameters/block": Derived(x=3.0)},
+    )
+
+    cfg = registry.compose_experiment("filled")
+
+    assert instantiate(cfg).settings.parameters.block.d == 6.0
+
+
+def test_unchanged_bare_options_are_not_queued_again(registry):
+    registry.register_group_option("settings/parameters", "outer", Outer)
+    registry.register_group_option("settings/parameters/inner", "plain", Inner())
+    with config_store_scope():
+        registry.add_to_hydra_store()
+        registry.register_group_option("settings/parameters/unrelated", "plain", Inner())
+
+        registry.add_to_hydra_store()
