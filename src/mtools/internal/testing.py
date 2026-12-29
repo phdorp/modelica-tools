@@ -10,10 +10,12 @@ entry points (experiment base classes, aliases, sweep types) live in
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import re
-from collections.abc import Callable, Collection, Hashable, Mapping
+from collections.abc import Callable, Collection, Hashable, Iterator, Mapping
+from functools import partial
 from itertools import product
 from typing import TYPE_CHECKING, TypeAlias, cast
 
@@ -24,6 +26,7 @@ from omegaconf import DictConfig, OmegaConf
 
 from mtools import sim_tools
 from mtools.hydra_registry import EXPERIMENT_GROUP
+from mtools.internal.failure_plot import SignalPlot, with_plot
 
 if TYPE_CHECKING:
     from mtools.hydra_registry import RunConfig
@@ -319,6 +322,43 @@ def _compare_solutions(
         raise TypeError(f"{context}: unsupported reference solution type {type(reference).__name__!r}")
 
 
+@contextlib.contextmanager
+def _plot_on_failure(comparable: bool, build: Callable[[], SignalPlot]) -> Iterator[None]:
+    """Append the plot ``build`` describes to an ``AssertionError`` if the two columns are ``comparable``."""
+    try:
+        yield
+    except AssertionError as error:
+        if comparable:
+            error.args = (with_plot(str(error), build),)
+        raise
+
+
+def _time_axis(reference: pd.DataFrame, column: Hashable) -> pd.Series | None:
+    """The x-axis for a plot of ``column``: the first ``time`` column of ``reference``.
+
+    ``None`` when there is none, or when ``time`` itself differs.
+    """
+    if column == "time" or "time" not in reference.columns:
+        return None
+    return reference.iloc[:, list(reference.columns).index("time")]
+
+
+def _match_plot(
+    actual: pd.DataFrame, reference: pd.DataFrame, column: Hashable, atol: float, rtol: float
+) -> SignalPlot:
+    """The plot of ``column``, which differs by more than the tolerance."""
+    close = np.isclose(actual[column], reference[column], rtol=rtol, atol=atol, equal_nan=True)
+    return SignalPlot(
+        str(column),
+        actual[column],
+        _time_axis(reference, column),
+        {"reference": reference[column]},
+        first=int(np.argmin(close)),
+        atol=atol,
+        rtol=rtol,
+    )
+
+
 def assert_solutions_match(
     actual: Solution,
     reference: Solution,
@@ -342,6 +382,9 @@ def assert_solutions_match(
     Dict references require the same key set and are compared recursively;
     ``context`` is extended with each key so failures identify the offending
     experiment or sweep combination.
+
+    A differing value also saves a plot of the first such signal with its
+    tolerance band, see :mod:`mtools.internal.failure_plot`.
 
     Args:
         actual: Candidate solution structure (data frame or dict of them).
@@ -369,13 +412,15 @@ def assert_solutions_match(
         for column in reference.columns:
             if interpolate and column == "time":
                 continue
-            np.testing.assert_allclose(
-                actual[column],
-                reference[column],
-                rtol=rtol,
-                atol=atol,
-                err_msg=f"{context}: signal {column!r} differs",
-            )
+            build = partial(_match_plot, actual, reference, column, atol, rtol)
+            with _plot_on_failure(actual[column].shape == reference[column].shape, build):
+                np.testing.assert_allclose(
+                    actual[column],
+                    reference[column],
+                    rtol=rtol,
+                    atol=atol,
+                    err_msg=f"{context}: signal {column!r} differs",
+                )
 
     _compare_solutions(actual, reference, compare_tables, context=context)
 
@@ -393,6 +438,10 @@ def assert_solutions_identical(actual: Solution, reference: Solution, *, context
     missing value equals only the same kind of missing value. Dict solutions
     require the same key set and are compared recursively; ``context`` is
     extended with each key.
+
+    A differing value also saves a plot of the first such signal, without a
+    tolerance band, and names it in the message as
+    :func:`mtools.testing.assert_signal` does.
 
     Args:
         actual: Candidate solution structure (data frame or dict of them).
@@ -418,9 +467,20 @@ def _assert_tables_identical(actual: pd.DataFrame, reference: pd.DataFrame, cont
         raise AssertionError(f"{context}: solution length differs ({len(actual)} != {len(reference)})")
     _assert_values_identical(actual.index, reference.index, f"{context}: row index")
     for position, column in enumerate(reference.columns):  # by position, since names can repeat
-        _assert_values_identical(
-            actual.iloc[:, position], reference.iloc[:, position], f"{context}: signal {column!r}"
-        )
+        values, expected = actual.iloc[:, position], reference.iloc[:, position]
+        build = partial(_identity_plot, values, expected, reference, column)
+        with _plot_on_failure(values.dtype == expected.dtype, build):
+            _assert_values_identical(values, expected, f"{context}: signal {column!r}")
+
+
+def _identity_plot(
+    actual: pd.Series, reference: pd.Series, table: pd.DataFrame, column: Hashable
+) -> SignalPlot:
+    """The plot of ``column``, whose values differ in some bit from those in the reference ``table``."""
+    first = _first_difference(*_values_of(actual, reference))
+    assert first is not None, "plotted only after a failed comparison"
+    time = _time_axis(table, column)
+    return SignalPlot(str(column), actual, time, {"reference": reference}, first=first)
 
 
 def _assert_values_identical(
@@ -430,15 +490,13 @@ def _assert_values_identical(
     # Extension dtypes (e.g. ``Float64``) can convert to the same NumPy dtype, so compare them first.
     if actual.dtype != reference.dtype:
         raise AssertionError(f"{label} dtype differs ({actual.dtype} != {reference.dtype})")
-    # A nullable integer column would convert to float, which rounds large integers.
-    as_dtype = object if isinstance(reference.dtype, pd.api.extensions.ExtensionDtype) else None
-    actual_values = actual.to_numpy(dtype=as_dtype)
-    reference_values = reference.to_numpy(dtype=as_dtype)
-    if reference_values.dtype.kind == "O":
-        for row, (value, expected) in enumerate(zip(actual_values, reference_values, strict=True)):
-            if not _is_same_object_value(value, expected):
-                raise AssertionError(f"{label} differs in row {row} ({value!r} != {expected!r})")
+    actual_values, reference_values = _values_of(actual, reference)
+    row = _first_difference(actual_values, reference_values)
+    if row is None:
         return
+    if reference_values.dtype.kind == "O":
+        value, expected = actual_values[row], reference_values[row]
+        raise AssertionError(f"{label} differs in row {row} ({value!r} != {expected!r})")
     np.testing.assert_array_equal(actual_values, reference_values, strict=True, err_msg=f"{label} differs")
     if reference_values.dtype.kind in "fc":
         np.testing.assert_array_equal(
@@ -447,6 +505,32 @@ def _assert_values_identical(
             strict=True,
             err_msg=f"{label} differs in its bit pattern",
         )
+
+
+def _first_difference(actual: np.ndarray, reference: np.ndarray) -> int | None:
+    """The first row in which two equally long arrays of the same dtype differ, or ``None``.
+
+    Values differ when their bytes do; Python objects as in :func:`_is_same_object_value`.
+    """
+    if reference.dtype.kind == "O":
+        # Lazily: comparing rows past the first difference could raise.
+        pairs = enumerate(zip(actual, reference, strict=True))
+        return next((row for row, pair in pairs if not _is_same_object_value(*pair)), None)
+    values, expected = (
+        np.ascontiguousarray(array).view(np.uint8).reshape(len(array), array.dtype.itemsize)
+        for array in (actual, reference)
+    )
+    rows = np.flatnonzero((values != expected).any(axis=1))
+    return int(rows[0]) if rows.size else None
+
+
+def _values_of(
+    actual: pd.Series | pd.Index, reference: pd.Series | pd.Index
+) -> tuple[np.ndarray, np.ndarray]:
+    """The values of two columns or indexes of the same dtype, as compared bit for bit."""
+    # A nullable integer column would convert to float, which rounds large integers.
+    as_dtype = object if isinstance(reference.dtype, pd.api.extensions.ExtensionDtype) else None
+    return actual.to_numpy(dtype=as_dtype), reference.to_numpy(dtype=as_dtype)
 
 
 def _is_same_object_value(value: object, expected: object) -> bool:

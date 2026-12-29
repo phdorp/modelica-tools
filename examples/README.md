@@ -225,6 +225,8 @@ solution lengths differ, or if any signal value differs beyond `eps` (absolute t
 defaulting to `numpy.finfo(float).eps`). Override `eps` on the test class to allow known
 numerical differences. The comparison is explicit, so a test can assert physical properties
 before comparing against the reference.
+A failing value comparison also saves a plot and names it in the message, see
+[Assert a sampled signal](../README.md#assert-a-sampled-signal).
 
 See `tests/test_reference_comparison.py` for the complete example.
 
