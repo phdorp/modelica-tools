@@ -9,7 +9,7 @@ Otherwise the field that receives it stays plain.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Iterable, Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from functools import partial
 from types import UnionType
 from typing import Any, Union, cast, get_args, get_origin, get_type_hints
@@ -31,8 +31,12 @@ def is_plain_dataclass(value: object) -> bool:
     return dataclasses.is_dataclass(value) and not isinstance(value, type) and not hasattr(value, "_target_")
 
 
+#: What was read from a config's values, by its id and a path; holds the config itself.
+Memo = dict[tuple[int, str], tuple[object, object]]
+
+
 def bare_packages(
-    group_configs: Mapping[str, Mapping[str, object]], run_configs: Iterable[object]
+    group_configs: Mapping[str, Mapping[str, object]], run_configs: Iterable[object], memo: Memo
 ) -> frozenset[str]:
     """Return the packages whose plain options are stored as bare values.
 
@@ -45,12 +49,13 @@ def bare_packages(
     Args:
         group_configs: Registered options by dotted package and option name.
         run_configs: Registered run configs, whose inline values also receive options.
+        memo: Kept between calls, so that each option's values are read only once.
     """
     plain = {package for package, options in group_configs.items() if any(map(is_plain_dataclass, options.values()))}
     run_configs = list(run_configs)
     bare = {
         package for package in plain
-        if _allows_bare(package, group_configs)
+        if _allows_bare(package, group_configs, memo)
         and not any(_inline_rejects(run, package, group_configs[package].values()) for run in run_configs)
     }
     # A mapping of values would not fit around or inside a plain field.
@@ -73,7 +78,7 @@ def overlap(package: str, other: str) -> bool:
     return f"{package}.".startswith(f"{other}.") or f"{other}.".startswith(f"{package}.")
 
 
-def _allows_bare(package: str, group_configs: Mapping[str, Mapping[str, object]]) -> bool:
+def _allows_bare(package: str, group_configs: Mapping[str, Mapping[str, object]], memo: Memo) -> bool:
     # A generated node rejects a dataclass type or `builds` node, which a plain field takes.
     if any(
         dataclasses.is_dataclass(option) and not is_plain_dataclass(option)
@@ -82,7 +87,10 @@ def _allows_bare(package: str, group_configs: Mapping[str, Mapping[str, object]]
         for option in options.values()
     ):
         return False
-    plain = [option for option in group_configs[package].values() if is_plain_dataclass(option)]
+    shapes = [
+        _remembered(memo, option, "", partial(_shape, option))
+        for option in group_configs[package].values() if is_plain_dataclass(option)
+    ]
     reached = False
     for outer, options in group_configs.items():
         if not package.startswith(f"{outer}."):
@@ -93,10 +101,11 @@ def _allows_bare(package: str, group_configs: Mapping[str, Mapping[str, object]]
                 continue
             if not _is_user_type(config):
                 return False
-            default = _walk(config, package[len(outer) + 1:])
+            path = package[len(outer) + 1:]
+            default = _remembered(memo, config, path, partial(_default_shape, config, path))
             if default is _ABSENT:
                 continue
-            if not all(_matches(option, default) for option in plain):
+            if default is None or any(shape != default for shape in shapes):
                 return False
             reached = True
     return reached
@@ -169,20 +178,42 @@ def _reaches(option: object, path: str) -> bool:
     return not (value is _ABSENT or isinstance(value, str) and value == MISSING)
 
 
-def _matches(option: object, default: object) -> bool:
-    """Whether the values of ``option`` fit the node generated for ``default``."""
-    if type(option) is not type(default):
-        return False
-    for field in dataclasses.fields(cast(Any, option)):
+def _remembered(memo: Memo, config: object, path: str, read: Callable[[], object]) -> object:
+    entry = memo.get((id(config), path))
+    if entry is None or entry[0] is not config:
+        entry = memo[id(config), path] = config, read()
+    return entry[1]
+
+
+def _default_shape(config: object, path: str) -> object:
+    """Return the shape of the default at ``path``, or ``_ABSENT`` when the path ends earlier."""
+    default = _walk(config, path)
+    return default if default is _ABSENT else _shape(default)
+
+
+def _shape(value: object) -> tuple[object, ...] | None:
+    """Return the types of a plain dataclass instance and of the instances nested in it.
+
+    An option fits the node generated for a default of the same shape. ``None`` fits
+    no node: ``value`` is no plain instance, or holds one that is no field's value.
+    """
+    if not is_plain_dataclass(value):
+        return None
+    shape: list[object] = [type(value)]
+    for field in dataclasses.fields(cast(Any, value)):
         if not field.init:
             continue
-        value, other = getattr(option, field.name), getattr(default, field.name)
-        if _is_instance(value) or _is_instance(other):
-            if not (is_plain_dataclass(value) and is_plain_dataclass(other) and _matches(value, other)):
-                return False
-        elif _holds_dataclass(value) or _holds_dataclass(other):
-            return False
-    return True
+        item = getattr(value, field.name)
+        if _is_instance(item):
+            nested = _shape(item)
+            if nested is None:
+                return None
+            shape.append(nested)
+        elif _holds_dataclass(item):
+            return None
+        else:
+            shape.append(())
+    return tuple(shape)
 
 
 def _is_instance(value: object) -> bool:
@@ -191,9 +222,11 @@ def _is_instance(value: object) -> bool:
 
 def _holds_dataclass(value: object) -> bool:
     """Whether ``value`` is a dataclass instance or a container with one."""
+    if isinstance(value, (int, float, str, bytes, type(None))):  # Fast for long tables.
+        return False
     if isinstance(value, Mapping):
         return any(map(_holds_dataclass, value.values()))
-    if isinstance(value, (Sequence, Set)) and not isinstance(value, (str, bytes)):
+    if isinstance(value, (Sequence, Set)):
         return any(map(_holds_dataclass, value))
     return _is_instance(value)
 

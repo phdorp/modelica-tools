@@ -16,7 +16,7 @@ from omegaconf import DictConfig
 
 import mtools.internal.hydra_state as hydra_state
 import mtools.session_config as session_config
-from mtools.internal.nested_options import (bare_packages, bare_values,
+from mtools.internal.nested_options import (Memo, bare_packages, bare_values,
                                             is_plain_dataclass, overlap,
                                             plain_fields, with_plain_fields)
 from mtools.internal.typed_slot_parameters import (GroupSelection,
@@ -195,6 +195,8 @@ class HydraZenRegistry:
         # Map from (package path, option name) -> the form of the stored option (see
         # `_stored_form`), to store it again when a registration changes it.
         self._stored_forms: dict[tuple[str, str], tuple[frozenset[str], bool]] = {}
+        # What `bare_packages` has read from option values, so it reads them once.
+        self._memo: Memo = {}
         # Map from registered run config name to the run config type, so
         # callers (e.g. multirun sweeps) can retrieve it without keeping
         # their own reference.
@@ -337,11 +339,11 @@ class HydraZenRegistry:
 
         options = {**self._group_configs.get(normalized_path, {}), name: config}
         group_configs = {**self._group_configs, normalized_path: options}
-        bare = bare_packages(group_configs, self._run_configs.values())
+        bare = bare_packages(group_configs, self._run_configs.values(), self._memo)
         # Stored first: the store rejects a repeated name before anything is recorded.
         self._store_option(normalized_path, name, config, self._stored_form(normalized_path, config, group_configs, bare))
         self._group_configs = group_configs
-        self._store_changed_options()
+        self._store_changed_options(bare)
         if _has_defaults(config):
             # An experiment adds no group while an option may list it.
             for experiment in list(self._experiment_defaults):
@@ -376,9 +378,8 @@ class HydraZenRegistry:
         ]
         return plain_fields(config, nested), package in bare and is_plain_dataclass(config)
 
-    def _store_changed_options(self) -> None:
-        """Store again the options whose form a registration changed."""
-        bare = bare_packages(self._group_configs, self._run_configs.values())
+    def _store_changed_options(self, bare: frozenset[str]) -> None:
+        """Store again the options whose form a registration changed, given the ``bare`` packages."""
         # Only those: an entry stored again is queued again for Hydra's global store.
         for (package, name), stored_form in list(self._stored_forms.items()):
             config = self._group_configs[package][name]
@@ -916,7 +917,7 @@ class HydraZenRegistry:
         """
         self._store(run_config, name=name)
         self._run_configs[name] = run_config
-        self._store_changed_options()
+        self._store_changed_options(bare_packages(self._group_configs, self._run_configs.values(), self._memo))
         defaults = _run_config_defaults(run_config)
         if defaults is not None and _defaults_include_group(defaults, EXPERIMENT_GROUP):
             for experiment_name in list(self._experiment_defaults):

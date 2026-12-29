@@ -900,3 +900,35 @@ def test_experiment_does_not_add_a_global_group(registry):
 
     with pytest.raises(ConfigCompositionException, match="No match in the defaults list"):
         registry.compose_experiment("global")
+
+
+class CountingList(list):
+    """A list that counts how often it is walked."""
+
+    walks = 0
+
+    def __iter__(self):
+        self.walks += 1
+        return super().__iter__()
+
+
+@dataclasses.dataclass
+class Table:
+    values: list = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class TableOuter:
+    block: Table = dataclasses.field(default_factory=Table)
+
+
+def test_later_registrations_do_not_inspect_an_option_again(registry):
+    registry.register_group_option("settings/parameters", "outer", TableOuter)
+    values = CountingList([1.0])
+    registry.register_group_option("settings/parameters/block", "first", Table(values=values))
+    walks = values.walks
+
+    for name in ("second", "third"):
+        registry.register_group_option("settings/parameters/block", name, Table(values=[2.0]))
+
+    assert values.walks == walks
