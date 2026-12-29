@@ -108,7 +108,7 @@ To run an FMU instead of a native build, pass `fmu=FmuExport()` to `create_run`,
 
 A group can also fill a nested parameter block, for example `settings/parameters/atmosphere`, with a plain dataclass instance. The field may have a `default_factory`, whose default applies when no option is selected, or be `MISSING`, in which case an option must be selected. Register such options as instances, not as `hydra_zen.builds` nodes, and keep a group uniform: once one option of a group is a plain instance, `_target_` mappings in that group no longer fit the field.
 
-A block that a plain option fills behaves as a plain structured config: a frozen block cannot be filled or overridden, and its `init=False` values are not recomputed. An experiment override for a nested group needs that group in the run config's defaults list; `selections={group: None}` puts it there.
+A block whose group holds a plain option, selected or not, behaves as a plain structured config: a frozen block cannot be filled or overridden, and its `init=False` values are not recomputed. An experiment override for a nested group needs that group in the run config's defaults list; `selections={group: None}` puts it there.
 
 Group options are shared by every run config in the registry.
 
