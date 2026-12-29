@@ -17,8 +17,8 @@ from omegaconf import DictConfig
 import mtools.internal.hydra_state as hydra_state
 import mtools.session_config as session_config
 from mtools.internal.nested_options import (bare_packages, bare_values,
-                                            is_plain_dataclass, plain_fields,
-                                            with_plain_fields)
+                                            is_plain_dataclass, overlap,
+                                            plain_fields, with_plain_fields)
 from mtools.internal.typed_slot_parameters import (GroupSelection,
                                                    check_receiving_field,
                                                    dataclass_value,
@@ -99,11 +99,6 @@ def _defaults_include_group(defaults: list, group: str) -> bool:
 def _has_defaults(config: object) -> bool:
     """Whether a group option brings a Hydra defaults list of its own."""
     return "defaults" in (config if isinstance(config, Mapping) else getattr(config, "__dataclass_fields__", {}))
-
-
-def _overlap(package: str, other: str) -> bool:
-    """Whether one dotted package contains the other, or both are the same."""
-    return f"{package}.".startswith(f"{other}.") or f"{other}.".startswith(f"{package}.")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1019,7 +1014,7 @@ class HydraZenRegistry:
             if listed in self._slots:
                 # A slot is composed after every other group.
                 target = f"settings.parameters.{self._slots[listed]}"
-                if any(_overlap(package, slot_package) for slot_package in ("build.class_choices", target)):
+                if any(overlap(package, slot_package) for slot_package in ("build.class_choices", target)):
                     return False
             elif self._group_names.get(listed, listed.replace("/", ".")).startswith(f"{package}."):
                 return False

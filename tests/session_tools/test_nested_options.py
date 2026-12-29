@@ -499,3 +499,33 @@ def test_option_that_the_default_does_not_match(registry, option):
     registry.register_group_option("settings/parameters/block", "other", option)
 
     assert _block(registry, selected="other") == option
+
+
+@dataclasses.dataclass
+class DerivedMissing:
+    block: Derived = MISSING
+
+
+@pytest.mark.parametrize("typed_outer", [False, True], ids=["alone", "next_to_a_type"])
+@pytest.mark.parametrize("outer", [DerivedMissing(block=Derived()), DerivedMissing], ids=["instance", "missing"])
+def test_missing_field_or_instance_outer_keeps_derived_values(registry, outer, typed_outer):
+    registry.register_group_option("settings/parameters", "outer", outer, default=True)
+    if typed_outer:
+        registry.register_group_option("settings/parameters", "typed", DerivedOuter)
+    registry.register_group_option("settings/parameters/block", "two", Derived(x=2.0))
+
+    assert _block(registry, selected="two").d == 4.0
+
+
+@pytest.mark.parametrize(
+    "parameters", [DerivedMissing(), DerivedOuter()], ids=["missing", "instance"]
+)
+def test_inline_settings_of_a_run_config_keep_derived_values(registry, parameters):
+    registry.register_group_option("settings/parameters", "outer", DerivedOuter, default=True)
+    registry.register_group_option("settings/parameters/block", "two", Derived(x=2.0))
+    registry.create_run(
+        model_name="M", model_path=Path("M.mo"), name="inline", settings=RunSettings(parameters=parameters),
+        selections={"settings/parameters": None, "settings/parameters/block": "two"},
+    )
+
+    assert instantiate(registry.compose("inline")).settings.parameters.block.d == 4.0

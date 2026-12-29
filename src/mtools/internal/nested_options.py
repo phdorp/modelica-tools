@@ -29,11 +29,17 @@ def bare_packages(group_configs: Mapping[str, Mapping[str, object]]) -> frozense
     Args:
         group_configs: Registered options by dotted package and option name.
     """
-    return frozenset(
-        package
-        for package, options in group_configs.items()
-        if any(map(is_plain_dataclass, options.values())) and _allows_bare(package, group_configs)
-    )
+    plain = {package for package, options in group_configs.items() if any(map(is_plain_dataclass, options.values()))}
+    bare = {package for package in plain if _allows_bare(package, group_configs)}
+    # A mapping of values would not fit around or inside a plain field.
+    while dropped := {package for package in bare if any(overlap(package, other) for other in plain - bare)}:
+        bare -= dropped
+    return frozenset(bare)
+
+
+def overlap(package: str, other: str) -> bool:
+    """Whether one dotted package contains the other, or both are the same."""
+    return f"{package}.".startswith(f"{other}.") or f"{other}.".startswith(f"{package}.")
 
 
 def _allows_bare(package: str, group_configs: Mapping[str, Mapping[str, object]]) -> bool:
