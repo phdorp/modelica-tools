@@ -138,3 +138,12 @@ Existing tests keep passing. Change an existing assertion only if it states a li
 **Checks:** `uv run pytest tests`, `uv run mypy src tests`, `uv run isort --check-only src tests examples`, and `uv run pytest tests` in `examples/`.
 
 **Amendment.** The mapping carries `_target_` after all, at every level. It is the same as in the generated node, so it merges there. Without a receiving node (no outer option selected) the option still becomes its dataclass, where values alone stayed a mapping and lost derived values without an error. In a plain field, as an unregistered run config can have, it is an error instead of a stale value.
+
+## Amendment after the second whole-branch review
+
+- The removal step was too broad. A plain option of an enclosing package counts only if its value reaches P: `RunSettings(parameters=MISSING)` in the `settings` group does not disqualify the blocks below it. Likewise a package inside P counts only if an option of P reaches it.
+- "A path that ends earlier does not count" holds only for untyped fields. OmegaConf expands a field that is `MISSING` but annotated with a dataclass to a plain node of that dataclass. The walk continues into that type's defaults, and P is disqualified if it is reached there. This applies to outer options and to the inline values of run configs.
+- Registering options stays cheap: the decision is made once per registration, and an option's values are inspected once, not on every later registration.
+- Registering an option that has a `defaults` list binds the experiments again.
+- An experiment does not add a group whose package is `_global_`.
+- The new form of an option is built before the old entry is deleted.
