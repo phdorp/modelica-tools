@@ -12,15 +12,11 @@ from typing import Any, cast, get_type_hints
 
 from hydra_zen.wrapper import default_to_config
 
-
-def _default(field: dataclasses.Field) -> Any:
-    """Return the default of ``field``, ``dataclasses.MISSING`` if it has none."""
-    if field.default_factory is not dataclasses.MISSING:
-        return field.default_factory()
-    return field.default
+from mtools.internal.typed_slot_parameters import dataclass_value
 
 
-def _is_plain_dataclass(value: object) -> bool:
+def is_plain_dataclass(value: object) -> bool:
+    """Whether ``value`` is a dataclass instance without ``_target_``."""
     return dataclasses.is_dataclass(value) and not isinstance(value, type) and not hasattr(value, "_target_")
 
 
@@ -29,7 +25,8 @@ def plain_fields(config: object, nested_paths: Iterable[str]) -> frozenset[str]:
 
     Args:
         config: A registered group option.
-        nested_paths: Dotted paths, relative to the option's package, that groups fill.
+        nested_paths: Dotted paths, relative to the option's package, of the groups
+            that hold a plain option.
 
     Returns:
         The names of the ``init`` fields that a path starts with and whose default is a
@@ -45,7 +42,7 @@ def plain_fields(config: object, nested_paths: Iterable[str]) -> frozenset[str]:
     filled = {path.split(".")[0] for path in nested_paths}
     return frozenset(
         name for name, field in fields.items()
-        if name in filled and field.init and _is_plain_dataclass(_default(field))
+        if name in filled and field.init and is_plain_dataclass(dataclass_value(config, name))
     )
 
 

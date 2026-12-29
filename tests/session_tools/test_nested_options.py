@@ -3,6 +3,7 @@
 import dataclasses
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import hydra_zen
 import pytest
@@ -203,3 +204,13 @@ def test_unchanged_options_are_not_queued_again(registry):
         registry.register_group_option("settings/parameters/unrelated", "plain", Inner())
 
         registry.add_to_hydra_store()
+
+
+def test_target_mapping_option_still_fills_the_field(registry):
+    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+    mapping: Any = {"_target_": f"{__name__}.Inner", "x": 2.0}
+    registry.register_group_option("settings/parameters/inner", "mapping", mapping)
+
+    cfg = _compose(registry, selections={"settings/parameters/inner": "mapping"})
+
+    assert instantiate(cfg).settings.parameters == Outer(inner=Inner(x=2.0))
