@@ -342,6 +342,10 @@ class HydraZenRegistry:
         self._store_option(normalized_path, name, config, self._stored_form(normalized_path, config, group_configs, bare))
         self._group_configs = group_configs
         self._store_changed_options()
+        if _has_defaults(config):
+            # An experiment adds no group while an option may list it.
+            for experiment in list(self._experiment_defaults):
+                self._rebind_experiment(experiment)
 
         if default:
             if canonical_group in self._hydra_defaults:
@@ -349,10 +353,15 @@ class HydraZenRegistry:
             else:
                 self._hydra_defaults[canonical_group] = name
 
-    def _store_option(self, package: str, name: str, config: Any, form: tuple[frozenset[str], bool]) -> None:
+    def _store_option(
+        self, package: str, name: str, config: Any, form: tuple[frozenset[str], bool], *, replace: bool = False
+    ) -> None:
         """Store a group option in the ``form`` that :meth:`_stored_form` returns."""
         plain, bare = form
+        # Built first: a failure leaves the old entry in place.
         stored = bare_values(config) if bare else with_plain_fields(config, plain)
+        if replace:
+            self._group_stores[package].delete_entry(self._package_to_group[package], name)
         self._group_stores[package](stored, name=name)
         self._stored_forms[package, name] = form
 
@@ -375,8 +384,7 @@ class HydraZenRegistry:
             config = self._group_configs[package][name]
             form = self._stored_form(package, config, self._group_configs, bare)
             if form != stored_form:
-                self._group_stores[package].delete_entry(self._package_to_group[package], name)
-                self._store_option(package, name, config, form)
+                self._store_option(package, name, config, form, replace=True)
 
     def register_group_options(
         self,
@@ -1003,6 +1011,8 @@ class HydraZenRegistry:
 
     def _can_add_group(self, group: str, package: str, run_config: RunConfig) -> bool:
         """Whether an experiment can add ``group`` after everything ``run_config`` lists."""
+        if package.partition(".")[0] == "_global_":
+            return False  # it would overwrite the listed groups without an error
         defaults = _run_config_defaults(run_config) or []
         last = defaults[-1] if defaults else None
         if not (isinstance(last, dict) and EXPERIMENT_GROUP in last):

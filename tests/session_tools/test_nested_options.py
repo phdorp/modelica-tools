@@ -3,7 +3,7 @@
 import dataclasses
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 import hydra
 import hydra_zen
@@ -847,3 +847,56 @@ def test_typed_missing_parent_in_inline_settings(registry, settings):
     )
 
     assert instantiate(registry.compose("inline")).settings.parameters.unit.leaf.d == 4.0
+
+
+@dataclasses.dataclass
+class Unresolved:
+    inner: Inner = dataclasses.field(default_factory=Inner)
+    note: "Optional[Unresolvable]" = None
+
+
+def test_a_failed_new_form_keeps_the_stored_option(registry):
+    registry.register_group_option("settings/parameters", "outer", Unresolved, default=True)
+    registry.register_group_option("settings/parameters/inner", "exact", Inner(x=2.0))
+
+    # A subclass moves the group to the fallback, which needs the annotations of the outer option.
+    with pytest.raises(NameError):
+        registry.register_group_option("settings/parameters/inner", "sub", Sub())
+
+    assert registry.store["settings/parameters", "outer"] is not None
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["before_the_experiment", "after_the_experiment"])
+def test_an_option_with_its_own_defaults_can_follow_an_experiment(registry, late):
+    registry.register_group_option("settings/parameters", "outer", Outer(), default=True)
+    registry.register_group_option("settings/parameters/inner", "two", Inner(x=2.0))
+    listing = hydra_zen.make_config(inner=Inner(), hydra_defaults=["_self_", {"inner": "two"}])
+
+    def register_listing():
+        registry.register_group_option("settings/parameters", "listing", listing)
+
+    if not late:
+        register_listing()
+    registry.register_experiment(
+        name="filled", base_run_config=_experiment_run(registry),
+        overrides={"settings/parameters/inner": Inner(x=3.0)},
+    )
+    if late:
+        register_listing()
+
+    cfg = registry.compose_experiment("filled", overrides=["settings/parameters=listing"])
+
+    assert cfg.settings.parameters.inner.x == 3.0
+
+
+def test_experiment_does_not_add_a_global_group(registry):
+    registry.register_group_option("settings/parameters", "outer", Outer(), default=True)
+    registry.register_group_option("settings/parameters/inner", "two", Inner(x=2.0), default=True)
+    registry.register_group_name("_global_", "scenario")
+    registry.register_group_option("scenario", "s", {"settings": {"parameters": {"inner": {"x": 9.0}}}})
+    registry.register_experiment(
+        name="global", base_run_config=_experiment_run(registry), selections={"scenario": "s"}
+    )
+
+    with pytest.raises(ConfigCompositionException, match="No match in the defaults list"):
+        registry.compose_experiment("global")
