@@ -22,7 +22,7 @@ from mtools.internal.typed_slot_parameters import dataclass_value
 
 #: A path that ends before its last name.
 _ABSENT = object()
-#: A path over a ``MISSING`` field that OmegaConf expands to a plain node.
+#: A path over a ``MISSING`` or ``None`` field that OmegaConf expands to a plain node.
 _EXPANDED = object()
 
 
@@ -138,12 +138,12 @@ def _is_node_of(node: object, option: object) -> bool:
 def _walk(config: object, path: str) -> object:
     """Follow ``path`` through a dataclass type, instance or generated node.
 
-    OmegaConf expands a ``MISSING`` field annotated with a dataclass to a plain node of
-    that dataclass, so the walk continues into the type's defaults.
+    OmegaConf expands a ``MISSING`` or ``None`` field annotated with a dataclass to a
+    plain node of that dataclass, so the walk continues into the type's defaults.
 
     Returns:
         The value or default at ``path``; ``_EXPANDED`` when the path leads over or to
-        such a ``MISSING`` field; ``_ABSENT`` when it ends earlier, at a missing or
+        such a field; ``_ABSENT`` when it ends earlier, at a missing or
         ``init=False`` field or at a value that is no dataclass.
     """
     expanded = False
@@ -153,7 +153,7 @@ def _walk(config: object, path: str) -> object:
         if not any(field.name == name and field.init for field in dataclasses.fields(config)):
             return _ABSENT
         value = dataclass_value(config, name)
-        if isinstance(value, str) and value == MISSING:
+        if value is None or isinstance(value, str) and value == MISSING:
             if typed := _dataclass_annotation(config, name):
                 value, expanded = typed, True
         config = value

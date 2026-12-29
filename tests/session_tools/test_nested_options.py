@@ -628,24 +628,29 @@ def test_unchanged_bare_options_are_not_queued_again(registry):
         registry.add_to_hydra_store()
 
 
-@pytest.mark.parametrize(
-    "outer",
-    [{"_target_": f"{__name__}.Outer"}, hydra_zen.builds(Outer, inner=Sub(), populate_full_signature=True)],
-    ids=["mapping", "builds"],
-)
-def test_outer_option_not_written_as_a_dataclass_gets_no_bare_values(registry, outer):
+def _select_other_with_two(registry: HydraZenRegistry, package: str) -> dict[str, str]:
+    registry.register_group_option(package, "two", Inner(x=2.0))
+    return {"settings/parameters": "other", package: "two"}
+
+
+def test_outer_mapping_option_takes_the_plain_option(registry):
     registry.register_group_option("settings/parameters", "typed", Outer, default=True)
+    registry.register_group_option("settings/parameters", "other", {"_target_": f"{__name__}.Outer"})
+    selections = _select_other_with_two(registry, "settings/parameters/inner")
+
+    cfg = _compose(registry, selections=selections)
+
+    assert instantiate(cfg).settings.parameters == Outer(inner=Inner(x=2.0))
+
+
+def test_outer_builds_option_of_another_type_rejects_the_plain_option(registry):
+    registry.register_group_option("settings/parameters", "typed", Outer, default=True)
+    outer = hydra_zen.builds(Outer, inner=Sub(), populate_full_signature=True)
     registry.register_group_option("settings/parameters", "other", outer)
-    registry.register_group_option("settings/parameters/inner", "two", Inner(x=2.0))
-    selections = {"settings/parameters": "other", "settings/parameters/inner": "two"}
+    selections = _select_other_with_two(registry, "settings/parameters/inner")
 
-    # Such an option never took a plain option for certain: the right value or an error.
-    try:
-        parameters = instantiate(_compose(registry, selections=selections)).settings.parameters
-    except ConfigCompositionException:
-        return
-
-    assert parameters == Outer(inner=Inner(x=2.0))
+    with pytest.raises(ConfigCompositionException, match="Merge error"):
+        _compose(registry, selections=selections)
 
 
 @pytest.mark.parametrize("kind", [Inner, Sub], ids=["exact_type", "subclass_type"])
@@ -679,23 +684,29 @@ class StageNone:
     unit: Optional[Stage] = None
 
 
-@pytest.mark.parametrize("other", [StageNode, StageNone], ids=["generated_node_between", "none_between"])
-def test_outer_option_without_a_plain_default_between_gets_no_bare_values(registry, other):
+def test_generated_node_between_rejects_the_plain_option(registry):
     registry.register_group_option("settings/parameters", "typed", StageOuter, default=True)
-    registry.register_group_option("settings/parameters", "other", other)
-    registry.register_group_option("settings/parameters/unit/leaf", "two", Inner(x=2.0))
-    selections = {"settings/parameters": "other", "settings/parameters/unit/leaf": "two"}
+    registry.register_group_option("settings/parameters", "other", StageNode)
+    selections = _select_other_with_two(registry, "settings/parameters/unit/leaf")
 
-    # Such an option never took a plain option for certain: the right value or an error.
-    try:
-        unit = instantiate(_compose(registry, selections=selections)).settings.parameters.unit
-    except (ConfigCompositionException, ConfigError):
-        return
-
-    assert unit.leaf == Inner(x=2.0)
+    with pytest.raises(ConfigCompositionException, match="Merge error"):
+        _compose(registry, selections=selections)
 
 
-def test_inline_generated_node_of_another_type_gets_no_bare_values(registry):
+def test_none_between_takes_the_plain_option(registry):
+    registry.register_group_option("settings/parameters", "typed", StageOuter, default=True)
+    registry.register_group_option("settings/parameters", "other", StageNone)
+    selections = _select_other_with_two(registry, "settings/parameters/unit/leaf")
+
+    cfg = _compose(registry, selections=selections)
+
+    assert cfg.settings.parameters.unit.leaf.x == 2.0
+    # The expanded plain node never computes `d`, with or without bare values.
+    with pytest.raises(ConfigError, match="unit.d"):
+        instantiate(cfg)
+
+
+def test_inline_generated_node_of_another_type_rejects_the_plain_option(registry):
     registry.register_group_option("settings/parameters", "typed", StageOuter, default=True)
     registry.register_group_option("settings/parameters/unit/leaf", "two", Inner(x=2.0))
     registry.create_run(
@@ -703,13 +714,8 @@ def test_inline_generated_node_of_another_type_gets_no_bare_values(registry):
         selections={"settings/parameters": None, "settings/parameters/unit/leaf": "two"},
     )
 
-    # The right value or an error.
-    try:
-        unit = instantiate(registry.compose("inline")).settings.parameters.unit
-    except ConfigCompositionException:
-        return
-
-    assert unit.leaf == Inner(x=2.0)
+    with pytest.raises(ConfigCompositionException, match="Merge error"):
+        registry.compose("inline")
 
 
 def test_option_builds_its_type_without_an_outer_option(registry):
@@ -932,3 +938,19 @@ def test_later_registrations_do_not_inspect_an_option_again(registry):
         registry.register_group_option("settings/parameters/block", name, Table(values=[2.0]))
 
     assert values.walks == walks
+
+
+@dataclasses.dataclass
+class BlockNone:
+    unit: Optional[Block] = None
+
+
+def test_typed_none_parent_in_an_outer_option(registry):
+    registry.register_group_option("settings/parameters", "full", BlockOuter, default=True)
+    registry.register_group_option("settings/parameters", "none", BlockNone)
+    registry.register_group_option("settings/parameters/unit/leaf", "two", Inner(x=2.0))
+    selections = {"settings/parameters": "none", "settings/parameters/unit/leaf": "two"}
+
+    cfg = _compose(registry, selections=selections)
+
+    assert instantiate(cfg).settings.parameters.unit.leaf == Inner(x=2.0)
