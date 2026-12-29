@@ -91,3 +91,48 @@ Tests, each composed and instantiated:
 - `test_block_between_keeps_its_default_values`: the outer default is `Unit(leaf=Leaf(x=3.0), k=7.0)`; unselected, both values survive.
 
 Docs: a block that a plain option fills behaves as a plain structured config: a frozen block cannot be filled or overridden, and its `init=False` values are not recomputed. An experiment override for a nested group needs that group in the run config's defaults list (`selections={group: None}` puts it there). `add_to_hydra_store`: registering a plain option for a nested field after the first call changes the enclosing option, so the next call needs `overwrite_ok=True`.
+
+## Experiments that set an unlisted group
+
+`register_experiment` writes `override /group`, which Hydra rejects when the run config does not list the group. The registry adds the group instead when every bound run config allows it (`_can_add_group`): none lists it, `experiment` is the last entry of the defaults list, no listed group or slot payload would be overwritten, and no registered option has a `defaults` list. Otherwise the entry stays an override.
+
+### Task 2: Store plain options as bare values where the field allows it
+
+**Requirement (user):** implement the bare values approach, and keep subclass options working.
+
+Today a plain option makes the receiving field plain. That costs a frozen block its overrides, leaves `init=False` values stale, rejects `Sequence[float]` fields and breaks `_target_` mappings in the same group. Reverse it where possible: leave the field as hydra-zen generates it and store the option as a mapping of its values. The approach above stays as the fallback.
+
+**Files:** `src/mtools/internal/nested_options.py`, `src/mtools/hydra_registry.py`, `tests/session_tools/test_nested_options.py`, `docs/hydra-registry.md`.
+
+**Bare values.** A mapping of the option's `init` fields, nested dataclasses converted recursively, without `_target_`: `Inner(x=2.0)` becomes `{"x": 2.0}`. `init=False` fields are left out. Other values are passed on unchanged. `_group_configs` keeps the original instances, which the typed slot checks and `_can_add_group` read.
+
+**Which packages use bare values.** The decision is per package, for all of its plain options together. A package P is a candidate when all of these hold:
+
+1. At least one option of an enclosing package is a dataclass type written by the user whose defaults lead over plain dataclass instances to an `init` field at P (the walk `plain_fields` uses today).
+2. For every such option, every plain option of P *matches* the default at P: exactly the same type and, for each `init` field, either both values are dataclass instances that match recursively, or neither is one. No list, tuple, set or mapping in either contains a dataclass instance.
+3. No such option, and no registered run config through its inline `settings` or `build`, has `MISSING` or a plain dataclass instance that hydra-zen will not generate a node for at exactly P. A path that ends earlier (`settings.parameters` is `MISSING`) does not count.
+
+Then remove from the candidates every package that has, above or below it, a package with a plain option that is not a candidate, until nothing changes. So an outer option registered as an instance, a subclass option on a block, or a subclass option inside it moves the whole chain to the fallback. Packages that are not candidates use the fallback exactly as now; candidates no longer count as nested paths for `plain_fields`.
+
+**Storing again.** Registering an option or a run config can change the decision for other packages. Store again every option whose stored form changes (its plain fields, or bare or not) and only those, so that a repeated `add_to_hydra_store()` without changes stays a no-op. Registration order must not matter. A plain option that is an instance and an enclosing option can both change.
+
+**Tests, written first, through `HydraZenRegistry`, composed and instantiated.** Outer option registered as a type unless stated:
+
+- Frozen block: option selected; selected with an override of `x`; unselected with an override. All give the expected `Frozen`.
+- Derived block (`d = 2 * x`): the same three cases give `d` computed from the final `x`.
+- `Series` block with a plain option composes and gives its values.
+- A plain option and a `_target_` mapping in one group: either can be selected.
+- Subclass option on a `default_factory` field: composes and instantiates to `Sub`, alone and next to an option of the exact type, in both registration orders; the exact option still works next to it.
+- Subclass value nested inside an option of the exact type; a list of dataclasses inside an option; a nested field whose default is `None` and whose option value is a dataclass: each instantiates to an object equal to the option, or, if it already fails before this task, fails the same way.
+- `MISSING` field and outer option registered as an instance, each with a derived block: `d` comes from the option, as before this task. Also with a second outer option registered as a type in the same group.
+- A run config whose inline settings have `MISSING` at P next to a type option: the derived value comes from the option.
+- Two levels down (`unit/leaf`), and groups on both `unit` and `unit/leaf` where `unit` has its own derived value: `d` is recomputed; with a subclass option in either group, both options still work.
+- Late registration: after composing, and after `add_to_hydra_store()` followed by `add_to_hydra_store(overwrite_ok=True)`, a subclass option moves the group to the fallback and every option still works.
+- Experiment override of a derived block, for a listed and an unlisted group: `d` is recomputed.
+- `test_unchanged_options_are_not_queued_again` still passes, also for a bare option.
+
+Existing tests keep passing. Change an existing assertion only if it states a limit that this task removes, and say so in the report.
+
+**Docs.** In "Config groups", limit the stated drawbacks (frozen, `init=False`, mixed groups) to what is left: groups with an option whose type differs from the field's default, blocks that are `MISSING` or come from an option registered as an instance, and blocks around or inside those. Say that such an option matters even when it is not selected. Update the docstrings that describe the old behaviour, `add_to_hydra_store` included.
+
+**Checks:** `uv run pytest tests`, `uv run mypy src tests`, `uv run isort --check-only src tests examples`, and `uv run pytest tests` in `examples/`.
