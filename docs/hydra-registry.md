@@ -115,7 +115,7 @@ Under an outer option registered as a type, such a block usually stays as hydra-
 - the block is below a field that is `MISSING` or `None` and annotated with a dataclass, such as `unit: Unit = MISSING`;
 - an outer option registered as an instance holds a value for the block;
 - an outer option is a mapping or a `hydra_zen.builds` node, or a group at or inside the block has a dataclass type or `builds` node as an option;
-- a block around or inside it is in one of these cases, and the options of the outer one hold the inner one.
+- a block around or inside it is in one of these cases, and an option or the default of the outer one holds the inner one.
 
 Such an option or run config counts even when it is not selected. A `settings` option with `parameters=MISSING` holds no block.
 

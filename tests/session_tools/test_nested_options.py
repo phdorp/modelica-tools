@@ -958,3 +958,59 @@ def test_typed_none_parent_in_an_outer_option(registry):
     cfg = _compose(registry, selections=selections)
 
     assert instantiate(cfg).settings.parameters.unit.leaf == Inner(x=2.0)
+
+
+@dataclasses.dataclass
+class InnerWithLeaf(Inner):
+    leaf: Derived = dataclasses.field(default_factory=Derived)
+
+
+@dataclasses.dataclass
+class InnerWithLeafOuter:
+    unit: Inner = dataclasses.field(default_factory=InnerWithLeaf)
+
+
+def test_block_option_without_the_inner_block(registry):
+    registry.register_group_option("settings/parameters", "outer", InnerWithLeafOuter, default=True)
+    registry.register_group_option("settings/parameters/unit", "other", Sub(y=1.0))
+    registry.register_group_option("settings/parameters/unit/leaf", "plain", Derived(x=2.0))
+
+    cfg = _compose(registry, selections={"settings/parameters/unit/leaf": "plain"})
+
+    assert instantiate(cfg).settings.parameters.unit.leaf.d == 4.0
+
+
+@dataclasses.dataclass
+class NoInitOuter:
+    block: Derived = dataclasses.field(init=False, default_factory=Derived)
+
+
+@pytest.mark.parametrize(
+    ("group", "option"),
+    [
+        ("settings/parameters", NoInitOuter()),
+        ("settings", RunSettings(parameters={"block": Derived(x=5.0)})),
+    ],
+    ids=["init_false_field", "mapping"],
+)
+def test_instance_option_holds_the_block_in_another_way(registry, group, option):
+    registry.register_group_option("settings/parameters", "typed", DerivedOuter)
+    registry.register_group_option(group, "instance", option, default=True)
+    registry.register_group_option("settings/parameters/block", "plain", Derived(x=2.0))
+
+    cfg = _compose(registry, selections={"settings/parameters/block": "plain"})
+
+    assert cfg.settings.parameters.block.d == 4.0
+
+
+def test_inline_mapping_holds_the_block(registry):
+    parameters: Any = {"block": Derived(x=5.0)}
+    registry.register_group_option("settings/parameters", "typed", DerivedOuter)
+    registry.register_group_option("settings/parameters/block", "plain", Derived(x=2.0))
+    registry.create_run(
+        model_name="M", model_path=Path("M.mo"), name="run",
+        settings=RunSettings(parameters=parameters),
+        selections={"settings/parameters/block": "plain"},
+    )
+
+    assert instantiate(registry.compose("run")).settings.parameters["block"].d == 4.0

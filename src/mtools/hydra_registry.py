@@ -314,7 +314,7 @@ class HydraZenRegistry:
             config: Config object or factory to register in the group's
                 ``ZenStore``. To fill a nested parameter block of another
                 option, register a plain dataclass instance, not a
-                ``hydra_zen.builds`` node.
+                ``hydra_zen.builds`` node. Do not change it afterwards.
             default: Adds option to the hydra default list.
 
         Raises:

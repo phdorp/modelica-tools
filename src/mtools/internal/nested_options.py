@@ -43,8 +43,8 @@ def bare_packages(
     A package qualifies when every value that can receive its options is a generated
     node of their type. The decision covers all of a package's plain options. A
     package also does not qualify when a plain option of an enclosing package that does
-    not qualify reaches it, or when one of its own plain options reaches such a package
-    inside it.
+    not qualify, or the default such an option replaces, reaches it, or when the same
+    holds for its own plain options and such a package inside it.
 
     Args:
         group_configs: Registered options by dotted package and option name.
@@ -61,9 +61,17 @@ def bare_packages(
     # A mapping of values would not fit around or inside a plain field.
     links = [
         (outer, inner) for outer in plain for inner in plain
-        if inner.startswith(f"{outer}.") and any(
-            _reaches(option, inner[len(outer) + 1:])
-            for option in group_configs[outer].values() if is_plain_dataclass(option)
+        if inner.startswith(f"{outer}.") and (
+            any(
+                _reaches(option, inner[len(outer) + 1:])
+                for option in group_configs[outer].values() if is_plain_dataclass(option)
+            )
+            # The field that `outer` fills is plain as a whole, its default included.
+            or any(
+                _reaches(config, inner[len(around) + 1:])
+                for around, options in group_configs.items() if outer.startswith(f"{around}.")
+                for config in options.values() if _is_user_type(config)
+            )
         )
     ]
     while dropped := {
@@ -143,14 +151,21 @@ def _walk(config: object, path: str) -> object:
 
     Returns:
         The value or default at ``path``; ``_EXPANDED`` when the path leads over or to
-        such a field; ``_ABSENT`` when it ends earlier, at a missing or
-        ``init=False`` field or at a value that is no dataclass.
+        such a field, or over a mapping; ``_ABSENT`` when it ends earlier, at a missing
+        field, at a value that is no dataclass or mapping, or at an ``init=False``
+        field, which a generated node leaves out and a plain one keeps.
     """
+    plain = is_plain_dataclass(config)
     expanded = False
     for name in path.split("."):
+        if isinstance(config, Mapping):
+            if name not in config:
+                return _ABSENT
+            config, expanded = config[name], True
+            continue
         if not dataclasses.is_dataclass(config):
             return _ABSENT
-        if not any(field.name == name and field.init for field in dataclasses.fields(config)):
+        if not any(field.name == name and (field.init or plain or expanded) for field in dataclasses.fields(config)):
             return _ABSENT
         value = dataclass_value(config, name)
         if value is None or isinstance(value, str) and value == MISSING:
@@ -173,7 +188,7 @@ def _dataclass_annotation(config: object, name: str) -> type | None:
 
 
 def _reaches(option: object, path: str) -> bool:
-    """Whether the plain ``option`` puts a value at ``path``; ``MISSING`` puts none."""
+    """Whether ``option``, a plain instance or a type, has a value at ``path``; ``MISSING`` is none."""
     value = _walk(option, path)
     return not (value is _ABSENT or isinstance(value, str) and value == MISSING)
 

@@ -147,3 +147,5 @@ Existing tests keep passing. Change an existing assertion only if it states a li
 - Registering an option that has a `defaults` list binds the experiments again.
 - An experiment does not add a group whose package is `_global_`.
 - The new form of an option is built before the old entry is deleted.
+- Two packages are also linked when the default that the outer one replaces reaches the inner one, because the fallback makes that whole field plain.
+- For a plain instance, the walk follows `init=False` fields. It follows mappings everywhere and treats what they hold as plain.
