@@ -185,6 +185,9 @@ class HydraZenRegistry:
         # Map from normalized package path -> option name -> registered config, so
         # the slot parameter check can inspect the options of ``settings`` groups.
         self._group_configs: dict[str, dict[str, Any]] = {}
+        # Map from (package path, option name) -> the nested fields the stored
+        # option leaves plain, to store it again when a new group changes them.
+        self._plain_fields: dict[tuple[str, str], frozenset[str]] = {}
         # Map from registered run config name to the run config type, so
         # callers (e.g. multirun sweeps) can retrieve it without keeping
         # their own reference.
@@ -276,6 +279,7 @@ class HydraZenRegistry:
         # Record the two-way mapping.
         self._group_names[group_id] = normalized_path
         self._package_to_group[normalized_path] = group_id
+        self._store_enclosing_options(normalized_path)
         return group_id
 
 
@@ -336,6 +340,18 @@ class HydraZenRegistry:
         """Store a group option, leaving plain the nested defaults that a group fills."""
         plain = plain_fields(config, self._nested_paths(package))
         self._group_stores[package](config, name=name, **conversion_arguments(config, plain))
+        self._plain_fields[package, name] = plain
+
+    def _store_enclosing_options(self, nested_package: str) -> None:
+        """Store again the options in which ``nested_package`` changes the plain fields."""
+        # Only those: an entry stored again is queued again for Hydra's global store.
+        for (package, name), plain in list(self._plain_fields.items()):
+            if not nested_package.startswith(f"{package}."):
+                continue
+            config = self._group_configs[package][name]
+            if plain_fields(config, self._nested_paths(package)) != plain:
+                self._group_stores[package].delete_entry(self._package_to_group[package], name)
+                self._store_option(package, name, config)
 
     def _nested_paths(self, package: str) -> list[str]:
         """Return the registered packages below ``package``, relative to it."""

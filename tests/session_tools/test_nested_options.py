@@ -37,3 +37,13 @@ def test_registration_order_does_not_matter(registry):
     cfg = _compose(registry, selections={"settings/parameters/inner": "plain"})
 
     assert cfg.settings.parameters.inner.x == 2.0
+
+
+def test_plain_option_fills_default_factory_field(registry):
+    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+    registry.register_group_option("settings/parameters/inner", "plain", Inner(x=2.0))
+
+    cfg = _compose(registry, selections={"settings/parameters/inner": "plain"})
+
+    assert cfg.settings.parameters.inner.x == 2.0
+    assert instantiate(cfg).settings.parameters == Outer(inner=Inner(x=2.0))
