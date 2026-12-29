@@ -624,3 +624,44 @@ def test_unchanged_bare_options_are_not_queued_again(registry):
         registry.register_group_option("settings/parameters/unrelated", "plain", Inner())
 
         registry.add_to_hydra_store()
+
+
+@pytest.mark.parametrize(
+    "outer",
+    [{"_target_": f"{__name__}.Outer"}, hydra_zen.builds(Outer, inner=Sub(), populate_full_signature=True)],
+    ids=["mapping", "builds"],
+)
+def test_outer_option_not_written_as_a_dataclass_gets_no_bare_values(registry, outer):
+    registry.register_group_option("settings/parameters", "typed", Outer, default=True)
+    registry.register_group_option("settings/parameters", "other", outer)
+    registry.register_group_option("settings/parameters/inner", "two", Inner(x=2.0))
+    selections = {"settings/parameters": "other", "settings/parameters/inner": "two"}
+
+    # Such an option never took a plain option for certain: the right value or an error.
+    try:
+        parameters = instantiate(_compose(registry, selections=selections)).settings.parameters
+    except ConfigCompositionException:
+        return
+
+    assert parameters == Outer(inner=Inner(x=2.0))
+
+
+@pytest.mark.parametrize("kind", [Inner, Sub], ids=["exact_type", "subclass_type"])
+def test_dataclass_type_option_next_to_a_plain_option(registry, kind):
+    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+    registry.register_group_options("settings/parameters/inner", {"plain": Inner(x=2.0), "type": kind})
+
+    for name, option in {"plain": Inner(x=2.0), "type": kind()}.items():
+        cfg = _compose(registry, selections={"settings/parameters/inner": name}, name=name)
+        assert instantiate(cfg).settings.parameters == Outer(inner=option)
+
+
+def test_dataclass_type_option_inside_a_block_with_a_plain_option(registry):
+    registry.register_group_option("settings/parameters", "outer", StageOuter, default=True)
+    registry.register_group_option("settings/parameters/unit", "block", Stage(k=1.0))
+    registry.register_group_option("settings/parameters/unit/leaf", "type", Sub)
+    selections = {"settings/parameters/unit": "block", "settings/parameters/unit/leaf": "type"}
+
+    cfg = _compose(registry, selections=selections)
+
+    assert instantiate(cfg).settings.parameters.unit.leaf == Sub()

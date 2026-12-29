@@ -51,13 +51,26 @@ def overlap(package: str, other: str) -> bool:
 
 
 def _allows_bare(package: str, group_configs: Mapping[str, Mapping[str, object]]) -> bool:
+    # A generated node rejects a dataclass type or `builds` node, which a plain field takes.
+    if any(
+        dataclasses.is_dataclass(option) and not is_plain_dataclass(option)
+        for other, options in group_configs.items()
+        if f"{other}.".startswith(f"{package}.")
+        for option in options.values()
+    ):
+        return False
     plain = [option for option in group_configs[package].values() if is_plain_dataclass(option)]
     reached = False
     for outer, options in group_configs.items():
         if not package.startswith(f"{outer}."):
             continue
         for config in options.values():
-            if not (_is_user_type(config) and _leads_to_field(config, package[len(outer) + 1:])):
+            # Plain instances are settled by their own package; other options are unknown.
+            if is_plain_dataclass(config):
+                continue
+            if not _is_user_type(config):
+                return False
+            if not _leads_to_field(config, package[len(outer) + 1:]):
                 continue
             default = _default_at(config, package[len(outer) + 1:])
             if not all(_matches(option, default) for option in plain):
