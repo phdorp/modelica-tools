@@ -16,7 +16,8 @@ from omegaconf import DictConfig
 
 import mtools.internal.hydra_state as hydra_state
 import mtools.session_config as session_config
-from mtools.internal.nested_options import (is_plain_dataclass, plain_fields,
+from mtools.internal.nested_options import (bare_packages, bare_values,
+                                            is_plain_dataclass, plain_fields,
                                             with_plain_fields)
 from mtools.internal.typed_slot_parameters import (GroupSelection,
                                                    check_receiving_field,
@@ -196,9 +197,9 @@ class HydraZenRegistry:
         # Map from normalized package path -> option name -> registered config, so
         # the slot parameter check can inspect the options of ``settings`` groups.
         self._group_configs: dict[str, dict[str, Any]] = {}
-        # Map from (package path, option name) -> the nested fields the stored
-        # option leaves plain, to store it again when a new option changes them.
-        self._plain_fields: dict[tuple[str, str], frozenset[str]] = {}
+        # Map from (package path, option name) -> the form of the stored option (see
+        # `_stored_form`), to store it again when a registration changes it.
+        self._stored_forms: dict[tuple[str, str], tuple[frozenset[str], bool]] = {}
         # Map from registered run config name to the run config type, so
         # callers (e.g. multirun sweeps) can retrieve it without keeping
         # their own reference.
@@ -339,9 +340,13 @@ class HydraZenRegistry:
         if normalized_path not in self._group_stores:
             self._group_stores[normalized_path] = self._store(group=canonical_group, package=normalized_path)
 
-        self._store_option(normalized_path, name, config)
-        self._group_configs.setdefault(normalized_path, {})[name] = config
-        self._store_enclosing_options(normalized_path)
+        options = {**self._group_configs.get(normalized_path, {}), name: config}
+        group_configs = {**self._group_configs, normalized_path: options}
+        bare = bare_packages(group_configs)
+        # Stored first: the store rejects a repeated name before anything is recorded.
+        self._store_option(normalized_path, name, config, self._stored_form(normalized_path, config, group_configs, bare))
+        self._group_configs = group_configs
+        self._store_changed_options()
 
         if default:
             if canonical_group in self._hydra_defaults:
@@ -349,30 +354,34 @@ class HydraZenRegistry:
             else:
                 self._hydra_defaults[canonical_group] = name
 
-    def _store_option(self, package: str, name: str, config: Any) -> None:
-        """Store a group option, leaving plain the nested defaults that plain options fill."""
-        plain = plain_fields(config, self._nested_paths(package))
-        self._group_stores[package](with_plain_fields(config, plain), name=name)
-        self._plain_fields[package, name] = plain
+    def _store_option(self, package: str, name: str, config: Any, form: tuple[frozenset[str], bool]) -> None:
+        """Store a group option in the ``form`` that :meth:`_stored_form` returns."""
+        plain, bare = form
+        stored = bare_values(config) if bare else with_plain_fields(config, plain)
+        self._group_stores[package](stored, name=name)
+        self._stored_forms[package, name] = form
 
-    def _store_enclosing_options(self, nested_package: str) -> None:
-        """Store again the options whose plain fields an option of ``nested_package`` changes."""
-        # Only those: an entry stored again is queued again for Hydra's global store.
-        for (package, name), plain in list(self._plain_fields.items()):
-            if not nested_package.startswith(f"{package}."):
-                continue
-            config = self._group_configs[package][name]
-            if plain_fields(config, self._nested_paths(package)) != plain:
-                self._group_stores[package].delete_entry(self._package_to_group[package], name)
-                self._store_option(package, name, config)
-
-    def _nested_paths(self, package: str) -> list[str]:
-        """Return the packages below ``package`` with a plain option, relative to it."""
+    def _stored_form(
+        self, package: str, config: Any, group_configs: Mapping[str, Mapping[str, Any]], bare: frozenset[str]
+    ) -> tuple[frozenset[str], bool]:
+        """Return the fields an option keeps plain and whether it is stored as bare values."""
         prefix = f"{package}."
-        return [
-            other[len(prefix):] for other, options in self._group_configs.items()
-            if other.startswith(prefix) and any(map(is_plain_dataclass, options.values()))
+        nested = [
+            other[len(prefix):] for other, options in group_configs.items()
+            if other.startswith(prefix) and other not in bare and any(map(is_plain_dataclass, options.values()))
         ]
+        return plain_fields(config, nested), package in bare and is_plain_dataclass(config)
+
+    def _store_changed_options(self) -> None:
+        """Store again the options whose form a registration changed."""
+        bare = bare_packages(self._group_configs)
+        # Only those: an entry stored again is queued again for Hydra's global store.
+        for (package, name), stored_form in list(self._stored_forms.items()):
+            config = self._group_configs[package][name]
+            form = self._stored_form(package, config, self._group_configs, bare)
+            if form != stored_form:
+                self._group_stores[package].delete_entry(self._package_to_group[package], name)
+                self._store_option(package, name, config, form)
 
     def register_group_options(
         self,

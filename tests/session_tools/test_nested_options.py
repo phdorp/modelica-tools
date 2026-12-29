@@ -3,7 +3,7 @@
 import dataclasses
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import hydra_zen
 import pytest
@@ -13,6 +13,7 @@ from hydra_zen import MISSING
 from mtools.hydra_registry import HydraZenRegistry, SlotOption, SlotRef
 from mtools.internal.hydra_state import config_store_scope
 from mtools.internal.run_config import instantiate
+from mtools.session_config import RunSettings
 
 
 @dataclasses.dataclass
@@ -399,3 +400,102 @@ def test_groups_on_a_block_and_inside_it(registry):
 
     assert block_only == Root(unit=Outer(inner=Inner(x=5.0)))
     assert instantiate(cfg).settings.parameters == Root(unit=Outer(inner=Inner(x=2.0)))
+
+
+@dataclasses.dataclass
+class FrozenOuter:
+    block: Frozen = dataclasses.field(default_factory=Frozen)
+
+
+@dataclasses.dataclass
+class DerivedOuter:
+    block: Derived = dataclasses.field(default_factory=Derived)
+
+
+@dataclasses.dataclass
+class SeriesOuter:
+    block: Series = dataclasses.field(default_factory=Series)
+
+
+def _block(
+    registry: HydraZenRegistry, *overrides: str, selected: str | None = None, name: str = "run"
+) -> Any:
+    """Instantiate ``settings.parameters.block``, with ``selected`` picked for it."""
+    selections = {"settings/parameters/block": selected} if selected else None
+    cfg = _compose(registry, *overrides, selections=selections, name=name)
+    return instantiate(cfg).settings.parameters.block
+
+
+@pytest.mark.parametrize(
+    ("overrides", "selected", "x"),
+    [
+        ([], "two", 2.0),
+        (["settings.parameters.block.x=4"], "two", 4.0),
+        (["settings.parameters.block.x=4"], None, 4.0),
+    ],
+    ids=["selected", "selected_override", "unselected_override"],
+)
+@pytest.mark.parametrize(("outer", "block"), [(FrozenOuter, Frozen), (DerivedOuter, Derived)])
+def test_block_stays_generated_under_a_plain_option(registry, outer, block, overrides, selected, x):
+    registry.register_group_option("settings/parameters", "outer", outer, default=True)
+    registry.register_group_option("settings/parameters/block", "two", block(x=2.0))
+
+    result = _block(registry, *overrides, selected=selected)
+
+    assert result == block(x=x)
+    if block is Derived:
+        assert result.d == 2 * x
+
+
+def test_plain_option_fills_a_block_with_an_abstract_sequence(registry):
+    registry.register_group_option("settings/parameters", "outer", SeriesOuter, default=True)
+    registry.register_group_option("settings/parameters/block", "three", Series(values=(3.0, 4.0)))
+
+    assert _block(registry, selected="three").values == [3.0, 4.0]
+
+
+@pytest.mark.parametrize(("selected", "x"), [("plain", 2.0), ("mapping", 7.0)])
+def test_plain_option_and_target_mapping_share_a_group(registry, selected, x):
+    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+    mapping: Any = {"_target_": f"{__name__}.Inner", "x": 7.0}
+    registry.register_group_options("settings/parameters/inner", {"plain": Inner(x=2.0), "mapping": mapping})
+
+    cfg = _compose(registry, selections={"settings/parameters/inner": selected})
+
+    assert instantiate(cfg).settings.parameters == Outer(inner=Inner(x=x))
+
+
+@pytest.mark.parametrize("sub_first", [False, True], ids=["exact_first", "sub_first"])
+def test_subclass_option_next_to_an_exact_option(registry, sub_first):
+    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+    options = {"exact": Inner(x=2.0), "sub": Sub(x=3.0, y=6.0)}
+    for name in sorted(options, reverse=sub_first):
+        registry.register_group_option("settings/parameters/inner", name, options[name])
+
+    for name, option in options.items():
+        cfg = _compose(registry, selections={"settings/parameters/inner": name}, name=name)
+        assert instantiate(cfg).settings.parameters == Outer(inner=option)
+
+
+@dataclasses.dataclass
+class Nested:
+    inner: Inner = dataclasses.field(default_factory=Inner)
+    items: list[Inner] = dataclasses.field(default_factory=list)
+    maybe: Optional[Inner] = None
+
+
+@dataclasses.dataclass
+class NestedOuter:
+    block: Nested = dataclasses.field(default_factory=Nested)
+
+
+@pytest.mark.parametrize(
+    "option",
+    [Nested(inner=Sub(x=2.0)), Nested(items=[Inner(x=2.0)]), Nested(maybe=Inner(x=2.0))],
+    ids=["subclass_value", "list_of_dataclasses", "default_none"],
+)
+def test_option_that_the_default_does_not_match(registry, option):
+    registry.register_group_option("settings/parameters", "outer", NestedOuter, default=True)
+    registry.register_group_option("settings/parameters/block", "other", option)
+
+    assert _block(registry, selected="other") == option
