@@ -108,7 +108,7 @@ To run an FMU instead of a native build, pass `fmu=FmuExport()` to `create_run`,
 
 A group can also fill a nested parameter block, for example `settings/parameters/atmosphere`, with a plain dataclass instance. The field may have a `default_factory`, whose default applies when no option is selected, or be `MISSING`, in which case an option must be selected. Register such options as instances, not as `hydra_zen.builds` nodes, and keep a group uniform: once one option of a group is a plain instance, `_target_` mappings in that group no longer fit the field.
 
-A block whose group holds a plain option, selected or not, behaves as a plain structured config: a frozen block cannot be filled or overridden, and its `init=False` values are not recomputed. An experiment override for a nested group needs that group in the run config's defaults list; `selections={group: None}` puts it there.
+A block whose group holds a plain option, selected or not, behaves as a plain structured config: a frozen block cannot be filled or overridden, and its `init=False` values are not recomputed.
 
 Group options are shared by every run config in the registry.
 
@@ -202,6 +202,7 @@ registry.register_experiment(
 
 - `overrides` maps a group to a config instance that replaces that group's default. `selections` maps a group to the name of a registered option, or to `None` to drop that group's default for this experiment only.
 - Each experiment is bound to every run config whose defaults include the `experiment` group, both the ones registered now and the ones registered later. A reference model's run config therefore gets the same experiments.
+- An experiment can set a group that the run config does not select. This fails with "No match in the defaults list" when another bound run config does list the group, when a listed group or a slot fills part of the same block, or when a group option has a `defaults` list of its own. Create the run config with `selections={group: None}` then, which lists the group without choosing an option.
 - `ExperimentSpec(name, overrides, selections)` with `register_experiments(specs, base_run_config=...)` replays one set of experiments in several registries.
 - `compose_experiment(name, run_config=...)` returns the composed config, and `get_experiment_run_config` returns the run config it uses. The `mtools.testing` base classes run experiments in pytest, and their sweep bases sweep slot options with `sweep_slots` (slot group name to option names, swept as `build/slot/<name>=a,b`).
 
