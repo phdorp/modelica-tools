@@ -781,3 +781,69 @@ def test_group_inside_a_block_that_no_option_reaches(registry):
     block = _block(registry, "settings.parameters.block.k=4", "settings.parameters.block.leaf={}")
 
     assert block.d == 8.0
+
+
+@dataclasses.dataclass
+class StageMissing:
+    unit: Stage = MISSING
+
+
+@dataclasses.dataclass
+class StageOptional:
+    unit: Optional[Stage] = MISSING
+
+
+@dataclasses.dataclass
+class DerivedUnit:
+    leaf: Derived = dataclasses.field(default_factory=Derived)
+
+
+@dataclasses.dataclass
+class DerivedUnitOuter:
+    unit: DerivedUnit = dataclasses.field(default_factory=DerivedUnit)
+
+
+@dataclasses.dataclass
+class DerivedUnitMissing:
+    unit: DerivedUnit = MISSING
+
+
+@dataclasses.dataclass
+class DerivedUnitOptional:
+    unit: Optional[DerivedUnit] = MISSING
+
+
+@dataclasses.dataclass
+class TypedSettings(RunSettings):
+    parameters: DerivedUnitOuter = MISSING
+
+
+@pytest.mark.parametrize("missing", [DerivedUnitMissing, DerivedUnitOptional])
+def test_typed_missing_parent_in_an_outer_option(registry, missing):
+    registry.register_group_option("settings/parameters", "full", DerivedUnitOuter, default=True)
+    registry.register_group_option("settings/parameters", "missing", missing)
+    registry.register_group_option("settings/parameters/unit/leaf", "two", Derived(x=2.0))
+    selections = {"settings/parameters": "missing", "settings/parameters/unit/leaf": "two"}
+
+    cfg = _compose(registry, selections=selections)
+
+    assert instantiate(cfg).settings.parameters.unit.leaf.d == 4.0
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        TypedSettings(),
+        RunSettings(parameters=hydra_zen.builds(DerivedUnitOuter, unit=MISSING, populate_full_signature=True)),
+    ],
+    ids=["settings_subclass", "generated_node"],
+)
+def test_typed_missing_parent_in_inline_settings(registry, settings):
+    registry.register_group_option("settings/parameters", "full", DerivedUnitOuter)
+    registry.register_group_option("settings/parameters/unit/leaf", "two", Derived(x=2.0))
+    registry.create_run(
+        model_name="M", model_path=Path("M.mo"), name="inline", settings=settings,
+        selections={"settings/parameters/unit/leaf": "two"},
+    )
+
+    assert instantiate(registry.compose("inline")).settings.parameters.unit.leaf.d == 4.0

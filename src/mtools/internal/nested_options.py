@@ -11,7 +11,8 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Iterable, Mapping, Sequence, Set
 from functools import partial
-from typing import Any, cast, get_type_hints
+from types import UnionType
+from typing import Any, Union, cast, get_args, get_origin, get_type_hints
 
 from hydra_zen import builds, get_target
 from hydra_zen.wrapper import default_to_config
@@ -21,6 +22,8 @@ from mtools.internal.typed_slot_parameters import dataclass_value
 
 #: A path that ends before its last name.
 _ABSENT = object()
+#: A path over a ``MISSING`` field that OmegaConf expands to a plain node.
+_EXPANDED = object()
 
 
 def is_plain_dataclass(value: object) -> bool:
@@ -103,8 +106,8 @@ def _inline_rejects(run_config: object, path: str, options: Iterable[object]) ->
     """Whether the inline value of ``run_config`` at ``path`` takes no bare values.
 
     Only a generated node of the type of every plain option does: hydra-zen generates
-    none for ``MISSING`` or a plain dataclass instance. A path that ends earlier does
-    not count.
+    none for ``MISSING``, a field below a typed ``MISSING`` or a plain dataclass
+    instance. A path that ends earlier does not count.
     """
     value = _walk(run_config, path)
     if value is _ABSENT:
@@ -126,17 +129,38 @@ def _is_node_of(node: object, option: object) -> bool:
 def _walk(config: object, path: str) -> object:
     """Follow ``path`` through a dataclass type, instance or generated node.
 
+    OmegaConf expands a ``MISSING`` field annotated with a dataclass to a plain node of
+    that dataclass, so the walk continues into the type's defaults.
+
     Returns:
-        The value or default at ``path``, or ``_ABSENT`` when the path ends earlier, at
-        a missing or ``init=False`` field or at a value that is no dataclass.
+        The value or default at ``path``; ``_EXPANDED`` when the path leads over or to
+        such a ``MISSING`` field; ``_ABSENT`` when it ends earlier, at a missing or
+        ``init=False`` field or at a value that is no dataclass.
     """
+    expanded = False
     for name in path.split("."):
         if not dataclasses.is_dataclass(config):
             return _ABSENT
         if not any(field.name == name and field.init for field in dataclasses.fields(config)):
             return _ABSENT
-        config = dataclass_value(config, name)
-    return config
+        value = dataclass_value(config, name)
+        if isinstance(value, str) and value == MISSING:
+            if typed := _dataclass_annotation(config, name):
+                value, expanded = typed, True
+        config = value
+    return _EXPANDED if expanded else config
+
+
+def _dataclass_annotation(config: object, name: str) -> type | None:
+    """Return the dataclass that field ``name`` is annotated with, ``Optional`` included."""
+    owner: Any = config if isinstance(config, type) else type(config)
+    if hasattr(config, "_target_"):  # A generated node: annotated as its target is.
+        owner = get_target(cast(Any, config))
+    hint = get_type_hints(owner).get(name)
+    if get_origin(hint) in (Union, UnionType):
+        arguments = [argument for argument in get_args(hint) if argument is not type(None)]
+        hint = arguments[0] if len(arguments) == 1 else None
+    return hint if isinstance(hint, type) and dataclasses.is_dataclass(hint) else None
 
 
 def _reaches(option: object, path: str) -> bool:
