@@ -16,7 +16,7 @@ from omegaconf import DictConfig
 
 import mtools.internal.hydra_state as hydra_state
 import mtools.session_config as session_config
-from mtools.internal.nested_options import conversion_arguments, plain_fields
+from mtools.internal.nested_options import plain_fields, with_plain_fields
 from mtools.internal.typed_slot_parameters import (GroupSelection,
                                                    check_receiving_field,
                                                    dataclass_value,
@@ -339,7 +339,7 @@ class HydraZenRegistry:
     def _store_option(self, package: str, name: str, config: Any) -> None:
         """Store a group option, leaving plain the nested defaults that a group fills."""
         plain = plain_fields(config, self._nested_paths(package))
-        self._group_stores[package](config, name=name, **conversion_arguments(config, plain))
+        self._group_stores[package](with_plain_fields(config, plain), name=name)
         self._plain_fields[package, name] = plain
 
     def _store_enclosing_options(self, nested_package: str) -> None:

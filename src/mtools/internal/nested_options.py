@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, get_type_hints
+
+from hydra_zen.wrapper import default_to_config
 
 
 def _default(field: dataclasses.Field) -> Any:
@@ -47,16 +49,28 @@ def plain_fields(config: object, nested_paths: Iterable[str]) -> frozenset[str]:
     )
 
 
-def conversion_arguments(config: type, plain: frozenset[str]) -> dict[str, Any]:
-    """Return the ``builds`` arguments that store ``config`` with ``plain`` fields left plain.
+def with_plain_fields(config: type, plain: frozenset[str]) -> type:
+    """Return the config to store for ``config`` so that its ``plain`` fields stay plain.
 
     Args:
         config: A registered group option.
         plain: The result of :func:`plain_fields` for ``config``.
 
     Returns:
-        Keyword arguments for the group store; empty when ``plain`` is empty.
+        ``config`` itself when ``plain`` is empty. Otherwise the config hydra-zen
+        generates for it, in a subclass that redeclares the plain fields as written.
     """
     if not plain:
-        return {}
-    return {"zen_convert": {"dataclass": False}}
+        return config
+    generated = default_to_config(config)
+    hints = get_type_hints(config)
+    # Redeclared rather than passed to `builds`, whose options share names such as `frozen`.
+    redeclared = [
+        (field.name, hints[field.name],
+         dataclasses.field(default=field.default, default_factory=field.default_factory))
+        for field in dataclasses.fields(config) if field.name in plain
+    ]
+    stored = dataclasses.make_dataclass(generated.__name__, redeclared, bases=(generated,))
+    # The store keeps a type from `types` unchanged; Python 3.12 would name this module.
+    stored.__module__ = "types"
+    return stored
