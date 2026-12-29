@@ -34,6 +34,10 @@ def bare_packages(
 ) -> frozenset[str]:
     """Return the packages whose plain options are stored as bare values.
 
+    A package qualifies when every value that can receive its options is a generated
+    node of their type. The decision covers all of a package's plain options, and a
+    package around or inside one that does not qualify does not qualify either.
+
     Args:
         group_configs: Registered options by dotted package and option name.
         run_configs: Registered run configs, whose inline values also receive options.
@@ -176,7 +180,7 @@ def plain_fields(config: object, nested_paths: Iterable[str]) -> frozenset[str]:
     Args:
         config: A registered group option.
         nested_paths: Dotted paths, relative to the option's package, of the groups
-            that hold a plain option.
+            that hold a plain option not stored as bare values.
 
     Returns:
         The ``nested_paths`` that lead over ``init`` fields whose defaults are dataclass

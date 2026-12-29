@@ -106,9 +106,16 @@ To run an FMU instead of a native build, pass `fmu=FmuExport()` to `create_run`,
 - **`settings/parameters`** holds parameter dataclass instances. Select one with `settings/parameters=<option>`.
 - **`settings`** holds `RunSettings` instances. Their `parameters` are merged with the `settings/parameters` group, so leave them `MISSING`.
 
-A group can also fill a nested parameter block, for example `settings/parameters/atmosphere`, with a plain dataclass instance. The field may have a `default_factory`, whose default applies when no option is selected, or be `MISSING`, in which case an option must be selected. Register such options as instances, not as `hydra_zen.builds` nodes, and keep a group uniform: once one option of a group is a plain instance, `_target_` mappings in that group no longer fit the field.
+A group can also fill a nested parameter block, for example `settings/parameters/atmosphere`, with a plain dataclass instance. The field may have a `default_factory`, whose default applies when no option is selected, or be `MISSING`, in which case an option must be selected. Register such options as instances, not as `hydra_zen.builds` nodes.
 
-A block whose group holds a plain option, selected or not, behaves as a plain structured config: a frozen block cannot be filled or overridden, and its `init=False` values are not recomputed.
+Under an outer option registered as a type, such a block usually stays as hydra-zen generates it, and the option only sets its values: a frozen block can be filled and overridden, and its `init=False` values follow. Otherwise the block behaves as a plain structured config: a frozen block cannot be filled or overridden, its `init=False` values are not recomputed, a `Sequence[float]` field is rejected, and `_target_` mappings in the group no longer fit. That happens when:
+
+- an option of the group differs in type from the field's default, for example a subclass, or holds a dataclass where the default holds none, or in a list or mapping;
+- the block is `MISSING` or a plain instance in the outer option or in the inline settings of a run config, or comes from an outer option registered as an instance;
+- an outer option is a mapping or a `hydra_zen.builds` node, or a group at or inside the block has a dataclass type or `builds` node as an option;
+- a block around or inside it is in one of these cases.
+
+Such an option or run config counts even when it is not selected.
 
 Group options are shared by every run config in the registry.
 
