@@ -2,7 +2,7 @@
 
 **Goal:** A plain dataclass instance registered as a group option fills a nested dataclass field declared with `default_factory`, as it already fills one declared `MISSING` ([#163](https://github.com/phdorp/modelica-tools/issues/163)).
 
-**Architecture:** An option registered as a dataclass *type* goes through `hydra_zen.builds`, which turns every nested dataclass default into a generated `Builds_*` node; OmegaConf then refuses to merge a plain instance into it. (An option registered as an *instance* is stored unchanged and already works.) The registry keeps a nested default plain only where a registered group fills that field or something inside it. All other nested defaults keep hydra-zen's conversion, because a plain node is not equivalent: overriding a frozen dataclass fails, annotations such as `Sequence[float]` are rejected, and `init=False` values derived in `__post_init__` go stale.
+**Architecture:** An option registered as a dataclass *type* goes through `hydra_zen.builds`, which turns every nested dataclass default into a generated `Builds_*` node; OmegaConf then refuses to merge a plain instance into it. (An option registered as an *instance* is stored unchanged and already works.) The registry keeps a nested default plain only where a group at exactly that path holds a plain dataclass instance. All other nested defaults keep hydra-zen's conversion, because a plain node is not equivalent: overriding a frozen dataclass fails, annotations such as `Sequence[float]` are rejected, and `init=False` values derived in `__post_init__` go stale.
 
 **Tech Stack:** Python 3.11, hydra-zen 0.17, Hydra 1.3, OmegaConf 2.3, pytest, mypy.
 
@@ -73,3 +73,21 @@ In `HydraZenRegistry`:
 ## Self-review
 
 Every expected behaviour in the issue has a test in Task 1; the "at minimum" validation error is not needed because the merge now succeeds. Each Review Focus line maps to a named test (5 is the instantiation check in the first).
+
+## Amendment after the whole-branch review
+
+The rules in Task 1 were too broad and caused two regressions. These replace them:
+
+- A nested field is plain only if a group registered at exactly its path holds at least one plain option: a dataclass instance without `_target_`. A group that holds only `_target_` mappings (the workaround in #163) leaves the field generated. In a mixed group the plain options win; the docs say to keep a group uniform.
+- The decision is made again whenever an option is registered, not when a group name is.
+- For a deeper path (`unit/leaf`), `unit` stays a hydra-zen node and only `leaf` inside it is plain, recursively. When groups fill both `unit` and `unit/leaf`, `unit` is plain as a whole.
+- `dataclass_value` from `typed_slot_parameters.py` replaces the private `_default` helper.
+
+Tests, each composed and instantiated:
+
+- `test_target_mapping_option_still_fills_the_field`: option `{"_target_": "<module>.Inner", "x": 2.0}` gives `Outer(inner=Inner(x=2.0))`.
+- `test_block_between_keeps_its_conversion`: group `settings/parameters/unit/leaf` with a plain option; `unit` holds `leaf`, a sibling `Derived`, a sibling `Series`, and its own `init=False` value `d = 2 * leaf.x`. Unselected with `unit.der.x=4`: sibling `d == 8.0`. Unselected with `unit.leaf.x=4`: own `d == 8.0`. Option `x=2.0` selected: own `d == 4.0`.
+- `test_groups_on_a_block_and_inside_it`: plain options at `unit` and `unit/leaf`, both selected; the `leaf` option wins inside `unit`.
+- `test_block_between_keeps_its_default_values`: the outer default is `Unit(leaf=Leaf(x=3.0), k=7.0)`; unselected, both values survive.
+
+Docs: a block that a plain option fills behaves as a plain structured config: a frozen block cannot be filled or overridden, and its `init=False` values are not recomputed. An experiment override for a nested group needs that group in the run config's defaults list (`selections={group: None}` puts it there). `add_to_hydra_store`: registering a plain option for a nested field after the first call changes the enclosing option, so the next call needs `overwrite_ok=True`.
