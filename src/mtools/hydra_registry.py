@@ -1199,6 +1199,9 @@ class HydraZenRegistry:
         registries that reuse config and experiment names overwrite each other
         immediately before composing or launching their own runs. Without
         ``overwrite_ok``, a repeated call is a no-op after the first add.
+        Registering a plain option for a nested field after the first call
+        changes the enclosing option, so the next call needs
+        ``overwrite_ok=True``.
 
         Args:
             overwrite_ok: If True, existing entries in Hydra's config store
