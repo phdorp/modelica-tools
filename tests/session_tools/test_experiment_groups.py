@@ -8,6 +8,7 @@ import pytest
 from hydra.errors import ConfigCompositionException
 
 from mtools.hydra_registry import HydraZenRegistry, SlotOption, SlotRef
+from mtools.session_config import Build, RunSettings, SimulationRun
 
 
 @dataclasses.dataclass
@@ -222,4 +223,21 @@ def test_unrelated_defaults_leave_a_published_experiment_alone(registry):
     registry.register_group_option("other", "unused", hydra_zen.make_config(hydra_defaults=["_self_"]))
     registry.add_to_hydra_store()
 
+    assert registry.compose_experiment("filled").settings.parameters.inner.x == 3.0
+
+
+def test_relocated_option_can_list_the_experiment_group_to_override(registry):
+    group = "settings/parameters/inner"
+    registry.register_group_option("scenario", "base", {"defaults": ["_self_", {f"/{group}": "two"}]})
+    registry.register_group_option(group, "two", Inner(x=2.0))
+    run = hydra_zen.make_config(
+        bases=(SimulationRun,),
+        build=Build(model_name="M", model_path=Path("M.mo")),
+        settings=RunSettings(parameters=Outer()),
+        hydra_defaults=["_self_", {"scenario@_global_": "base"}, {"experiment": None}],
+    )
+    registry.register_run_config("run", run)
+    registry.register_experiment(name="filled", base_run_config=run, overrides={group: Inner(x=3.0)})
+
+    assert registry.compose("run").settings.parameters.inner.x == 2.0
     assert registry.compose_experiment("filled").settings.parameters.inner.x == 3.0

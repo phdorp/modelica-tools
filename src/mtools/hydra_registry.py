@@ -959,7 +959,8 @@ class HydraZenRegistry:
         # semantics then, even if the run does not list the group directly.
         entries = self._experiment_defaults[name]
         for target in targets:
-            selections = group_selections([*(_run_config_defaults(target) or []), *entries], self._group_names)
+            # Relocating an option with @package still loads its defaults.
+            selections = group_selections([*(_run_config_defaults(target) or []), *entries], packages={})
             for group, selection in selections.items():
                 options = self._group_configs.get(self._group_names.get(group, ""), {})
                 if any(map(_has_defaults, selection.options(options).values())):
