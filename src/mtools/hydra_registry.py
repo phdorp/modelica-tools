@@ -19,6 +19,7 @@ import mtools.session_config as session_config
 from mtools.internal.typed_slot_parameters import (GroupSelection,
                                                    check_receiving_field,
                                                    dataclass_value,
+                                                   group_entries,
                                                    group_selections)
 
 if TYPE_CHECKING:
@@ -973,7 +974,7 @@ class HydraZenRegistry:
                 key, option = next(iter(entry.items()))
                 group = key.removeprefix("override /")
                 package = self._group_names.get(group)
-                if package is not None and all(self._can_add_group(group, package, run) for run in targets):
+                if package is not None and all(self._can_add_group(package, run) for run in targets):
                     # The first entry of a group wins, as it does among overrides.
                     added.setdefault(group, (package, option))
                     continue
@@ -985,23 +986,21 @@ class HydraZenRegistry:
             defaults.append({f"/{group}": option})
         return defaults + overrides
 
-    def _can_add_group(self, group: str, package: str, run_config: RunConfig) -> bool:
-        """Whether an experiment can add ``group`` after everything ``run_config`` lists."""
+    def _can_add_group(self, package: str, run_config: RunConfig) -> bool:
+        """Whether an experiment can add to ``package`` after everything ``run_config`` lists."""
         if package.partition(".")[0] == "_global_":
             return False  # it would overwrite the listed groups without an error
         defaults = _run_config_defaults(run_config) or []
         last = defaults[-1] if defaults else None
         if not (isinstance(last, dict) and EXPERIMENT_GROUP in last):
             return False  # later entries would overwrite the added group
-        for listed in group_selections(defaults, self._group_names):
-            if listed == group:
-                return False
+        for listed, listed_package, _ in group_entries(defaults, self._group_names):
             if listed in self._slots:
                 # A slot is composed after every other group.
                 target = f"settings.parameters.{self._slots[listed]}"
                 if any(_overlap(package, slot_package) for slot_package in ("build.class_choices", target)):
                     return False
-            elif self._group_names.get(listed, listed.replace("/", ".")).startswith(f"{package}."):
+            elif listed_package == package or listed_package.startswith(f"{package}."):
                 return False
         return True
 

@@ -1,7 +1,7 @@
 """Inspect receiving dataclasses before Hydra merges typed slot options."""
 
 import dataclasses
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from typing import TypeVar, get_type_hints
 
 from omegaconf import MISSING
@@ -25,22 +25,14 @@ class GroupSelection:
         return bool(self.names) and all(name in options for name in self.names)
 
 
-def group_selections(
+def group_entries(
     defaults: Sequence[object], packages: Mapping[str, str]
-) -> dict[str, GroupSelection]:
-    """Read group defaults and fixed config entries at their registered packages."""
-    selections: dict[str, GroupSelection] = {}
-
-    def record(group: str, package: str, selection: GroupSelection) -> None:
-        group = group.lstrip("/")
-        if package and group in packages:
-            target = group.replace("/", ".") if package == "_group_" else package.removeprefix("_global_.")
-            if target != packages[group]:
-                return
-        previous = selections.get(group)
-        if previous is not None:
-            selection = GroupSelection(previous.names + selection.names, previous.selectable or selection.selectable)
-        selections[group] = selection
+) -> Iterator[tuple[str, str, GroupSelection]]:
+    """Yield each group, its effective package and its selection, including relocations."""
+    def target(group: str, package: str) -> str:
+        if not package:
+            return packages.get(group, group.replace("/", "."))
+        return group.replace("/", ".") if package == "_group_" else package.removeprefix("_global_.")
 
     for entry in defaults:
         if isinstance(entry, dict):
@@ -54,12 +46,28 @@ def group_selections(
                     names = tuple(option)
                 else:
                     continue
-                record(group, package, GroupSelection(names, selectable=True))
+                group = group.lstrip("/")
+                yield group, target(group, package), GroupSelection(names, selectable=True)
         elif isinstance(entry, str):
             config, _, package = entry.partition("@")
             group, slash, option = config.rpartition("/")
             if group and slash:
-                record(group, package, GroupSelection((option,), selectable=False))
+                group = group.lstrip("/")
+                yield group, target(group, package), GroupSelection((option,), selectable=False)
+
+
+def group_selections(
+    defaults: Sequence[object], packages: Mapping[str, str]
+) -> dict[str, GroupSelection]:
+    """Read group defaults and fixed config entries at their registered packages."""
+    selections: dict[str, GroupSelection] = {}
+    for group, target, selection in group_entries(defaults, packages):
+        if group in packages and target != packages[group]:
+            continue
+        previous = selections.get(group)
+        if previous is not None:
+            selection = GroupSelection(previous.names + selection.names, previous.selectable or selection.selectable)
+        selections[group] = selection
     return selections
 
 

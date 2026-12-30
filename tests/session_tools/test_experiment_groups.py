@@ -242,3 +242,31 @@ def test_relocated_option_can_list_the_experiment_group_to_override(registry):
 
     assert registry.compose("run").settings.parameters.inner.x == 2.0
     assert registry.compose_experiment("filled").settings.parameters.inner.x == 3.0
+
+
+@pytest.mark.parametrize("entry", [
+    {"scenario@settings.parameters.unit.leaf": "five"},
+    "scenario/five@_global_.settings.parameters.unit.leaf",
+])
+def test_experiment_does_not_append_over_a_relocated_leaf(registry, entry):
+    registry.register_group_option("settings/parameters", "root", BlockOuter())
+    registry.register_group_option("scenario", "five", {"x": 5.0})
+    run = hydra_zen.make_config(
+        bases=(SimulationRun,),
+        build=Build(model_name="M", model_path=Path("M.mo")),
+        settings=RunSettings(parameters=hydra_zen.MISSING),
+        hydra_defaults=["_self_", {"settings/parameters": "root"}, entry, {"experiment": None}],
+    )
+    registry.register_run_config("run", run)
+    registry.register_experiment(
+        name="unit", base_run_config=run, overrides={"settings/parameters/unit": Block(leaf=Inner(x=9.0))},
+    )
+
+    assert registry.compose("run").settings.parameters.unit.leaf.x == 5.0
+    with pytest.raises(ConfigCompositionException, match="No match in the defaults list"):
+        registry.compose_experiment("unit")
+
+    registry.register_group_option("build/omc_flags", "flags", {"flag": "present"})
+    registry.register_experiment(name="other", base_run_config=run, selections={"build/omc_flags": "flags"})
+
+    assert registry.compose_experiment("other").build.omc_flags.flag == "present"
