@@ -14,7 +14,7 @@ We will give each importable parameter dataclass one target config class per reg
 
 ## Consequences
 
-The registry can add an option without inspecting or rewriting earlier ones. This preserves subclass selection and avoids a per-group mode flag or an error triggered by an unrelated option. Composed parameter nodes expose `_target_`, including for empty parameter blocks. Consumers that need parameter values should instantiate the config. A separately generated structured config can still be incompatible. A concrete subclass default still restricts what can replace it.
+The registry can add an option without inspecting or rewriting earlier ones. This preserves subclass selection and avoids a per-group mode flag or an error triggered by an unrelated option. Composed parameter nodes expose `_target_`, including for empty parameter blocks. Consumers that need parameter values should instantiate the config. A separately generated structured config can still be incompatible. A concrete subclass default still restricts what can replace it. A subclass must accept the inherited constructor fields because OmegaConf keeps those keys on merge.
 
 ## Links
 

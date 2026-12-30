@@ -882,3 +882,15 @@ def test_typed_settings_group_merges_over_inline_settings_of_same_type(registry)
     cfg = registry.compose("run", overrides=["settings.parameters.unit.leaf.x=4"])
 
     assert instantiate(cfg).settings.parameters.unit.leaf.d == 8.0
+
+
+@dataclasses.dataclass
+class FixedInner(Inner):
+    x: float = dataclasses.field(init=False, default=2.0)
+
+
+def test_subclass_that_removes_a_constructor_argument_is_rejected_at_registration(registry):
+    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+    with pytest.raises(ValueError, match="FixedInner.*x"):
+        registry.register_group_option("settings/parameters/inner", "fixed", FixedInner())
+    assert instantiate(_compose(registry)).settings.parameters == Outer()

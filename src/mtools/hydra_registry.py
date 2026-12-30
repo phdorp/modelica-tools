@@ -334,6 +334,10 @@ class HydraZenRegistry:
         elif normalized_path == "settings.parameters" or normalized_path.startswith("settings.parameters."):
             stored = self._parameters.convert(config)
         group_store(stored, name=name)
+        # Typed slots require instances. Validate the same snapshot Hydra
+        # receives, retaining a class input so the check can reject it.
+        if not isinstance(config, type):
+            config = stored
         self._group_configs.setdefault(normalized_path, {})[name] = config
 
         if default:
@@ -484,6 +488,7 @@ class HydraZenRegistry:
                 group_store({path: option.class_name}, name=option_name)
                 continue
             nested: Any = self._parameters.convert(option.parameters)
+            slot_options[option_name] = SlotOption(option.class_name, nested)
             for segment in reversed(path.split(".")):
                 nested = {segment: nested}
             parameter_store(
@@ -573,7 +578,7 @@ class HydraZenRegistry:
                     plain.append(repr(name))
                 else:
                     check_receiving_field(
-                        option.parameters, segments[depth:], expected,
+                        option.parameters, segments[depth:], expected, sources=self._parameters.sources,
                         source=f"{source}, {group} option {name!r}", path=path,
                     )
             if not plain and selection.has_default(options):
@@ -598,14 +603,15 @@ class HydraZenRegistry:
             options = selection.options(self._group_configs.get(package, {}))
             for name, config in options.items():
                 label = f"{source}, {group} option {name!r}"
-                if path == package and type(config) is not expected:
+                actual = self._parameters.sources.get(type(config), type(config))
+                if path == package and actual is not expected:
                     raise ValueError(
                         f"{label}: {path} requires an exact {expected.__qualname__} default, "
-                        f"got {type(config).__qualname__}"
+                        f"got {actual.__qualname__}"
                     )
                 if path.startswith(package + "."):
                     rest = path[len(package) + 1:].split(".")
-                    check_receiving_field(config, rest, expected, source=label, path=path)
+                    check_receiving_field(config, rest, expected, source=label, path=path, sources=self._parameters.sources)
             if path.startswith(package + ".") and selection.has_default(options):
                 covered = True
         return covered

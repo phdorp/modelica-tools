@@ -56,6 +56,12 @@ class ParameterNodes:
         if cls in self._nodes:
             return self._nodes[cls]
         bases = tuple(self._node_type(base) for base in cls.__bases__ if _parameter_type(base))
+        # OmegaConf keeps inherited keys when merging a subclass. A narrowed
+        # constructor could never accept the merged config.
+        inherited = {f.name for base in bases for f in dataclasses.fields(base) if f.init}
+        removed = inherited.difference(f.name for f in dataclasses.fields(cls) if f.init)
+        if removed:
+            raise ValueError(f"{cls.__qualname__} removes inherited constructor fields: {', '.join(sorted(removed))}")
         # builds(populate_full_signature=True) evaluates factories even for
         # explicit instances. ZenField normalizes hints without reading defaults.
         hints = get_type_hints(cls)

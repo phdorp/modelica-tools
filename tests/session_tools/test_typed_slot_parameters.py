@@ -425,3 +425,30 @@ def test_unnamed_generated_run_is_validated_when_used() -> None:
         pass
     with pytest.raises(ValueError, match=r"settings\.parameters\.vehicle.*VehicleParameters"):
         simulate(invalid, overrides=["build/slot/vehicle=lag,other"], multirun=True, registry=registry)
+
+
+@dataclass
+class DerivedReceiver:
+    vehicle: VehicleParameters = field(init=False, default_factory=VehicleParameters)
+
+
+@pytest.mark.parametrize("source", ["group", "settings", "parent", "derived"])
+def test_validation_checks_the_receiver_hydra_will_merge(source: str) -> None:
+    registry = HydraZenRegistry(ZenStore())
+    wrapper = Wrapper(vehicle=LagParameters())
+    if source == "parent":
+        _register_vehicle(registry, path="unit.vehicle")
+        registry.register_slot(SlotRef("unit", UnitParameters), {"u": SlotOption("Lib.U", wrapper)}, default="u")
+    else:
+        _register_vehicle(registry)
+        if source == "settings":
+            registry.register_group_option("settings", "base", RunSettings(parameters=wrapper), default=True)
+        else:
+            registry.register_group_option(
+                "settings/parameters", "base", DerivedReceiver() if source == "derived" else wrapper, default=True
+            )
+    wrapper.vehicle = VehicleParameters()
+    _run(registry, name="m", settings=RunSettings(parameters=WithoutFallback()) if source == "parent" else None)
+
+    with pytest.raises(ValueError, match=r"settings\.parameters\..*vehicle.*VehicleParameters"):
+        registry.add_to_hydra_store()
