@@ -337,9 +337,12 @@ class HydraZenRegistry:
         group_store(config, name=name)
         self._group_configs.setdefault(normalized_path, {})[name] = config
         if _has_defaults(config):
-            # An experiment adds no group while an option may list it.
-            for experiment in list(self._experiment_defaults):
-                self._rebind_experiment(experiment)
+            # Replacing an unchanged experiment would queue it again for
+            # publication, colliding with the entry already in Hydra.
+            for experiment, bases in self._experiment_bases.items():
+                previous = _run_config_defaults(self._store[EXPERIMENT_GROUP, experiment])
+                if previous != self._bound_experiment_defaults(experiment, bases):
+                    self._rebind_experiment(experiment)
 
         if default:
             if canonical_group in self._hydra_defaults:
@@ -952,10 +955,19 @@ class HydraZenRegistry:
         Hydra overrides only a group that the run config lists, and adds only one that
         it does not list, so one entry cannot serve targets that differ.
         """
+        # A reachable option can list a group itself. Keep Hydra's override
+        # semantics then, even if the run does not list the group directly.
+        entries = self._experiment_defaults[name]
+        for target in targets:
+            selections = group_selections([*(_run_config_defaults(target) or []), *entries], self._group_names)
+            for group, selection in selections.items():
+                options = self._group_configs.get(self._group_names.get(group, ""), {})
+                if any(map(_has_defaults, selection.options(options).values())):
+                    return entries
         defaults: DefaultsList = []
         overrides: DefaultsList = []
         added: dict[str, tuple[str, Any]] = {}
-        for entry in self._experiment_defaults[name]:
+        for entry in entries:
             if isinstance(entry, dict):
                 key, option = next(iter(entry.items()))
                 group = key.removeprefix("override /")
@@ -980,8 +992,6 @@ class HydraZenRegistry:
         last = defaults[-1] if defaults else None
         if not (isinstance(last, dict) and EXPERIMENT_GROUP in last):
             return False  # later entries would overwrite the added group
-        if any(_has_defaults(config) for options in self._group_configs.values() for config in options.values()):
-            return False  # an option may list the group itself
         for listed in group_selections(defaults, self._group_names):
             if listed == group:
                 return False
