@@ -93,6 +93,16 @@ def _defaults_include_group(defaults: list, group: str) -> bool:
     return False
 
 
+def _overlap(package: str, other: str) -> bool:
+    """Whether either package includes the other."""
+    return f"{package}.".startswith(f"{other}.") or f"{other}.".startswith(f"{package}.")
+
+
+def _has_defaults(config: object) -> bool:
+    """Whether a group option brings a Hydra defaults list of its own."""
+    return "defaults" in (config if isinstance(config, Mapping) else getattr(config, "__dataclass_fields__", {}))
+
+
 @dataclasses.dataclass(frozen=True)
 class ExperimentSpec:
     """Declarative definition of one experiment.
@@ -195,7 +205,7 @@ class HydraZenRegistry:
         # Default run config per experiment, used when compose_experiment /
         # get_experiment_run_config are called without an explicit run config.
         self._experiment_default_run_config: dict[str, RunConfig] = {}
-        # Pre-built Hydra defaults list per experiment, reused on every rebind.
+        # Pre-built Hydra defaults list per experiment, adapted to the run configs on every rebind.
         self._experiment_defaults: dict[str, list] = {}
 
     @property
@@ -326,6 +336,10 @@ class HydraZenRegistry:
 
         group_store(config, name=name)
         self._group_configs.setdefault(normalized_path, {})[name] = config
+        if _has_defaults(config):
+            # An experiment adds no group while an option may list it.
+            for experiment in list(self._experiment_defaults):
+                self._rebind_experiment(experiment)
 
         if default:
             if canonical_group in self._hydra_defaults:
@@ -932,6 +946,51 @@ class HydraZenRegistry:
                 targets.append(run_config)
         return targets
 
+    def _bound_experiment_defaults(self, name: str, targets: Sequence[RunConfig]) -> DefaultsList:
+        """Return the defaults of experiment ``name``, adding the groups no target lists.
+
+        Hydra overrides only a group that the run config lists, and adds only one that
+        it does not list, so one entry cannot serve targets that differ.
+        """
+        overrides: DefaultsList = []
+        added: dict[str, tuple[str, Any]] = {}
+        for entry in self._experiment_defaults[name]:
+            if isinstance(entry, dict):
+                key, option = next(iter(entry.items()))
+                group = key.removeprefix("override /")
+                package = self._group_names.get(group)
+                if package is not None and all(self._can_add_group(group, package, run) for run in targets):
+                    # The first entry of a group wins, as it does among overrides.
+                    added.setdefault(group, (package, option))
+                    continue
+            overrides.append(entry)
+        # A nested group follows the groups around it, as in a run config.
+        return overrides + [
+            {f"/{group}": option} for group, (_, option) in sorted(added.items(), key=lambda item: item[1][0])
+        ]
+
+    def _can_add_group(self, group: str, package: str, run_config: RunConfig) -> bool:
+        """Whether an experiment can add ``group`` after everything ``run_config`` lists."""
+        if package.partition(".")[0] == "_global_":
+            return False  # it would overwrite the listed groups without an error
+        defaults = _run_config_defaults(run_config) or []
+        last = defaults[-1] if defaults else None
+        if not (isinstance(last, dict) and EXPERIMENT_GROUP in last):
+            return False  # later entries would overwrite the added group
+        if any(_has_defaults(config) for options in self._group_configs.values() for config in options.values()):
+            return False  # an option may list the group itself
+        for listed in group_selections(defaults, self._group_names):
+            if listed == group:
+                return False
+            if listed in self._slots:
+                # A slot is composed after every other group.
+                target = f"settings.parameters.{self._slots[listed]}"
+                if any(_overlap(package, slot_package) for slot_package in ("build.class_choices", target)):
+                    return False
+            elif self._group_names.get(listed, listed.replace("/", ".")).startswith(f"{package}."):
+                return False
+        return True
+
     def _rebind_experiment(self, name: str) -> None:
         """Re-register experiment ``name`` as a subclass of every experiment target."""
         bases = tuple(self._experiment_targets())
@@ -945,7 +1004,7 @@ class HydraZenRegistry:
                 bases=bases,
                 build=MISSING,
                 settings=MISSING,
-                hydra_defaults=self._experiment_defaults[name],
+                hydra_defaults=self._bound_experiment_defaults(name, bases),
             ),
             name=name,
         )
@@ -1090,6 +1149,10 @@ class HydraZenRegistry:
         e.g. ``partial(HydraZenRegistry.register_experiment, name="standstill")``;
         calling the result as ``register_experiment(registry, base_run_config=...)``
         binds ``self`` as the first positional argument.
+
+        A group that no bound run config lists in its defaults is added by the
+        experiment. If only some of them list it, composing the experiment
+        for the others fails; list it there with ``selections={group: None}``.
 
         Args:
             name: Experiment name to register.
