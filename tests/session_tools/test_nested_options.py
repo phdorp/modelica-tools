@@ -927,3 +927,32 @@ def test_settings_constructor_receives_instantiated_parameters(registry, kind):
     cfg = registry.compose("checked", overrides=["settings.parameters.block.x=4"])
 
     assert instantiate(cfg).settings.parameters.block.d == 8.0
+
+
+@dataclasses.dataclass
+class FactoryCheckedSettings(CheckedSettings):
+    parameters: Any = dataclasses.field(default_factory=DerivedOuter)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.stop_time = self.parameters.block.d
+
+
+@pytest.mark.parametrize("source", ["inline", "group"])
+def test_settings_class_hook_runs_on_overridden_parameters(registry, source):
+    if source == "group":
+        registry.register_group_option("settings", "checked", FactoryCheckedSettings, default=True)
+        registry.create_run(model_name="M", model_path=Path("M.mo"), name="checked")
+    else:
+        registry.build_run_config(
+            base=SimulationRun,
+            build=Build(model_name="M", model_path=Path("M.mo")),
+            settings=FactoryCheckedSettings,
+            name="checked",
+        )
+
+    cfg = registry.compose("checked", overrides=["settings.parameters.block.x=4"])
+    settings = instantiate(cfg).settings
+
+    assert type(settings) is FactoryCheckedSettings
+    assert settings.stop_time == 8.0

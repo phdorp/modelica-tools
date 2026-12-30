@@ -126,13 +126,13 @@ class ParameterNodes:
         if cls not in self._settings:
             hint = get_type_hints(cls)["parameters"]
             annotation = self._annotation(hint)
-            # A typed receiver needs the node annotation during composition
-            # and the original settings constructor after instantiation.
-            self._settings[cls] = cls if annotation == hint else dataclasses.make_dataclass(
+            # Keep the original constructor for instantiation. Even an untyped
+            # receiver's hook can depend on derived fields missing from the node.
+            needs_target = annotation != hint or hasattr(cls, "__post_init__")
+            self._settings[cls] = dataclasses.make_dataclass(
                 cls.__name__, [_target_field(cls), ("parameters", annotation)], bases=(cls,), kw_only=True,
-                # The original target runs its hook once its parameters exist.
                 namespace={"__post_init__": lambda self: None},
-            )
+            ) if needs_target else cls
         cls = self._settings[cls]
         if isinstance(settings, type):
             return cls(parameters=self._default(settings, "parameters"))
