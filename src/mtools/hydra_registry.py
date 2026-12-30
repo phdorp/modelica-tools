@@ -100,7 +100,12 @@ def _overlap(package: str, other: str) -> bool:
 
 
 def _has_defaults(config: object) -> bool:
-    """Whether a group option brings a Hydra defaults list of its own."""
+    """Whether an option might load other configs through its defaults."""
+    # Only inspect literal defaults. A dataclass factory could run user code.
+    if type(config) is dict:
+        defaults = config.get("defaults")
+        if type(defaults) is list:
+            return any(type(entry) is not str or entry != "_self_" for entry in defaults)
     return "defaults" in (config if isinstance(config, Mapping) else getattr(config, "__dataclass_fields__", {}))
 
 

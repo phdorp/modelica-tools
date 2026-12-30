@@ -213,14 +213,19 @@ def test_experiment_overrides_a_listed_parent_and_adds_its_child(registry):
     assert registry.compose_experiment("mixed").settings.parameters.inner.x == 3.0
 
 
-def test_unrelated_defaults_leave_a_published_experiment_alone(registry):
+@pytest.mark.parametrize(("group", "option"), [
+    ("other", hydra_zen.make_config(hydra_defaults=["_self_"])),
+    ("settings/parameters", {"defaults": ["_self_"]}),
+    ("settings/parameters", {"defaults": []}),
+])
+def test_unrelated_defaults_leave_a_published_experiment_alone(registry, group, option):
     registry.register_group_option("settings/parameters", "outer", Outer(), default=True)
     registry.register_experiment(
         name="filled", base_run_config=_experiment_run(registry),
         overrides={"settings/parameters/inner": Inner(x=3.0)},
     )
     registry.add_to_hydra_store()
-    registry.register_group_option("other", "unused", hydra_zen.make_config(hydra_defaults=["_self_"]))
+    registry.register_group_option(group, "unused", option)
     registry.add_to_hydra_store()
 
     assert registry.compose_experiment("filled").settings.parameters.inner.x == 3.0
