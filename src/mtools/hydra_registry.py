@@ -332,7 +332,7 @@ class HydraZenRegistry:
         if normalized_path == "settings":
             stored = self._parameters.settings(config)
         elif normalized_path == "settings.parameters" or normalized_path.startswith("settings.parameters."):
-            stored = self._parameters.convert(config)
+            stored = self._parameters.option(config)
         group_store(stored, name=name)
         # Typed slots require instances. Validate the same snapshot Hydra
         # receives, retaining a class input so the check can reject it.
@@ -481,14 +481,17 @@ class HydraZenRegistry:
                     f"got {parameters!r}"
                 )
 
+            # Prepare every payload before publishing any entry so a caller
+            # can correct a failed conversion and retry this registration.
+            slot_options[option_name] = SlotOption(option.class_name, self._parameters.convert(parameters))
+
         group_store = self._store(group=group, package="build.class_choices")
         parameter_store = self._store(group=group, package="_global_", to_config=lambda node: node)
         for option_name, option in slot_options.items():
             if option.parameters is None:
                 group_store({path: option.class_name}, name=option_name)
                 continue
-            nested: Any = self._parameters.convert(option.parameters)
-            slot_options[option_name] = SlotOption(option.class_name, nested)
+            nested: Any = option.parameters
             for segment in reversed(path.split(".")):
                 nested = {segment: nested}
             parameter_store(

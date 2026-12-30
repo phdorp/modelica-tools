@@ -894,3 +894,36 @@ def test_subclass_that_removes_a_constructor_argument_is_rejected_at_registratio
     with pytest.raises(ValueError, match="FixedInner.*x"):
         registry.register_group_option("settings/parameters/inner", "fixed", FixedInner())
     assert instantiate(_compose(registry)).settings.parameters == Outer()
+
+
+@dataclasses.dataclass
+class CustomInner(Inner):
+    def __init__(self) -> None:
+        super().__init__(x=3.0)
+
+
+def test_inherited_field_must_still_be_a_keyword_argument(registry):
+    with pytest.raises(ValueError, match="CustomInner.*x"):
+        registry.register_group_option("settings/parameters/inner", "custom", CustomInner())
+
+
+@dataclasses.dataclass
+class CheckedSettings(RunSettings):
+    def __post_init__(self) -> None:
+        if not isinstance(self.parameters, DerivedOuter):
+            raise TypeError("expected real parameters")
+
+
+@dataclasses.dataclass
+class CheckedTypedSettings(CheckedSettings):
+    parameters: DerivedOuter
+
+
+@pytest.mark.parametrize("kind", [CheckedSettings, CheckedTypedSettings])
+def test_settings_constructor_receives_instantiated_parameters(registry, kind):
+    settings = kind(parameters=DerivedOuter())
+    registry.create_run(model_name="M", model_path=Path("M.mo"), name="checked", settings=settings)
+
+    cfg = registry.compose("checked", overrides=["settings.parameters.block.x=4"])
+
+    assert instantiate(cfg).settings.parameters.block.d == 8.0

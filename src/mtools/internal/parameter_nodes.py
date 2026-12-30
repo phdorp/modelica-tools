@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import sys
+from copy import copy
 from functools import partial
 from types import UnionType
 from typing import Any, Optional, Union, get_args, get_origin, get_type_hints
@@ -59,9 +61,14 @@ class ParameterNodes:
         # OmegaConf keeps inherited keys when merging a subclass. A narrowed
         # constructor could never accept the merged config.
         inherited = {f.name for base in bases for f in dataclasses.fields(base) if f.init}
-        removed = inherited.difference(f.name for f in dataclasses.fields(cls) if f.init)
+        arguments = {f.name for f in dataclasses.fields(cls) if f.init}
+        removed = inherited - arguments
         if removed:
             raise ValueError(f"{cls.__qualname__} removes inherited constructor fields: {', '.join(sorted(removed))}")
+        try:
+            inspect.signature(cls).bind(**dict.fromkeys(arguments))
+        except TypeError as exc:
+            raise ValueError(f"{cls.__qualname__} cannot be built from its dataclass fields: {exc}") from exc
         # builds(populate_full_signature=True) evaluates factories even for
         # explicit instances. ZenField normalizes hints without reading defaults.
         hints = get_type_hints(cls)
@@ -79,11 +86,17 @@ class ParameterNodes:
     def _default(self, cls: type, name: str) -> Any:
         return self.convert(dataclass_value(cls, name))
 
+    def option(self, value: Any) -> Any:
+        """Only a class registered directly as an option supplies its defaults."""
+        if _parameter_type(value):
+            return self._node_type(value)()
+        return self.convert(value)
+
     def convert(self, value: Any) -> Any:
         """Convert constructor inputs only, so post-init runs after all overrides."""
         if isinstance(value, type):
             if _parameter_type(value):
-                return self._node_type(value)()
+                return self._node_type(value)
             # Explicit target configs can have a typed, missing parent which
             # OmegaConf expands when a group fills a field below it.
             if dataclasses.is_dataclass(value) and hasattr(value, "_target_"):
@@ -117,10 +130,16 @@ class ParameterNodes:
             # and the original settings constructor after instantiation.
             self._settings[cls] = cls if annotation == hint else dataclasses.make_dataclass(
                 cls.__name__, [_target_field(cls), ("parameters", annotation)], bases=(cls,), kw_only=True,
+                # The original target runs its hook once its parameters exist.
+                namespace={"__post_init__": lambda self: None},
             )
         cls = self._settings[cls]
         if isinstance(settings, type):
             return cls(parameters=self._default(settings, "parameters"))
+        if cls is type(settings):
+            result: Any = copy(settings)
+            result.parameters = self.convert(result.parameters)
+            return result
         values = {f.name: getattr(settings, f.name) for f in dataclasses.fields(settings) if f.init}
         values["parameters"] = self.convert(settings.parameters)
         return cls(**values)
