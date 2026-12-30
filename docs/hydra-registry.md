@@ -130,9 +130,9 @@ If a hand-written `hydra_zen.make_config` embeds `RunSettings(parameters=Outer()
 
 Composed parameter blocks now contain `_target_`, so even a block with no parameters is truthy. To check for parameter fields, use `if set(block) - {"_target_"}:`. For parameter values, use `hydra_zen.instantiate(block)` to get the dataclass, including any `init=False` values computed from the final overrides.
 
-A `RunSettings` subclass that declares a parameter block type or uses a post-init hook also gets a target. Its hook can compute `init=False` fields from the instantiated parameters after overrides. When you pass a settings class to `build_run_config` or register it in the `settings` group, required constructor fields stay `MISSING` until you supply them, for example with `settings.gain=3`.
+A `RunSettings` subclass also gets a target if it declares a parameter block type, uses a post-init hook or has `init=False` fields. Its hook can compute those fields from the instantiated parameters after overrides, including fields declared with `init=False` on a base class. When you pass a settings class to `build_run_config` or register it in the `settings` group, required constructor fields stay `MISSING` until you supply them, for example with `settings.gain=3`.
 
-Only constructor fields can be configured. The constructor must accept them as keyword arguments without extra required inputs such as a mandatory `InitVar`. Subclasses must keep all inherited constructor fields. Changing a base field to `init=False` fails at registration because Hydra would still pass that argument.
+Only constructor fields can be configured. The constructor must accept them as keyword arguments without extra required inputs such as a mandatory `InitVar`. Both settings and parameter subclasses must keep all inherited constructor fields. Changing a base constructor field such as `RunSettings.stop_time` to `init=False` fails at registration because Hydra would still pass that argument.
 
 The registry checks typed slots against the registered values, so later edits to the original parameter instance have no effect on that check.
 

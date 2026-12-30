@@ -31,6 +31,20 @@ def _target_field(cls: type) -> tuple[str, type, Any]:
     return "_target_", str, dataclasses.field(default=path, init=False)
 
 
+def _check_constructor(cls: type, bases: tuple[type, ...]) -> None:
+    # OmegaConf keeps inherited keys when merging a subclass. A narrowed
+    # constructor could never accept the merged config.
+    inherited = {f.name for base in bases for f in dataclasses.fields(base) if f.init}
+    arguments = {f.name for f in dataclasses.fields(cls) if f.init}
+    removed = inherited - arguments
+    if removed:
+        raise ValueError(f"{cls.__qualname__} removes inherited constructor fields: {', '.join(sorted(removed))}")
+    try:
+        inspect.signature(cls).bind(**dict.fromkeys(arguments))
+    except TypeError as exc:
+        raise ValueError(f"{cls.__qualname__} cannot be built from its dataclass fields: {exc}") from exc
+
+
 class ParameterNodes:
     """Share a node class per parameter type within one registry.
 
@@ -58,17 +72,7 @@ class ParameterNodes:
         if cls in self._nodes:
             return self._nodes[cls]
         bases = tuple(self._node_type(base) for base in cls.__bases__ if _parameter_type(base))
-        # OmegaConf keeps inherited keys when merging a subclass. A narrowed
-        # constructor could never accept the merged config.
-        inherited = {f.name for base in bases for f in dataclasses.fields(base) if f.init}
-        arguments = {f.name for f in dataclasses.fields(cls) if f.init}
-        removed = inherited - arguments
-        if removed:
-            raise ValueError(f"{cls.__qualname__} removes inherited constructor fields: {', '.join(sorted(removed))}")
-        try:
-            inspect.signature(cls).bind(**dict.fromkeys(arguments))
-        except TypeError as exc:
-            raise ValueError(f"{cls.__qualname__} cannot be built from its dataclass fields: {exc}") from exc
+        _check_constructor(cls, bases)
         # builds(populate_full_signature=True) evaluates factories even for
         # explicit instances. ZenField normalizes hints without reading defaults.
         hints = get_type_hints(cls)
@@ -121,13 +125,15 @@ class ParameterNodes:
     def _settings_type(self, cls: type[RunSettings]) -> type:
         if cls in self._settings:
             return self._settings[cls]
+        bases = tuple(self._settings_type(base) for base in cls.__bases__ if issubclass(base, RunSettings))
+        _check_constructor(cls, bases)
         hints = get_type_hints(cls)
         annotation = self._annotation(hints["parameters"])
         node: type = cls
-        if annotation != hints["parameters"] or hasattr(cls, "__post_init__"):
+        has_derived_fields = any(not field.init for field in dataclasses.fields(cls))
+        if annotation != hints["parameters"] or hasattr(cls, "__post_init__") or has_derived_fields:
             # Mirror the settings hierarchy for OmegaConf merges. The user's
             # hook and derived fields belong only to the instantiated target.
-            bases = tuple(self._settings_type(base) for base in cls.__bases__ if issubclass(base, RunSettings))
             hints["parameters"] = annotation
             fields = [(f.name, hints[f.name]) for f in dataclasses.fields(cls) if f.init]
             node = dataclasses.make_dataclass(

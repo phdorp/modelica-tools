@@ -953,6 +953,18 @@ class DefaultedDerivedSettings(DerivedSettings):
     doubled: float = dataclasses.field(init=False, default=0.0)
 
 
+@dataclasses.dataclass
+class SettingsWithDefault(RunSettings):
+    parameters: Any = dataclasses.field(default_factory=DerivedOuter)
+    doubled: float = dataclasses.field(init=False, default=0.0)
+
+
+@dataclasses.dataclass
+class InheritedDerivedSettings(SettingsWithDefault):
+    def __post_init__(self) -> None:
+        self.doubled = 2 * self.parameters.block.d
+
+
 def _register_settings(registry, source, settings):
     if source == "group":
         registry.register_group_option("settings", "checked", settings, default=True)
@@ -978,9 +990,10 @@ def test_settings_class_hook_runs_on_overridden_parameters(registry, source):
 
 
 @pytest.mark.parametrize("source", ["inline", "group"])
-@pytest.mark.parametrize("kind", [DerivedSettings, DefaultedDerivedSettings])
-def test_settings_compute_their_own_derived_fields_after_overrides(registry, source, kind):
-    _register_settings(registry, source, kind)
+@pytest.mark.parametrize("as_instance", [False, True], ids=["type", "instance"])
+@pytest.mark.parametrize("kind", [DerivedSettings, DefaultedDerivedSettings, InheritedDerivedSettings])
+def test_settings_compute_derived_fields_after_overrides(registry, source, as_instance, kind):
+    _register_settings(registry, source, kind() if as_instance else kind)
 
     cfg = registry.compose("checked", overrides=["settings.parameters.block.x=4"])
 
@@ -1016,3 +1029,30 @@ def test_settings_group_with_hook_merges_over_plain_inline_base(registry):
     cfg = registry.compose("checked", overrides=["settings.parameters.block.x=4"])
 
     assert instantiate(cfg).settings.stop_time == 24.0
+
+
+@dataclasses.dataclass
+class ComputedStopTime(RunSettings):
+    parameters: Any = dataclasses.field(default_factory=DerivedOuter)
+    stop_time: float | None = dataclasses.field(init=False)
+
+    def __post_init__(self) -> None:
+        self.stop_time = self.parameters.block.d
+
+
+@pytest.mark.parametrize("source", ["inline", "group"])
+@pytest.mark.parametrize("settings", [ComputedStopTime, ComputedStopTime()], ids=["type", "instance"])
+def test_settings_cannot_remove_an_inherited_constructor_field(registry, source, settings):
+    with pytest.raises(ValueError, match="ComputedStopTime.*stop_time"):
+        _register_settings(registry, source, settings)
+
+
+@dataclasses.dataclass
+class PositionalSettings(RunSettings):
+    def __init__(self, parameters: Any, /, **kwargs: Any) -> None:
+        super().__init__(parameters=parameters, **kwargs)
+
+
+def test_settings_constructor_must_accept_field_keywords(registry):
+    with pytest.raises(ValueError, match="PositionalSettings.*parameters"):
+        registry.register_group_option("settings", "positional", PositionalSettings(DerivedOuter()))
