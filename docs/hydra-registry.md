@@ -106,20 +106,33 @@ To run an FMU instead of a native build, pass `fmu=FmuExport()` to `create_run`,
 - **`settings/parameters`** holds parameter dataclass instances. Select one with `settings/parameters=<option>`.
 - **`settings`** holds `RunSettings` instances. Their `parameters` are merged with the `settings/parameters` group, so leave them `MISSING`.
 
+Group options are shared by every run config in the registry.
+
+### Nested parameter options
+
 A nested group can fill a dataclass field with a factory default or a field declared with `MISSING`. For example, given `Outer.inner: Inner = field(default_factory=Inner)` and `Inner.x` defaulting to `1.0`:
 
 ```python
-registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+registry.register_group_option("settings/parameters", "outer", Outer(), default=True)
 registry.register_group_option("settings/parameters/inner", "two", Inner(x=2.0))
 registry.create_run(model_name="M", model_path=Path("M.mo"), name="run",
                     selections={"settings/parameters/inner": "two"})
 ```
 
-Omit the selection to keep the factory default. A subclass of `Inner` can add fields. Use a base instance as the default when several subclasses are selectable. A concrete subclass default restricts replacements to its own type and subclasses. Register plain instances from importable dataclasses. Independently generated `builds` classes and inline schemas built outside the registry may have incompatible types.
+Omit the selection to keep the factory default. A subclass of `Inner` can add fields. Use a base instance as the default when several subclasses are selectable. A concrete subclass default restricts replacements to its own type and subclasses.
 
-The registry uses one [target config type per parameter dataclass](adr/0010-parameter-config-types.md), including in inline settings and slot payloads. Registering another parameter option leaves existing entries intact. Composed parameter blocks now include `_target_`, even for empty blocks. Instantiate the config to obtain the dataclass and any `init=False` values computed from the final overrides. A settings subclass that declares a parameter block type or uses a post-init hook also gets a target so the hook sees instantiated parameters. Only constructor fields can be configured. The constructor must accept these fields as keyword arguments without requiring extra inputs such as a mandatory `InitVar`. A subclass must keep all inherited constructor fields. For example, changing a base field to `init=False` fails at registration because Hydra would still pass that argument. The registry checks typed slots against the registered values, so later edits to the original parameter instance have no effect on that check.
+The registry shares one [target config type per importable parameter dataclass](adr/0010-parameter-config-types.md) across group options, inline settings and slot payloads. Registering another option leaves existing entries intact. Register plain instances such as `Inner(x=2.0)`. Independently generated `hydra_zen.builds` classes can be incompatible.
 
-Group options are shared by every run config in the registry.
+If a hand-written `hydra_zen.make_config` embeds `RunSettings(parameters=Outer())`, Hydra can reject the nested option during composition. Let the registry supply the parameter types in one of two ways.
+
+- To keep inline parameters, pass the same settings to `registry.build_run_config` and select the nested option with `selections` as above.
+- To keep `make_config`, use `RunSettings(parameters=MISSING)` and register `Outer()` as shown above. In `hydra_defaults`, put `{"settings/parameters": "outer"}` after `"_self_"` and before `{"settings/parameters/inner": "two"}`.
+
+Composed parameter blocks now contain `_target_`, so even a block with no parameters is truthy. To check for parameter fields, use `if set(block) - {"_target_"}:`. For parameter values, use `hydra_zen.instantiate(block)` to get the dataclass, including any `init=False` values computed from the final overrides. A settings subclass that declares a parameter block type or uses a post-init hook also gets a target so the hook sees instantiated parameters.
+
+Only constructor fields can be configured. The constructor must accept them as keyword arguments without extra required inputs such as a mandatory `InitVar`. Subclasses must keep all inherited constructor fields. Changing a base field to `init=False` fails at registration because Hydra would still pass that argument.
+
+The registry checks typed slots against the registered values, so later edits to the original parameter instance have no effect on that check.
 
 ## Slots
 
