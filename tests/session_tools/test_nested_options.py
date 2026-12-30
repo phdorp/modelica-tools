@@ -3,17 +3,15 @@
 import dataclasses
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Optional, cast
+from typing import Any, Optional
 
 import hydra
 import hydra_zen
 import pytest
-from hydra.core.config_store import ConfigStore
 from hydra.errors import ConfigCompositionException
 from hydra_zen import MISSING
 
-from mtools.errors import ConfigError
-from mtools.hydra_registry import HydraZenRegistry, SlotOption, SlotRef
+from mtools.hydra_registry import HydraZenRegistry
 from mtools.internal.hydra_state import config_store_scope
 from mtools.internal.run_config import instantiate
 from mtools.session_config import Build, RunSettings, SimulationRun
@@ -191,125 +189,6 @@ def _experiment_run(registry: HydraZenRegistry, name: str = "run", selections: d
     return registry.create_run(
         model_name="M", model_path=Path("M.mo"), name=name, include_experiment_group=True, selections=selections
     )
-
-
-def test_experiment_override_fills_default_factory_field(registry):
-    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
-    run_config = _experiment_run(registry)
-    registry.register_experiment(
-        name="filled", base_run_config=run_config, overrides={"settings/parameters/inner": Inner(x=3.0)}
-    )
-
-    cfg = registry.compose_experiment("filled")
-
-    assert cfg.settings.parameters.inner.x == 3.0
-    assert registry.compose("run").settings.parameters.inner.x == 1.0
-
-
-def test_experiment_selects_an_option_of_an_unlisted_group(registry):
-    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
-    registry.register_group_options("settings/parameters/inner", {"two": Inner(x=2.0), "four": Inner(x=4.0)})
-    run_config = _experiment_run(registry)
-    registry.register_experiment(
-        name="two", base_run_config=run_config, selections={"settings/parameters/inner": "two"}
-    )
-
-    selected = registry.compose_experiment("two")
-    overridden = registry.compose_experiment("two", overrides=["settings/parameters/inner=four"])
-
-    assert selected.settings.parameters.inner.x == 2.0
-    assert overridden.settings.parameters.inner.x == 4.0
-
-
-def test_experiment_selection_wins_over_an_override_of_an_unlisted_group(registry):
-    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
-    registry.register_group_option("settings/parameters/inner", "two", Inner(x=2.0))
-    registry.register_experiment(
-        name="both", base_run_config=_experiment_run(registry),
-        selections={"settings/parameters/inner": "two"}, overrides={"settings/parameters/inner": Inner(x=3.0)},
-    )
-
-    assert registry.compose_experiment("both").settings.parameters.inner.x == 2.0
-
-
-def test_experiment_override_of_a_listed_group_replaces_its_option(registry):
-    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
-    registry.register_group_option("settings/parameters/inner", "sub", Sub(x=2.0), default=True)
-    registry.register_experiment(
-        name="filled", base_run_config=_experiment_run(registry),
-        overrides={"settings/parameters/inner": Inner(x=3.0)},
-    )
-
-    assert registry.compose_experiment("filled").settings.parameters.inner == {"x": 3.0}
-
-
-def test_experiment_applies_the_deeper_of_two_unlisted_groups_last(registry):
-    registry.register_group_option("settings/parameters", "root", BlockOuter(), default=True)
-    registry.register_experiment(
-        name="both", base_run_config=_experiment_run(registry),
-        overrides={
-            "settings/parameters/unit/leaf": Inner(x=5.0),
-            "settings/parameters/unit": Block(leaf=Inner(x=9.0), k=6.0),
-        },
-    )
-
-    unit = registry.compose_experiment("both").settings.parameters.unit
-
-    assert (unit.leaf.x, unit.k) == (5.0, 6.0)
-
-
-def test_experiment_does_not_append_a_block_over_a_listed_group_inside_it(registry):
-    registry.register_group_option("settings/parameters", "root", BlockOuter(), default=True)
-    registry.register_group_option("settings/parameters/unit/leaf", "five", Inner(x=5.0), default=True)
-    registry.register_experiment(
-        name="unit", base_run_config=_experiment_run(registry),
-        overrides={"settings/parameters/unit": Block(leaf=Inner(x=9.0))},
-    )
-
-    with pytest.raises(ConfigCompositionException, match="No match in the defaults list"):
-        registry.compose_experiment("unit")
-
-
-def test_experiment_does_not_append_over_slot_parameters(registry):
-    registry.register_group_option("settings/parameters", "outer", Outer(), default=True)
-    registry.register_slot(SlotRef("inner", Inner), {"lib": SlotOption("Lib.A", Inner(x=5.0))}, default="lib")
-    registry.register_experiment(
-        name="filled", base_run_config=_experiment_run(registry),
-        overrides={"settings/parameters/inner": Inner(x=3.0)},
-    )
-
-    with pytest.raises(ConfigCompositionException, match="No match in the defaults list"):
-        registry.compose_experiment("filled")
-
-
-@pytest.mark.parametrize("listed_first", [False, True])
-def test_experiment_overrides_the_group_when_one_run_config_lists_it(registry, listed_first):
-    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
-    group = "settings/parameters/inner"
-    registry.register_group_option(group, "sub", Sub(x=2.0))
-    runs = {"unlisted": None, "listed": {group: "sub"}}
-    names = sorted(runs, reverse=not listed_first)
-    registry.register_experiment(
-        name="filled", base_run_config=_experiment_run(registry, names[0], runs[names[0]]),
-        overrides={group: Inner(x=3.0)},
-    )
-    _experiment_run(registry, names[1], runs[names[1]])
-
-    assert registry.compose_experiment("filled", run_config="listed").settings.parameters.inner == {"x": 3.0}
-    with pytest.raises(ConfigCompositionException, match="No match in the defaults list"):
-        registry.compose_experiment("filled", run_config="unlisted")
-
-
-def test_experiment_overrides_a_group_that_an_option_lists(registry):
-    outer = hydra_zen.make_config(inner=Inner(), hydra_defaults=["_self_", {"inner": "two"}])
-    registry.register_group_option("settings/parameters", "outer", outer, default=True)
-    registry.register_group_option("settings/parameters/inner", "two", Inner(x=2.0))
-    registry.register_experiment(
-        name="filled", base_run_config=_experiment_run(registry),
-        overrides={"settings/parameters/inner": Inner(x=3.0)},
-    )
-
-    assert registry.compose_experiment("filled").settings.parameters.inner.x == 3.0
 
 
 def test_option_two_levels_down(registry):
@@ -572,15 +451,13 @@ def test_groups_two_levels_down_recompute_derived_values(registry, block, leaf):
     unit = instantiate(cfg).settings.parameters.unit
 
     assert unit.leaf == leaf
-    # The fallback does not recompute `init=False` values.
-    exact = type(leaf) is Inner and type(block) is not SubStage
-    assert unit.d == (4.0 if exact else 2.0)
+    assert unit.d == 4.0
     assert unit.k == (0.0 if block is None else 1.0)
     assert type(unit) is (Stage if block is None else type(block))
 
 
 @pytest.mark.parametrize("to_hydra_store", [False, True], ids=["compose", "hydra_store"])
-def test_a_later_subclass_option_moves_the_group_to_the_fallback(registry, to_hydra_store):
+def test_a_later_subclass_option_keeps_published_options(registry, to_hydra_store):
     registry.register_group_option("settings/parameters", "outer", Outer, default=True)
     registry.register_group_option("settings/parameters/inner", "exact", Inner(x=2.0), default=True)
     registry.create_run(model_name="M", model_path=Path("M.mo"), name="run")
@@ -591,7 +468,7 @@ def test_a_later_subclass_option_moves_the_group_to_the_fallback(registry, to_hy
             registry.compose("run", overrides=["settings/parameters/inner=exact"])
         registry.register_group_option("settings/parameters/inner", "sub", Sub(x=3.0))
         if to_hydra_store:
-            registry.add_to_hydra_store(overwrite_ok=True)
+            registry.add_to_hydra_store()
 
         for name, option in {"exact": Inner(x=2.0), "sub": Sub(x=3.0)}.items():
             override = [f"settings/parameters/inner={name}"]
@@ -603,11 +480,9 @@ def test_a_later_subclass_option_moves_the_group_to_the_fallback(registry, to_hy
             assert instantiate(cfg).settings.parameters == Outer(inner=option)
 
 
-@pytest.mark.parametrize("listed", [False, True], ids=["unlisted", "listed"])
-def test_experiment_override_recomputes_a_derived_block(registry, listed):
+def test_experiment_override_recomputes_a_derived_block(registry):
     registry.register_group_option("settings/parameters", "outer", DerivedOuter, default=True)
-    if listed:
-        registry.register_group_option("settings/parameters/block", "two", Derived(x=2.0), default=True)
+    registry.register_group_option("settings/parameters/block", "two", Derived(x=2.0), default=True)
     registry.register_experiment(
         name="filled", base_run_config=_experiment_run(registry),
         overrides={"settings/parameters/block": Derived(x=3.0)},
@@ -618,7 +493,7 @@ def test_experiment_override_recomputes_a_derived_block(registry, listed):
     assert instantiate(cfg).settings.parameters.block.d == 6.0
 
 
-def test_unchanged_bare_options_are_not_queued_again(registry):
+def test_unchanged_nested_options_are_not_queued_again(registry):
     registry.register_group_option("settings/parameters", "outer", Outer)
     registry.register_group_option("settings/parameters/inner", "plain", Inner())
     with config_store_scope():
@@ -701,9 +576,7 @@ def test_none_between_takes_the_plain_option(registry):
     cfg = _compose(registry, selections=selections)
 
     assert cfg.settings.parameters.unit.leaf.x == 2.0
-    # The expanded plain node never computes `d`, with or without bare values.
-    with pytest.raises(ConfigError, match="unit.d"):
-        instantiate(cfg)
+    assert instantiate(cfg).settings.parameters.unit.d == 4.0
 
 
 def test_inline_generated_node_of_another_type_rejects_the_plain_option(registry):
@@ -859,59 +732,6 @@ def test_typed_missing_parent_in_inline_settings(registry, settings):
     assert instantiate(registry.compose("inline")).settings.parameters.unit.leaf.d == 4.0
 
 
-@dataclasses.dataclass
-class Unresolved:
-    inner: Inner = dataclasses.field(default_factory=Inner)
-    note: "Optional[Unresolvable]" = None  # type: ignore[name-defined]
-
-
-def test_a_failed_new_form_keeps_the_stored_option(registry):
-    registry.register_group_option("settings/parameters", "outer", Unresolved, default=True)
-    registry.register_group_option("settings/parameters/inner", "exact", Inner(x=2.0))
-
-    # A subclass moves the group to the fallback, which needs the annotations of the outer option.
-    with pytest.raises(NameError):
-        registry.register_group_option("settings/parameters/inner", "sub", Sub())
-
-    assert registry.store["settings/parameters", "outer"] is not None
-
-
-@pytest.mark.parametrize("late", [False, True], ids=["before_the_experiment", "after_the_experiment"])
-def test_an_option_with_its_own_defaults_can_follow_an_experiment(registry, late):
-    registry.register_group_option("settings/parameters", "outer", Outer(), default=True)
-    registry.register_group_option("settings/parameters/inner", "two", Inner(x=2.0))
-    listing = hydra_zen.make_config(inner=Inner(), hydra_defaults=["_self_", {"inner": "two"}])
-
-    def register_listing():
-        registry.register_group_option("settings/parameters", "listing", listing)
-
-    if not late:
-        register_listing()
-    registry.register_experiment(
-        name="filled", base_run_config=_experiment_run(registry),
-        overrides={"settings/parameters/inner": Inner(x=3.0)},
-    )
-    if late:
-        register_listing()
-
-    cfg = registry.compose_experiment("filled", overrides=["settings/parameters=listing"])
-
-    assert cfg.settings.parameters.inner.x == 3.0
-
-
-def test_experiment_does_not_add_a_global_group(registry):
-    registry.register_group_option("settings/parameters", "outer", Outer(), default=True)
-    registry.register_group_option("settings/parameters/inner", "two", Inner(x=2.0), default=True)
-    registry.register_group_name("_global_", "scenario")
-    registry.register_group_option("scenario", "s", {"settings": {"parameters": {"inner": {"x": 9.0}}}})
-    registry.register_experiment(
-        name="global", base_run_config=_experiment_run(registry), selections={"scenario": "s"}
-    )
-
-    with pytest.raises(ConfigCompositionException, match="No match in the defaults list"):
-        registry.compose_experiment("global")
-
-
 class CountingList(list):
     """A list that counts how often it is walked."""
 
@@ -985,22 +805,12 @@ class NoInitOuter:
     block: Derived = dataclasses.field(init=False, default_factory=Derived)
 
 
-@pytest.mark.parametrize(
-    ("group", "option"),
-    [
-        ("settings/parameters", NoInitOuter()),
-        ("settings", RunSettings(parameters=cast(Any, {"block": Derived(x=5.0)}))),
-    ],
-    ids=["init_false_field", "mapping"],
-)
-def test_instance_option_holds_the_block_in_another_way(registry, group, option):
-    registry.register_group_option("settings/parameters", "typed", DerivedOuter)
-    registry.register_group_option(group, "instance", option, default=True)
+def test_derived_field_cannot_be_set_as_a_constructor_argument(registry):
+    registry.register_group_option("settings/parameters", "instance", NoInitOuter(), default=True)
     registry.register_group_option("settings/parameters/block", "plain", Derived(x=2.0))
 
-    cfg = _compose(registry, selections={"settings/parameters/block": "plain"})
-
-    assert cfg.settings.parameters.block.d == 4.0
+    with pytest.raises(ConfigCompositionException, match="block"):
+        _compose(registry, selections={"settings/parameters/block": "plain"})
 
 
 def test_inline_mapping_holds_the_block(registry):
@@ -1014,3 +824,61 @@ def test_inline_mapping_holds_the_block(registry):
     )
 
     assert instantiate(registry.compose("run")).settings.parameters["block"].d == 4.0
+
+
+@dataclasses.dataclass
+class DerivedSub(Derived):
+    extra: int = 3
+
+
+@pytest.mark.parametrize("other", ["missing", "subclass", "selected_subclass"])
+def test_other_options_never_freeze_computed_defaults(registry, other):
+    registry.register_group_option("settings/parameters", "outer", DerivedOuter, default=True)
+    registry.register_group_option("settings/parameters/block", "two", Derived(x=2.0))
+    if other == "missing":
+        registry.register_group_option("settings/parameters", "missing", DerivedMissing)
+    else:
+        registry.register_group_option("settings/parameters/block", "sub", DerivedSub(x=2.0))
+
+    selection = "sub" if other == "selected_subclass" else None
+    result = _block(registry, "settings.parameters.block.x=4", selected=selection)
+
+    assert result.d == 8.0
+    assert type(result) is (DerivedSub if selection else Derived)
+
+
+def _no_default() -> Inner:
+    raise AssertionError("an explicit value must bypass its default factory")
+
+
+@dataclasses.dataclass
+class ExplicitOuter:
+    inner: Inner = dataclasses.field(default_factory=_no_default)
+
+
+def test_an_explicit_instance_does_not_run_its_factory(registry):
+    registry.register_group_option("settings/parameters", "outer", ExplicitOuter(Inner(x=9.0)), default=True)
+    assert instantiate(_compose(registry)).settings.parameters.inner == Inner(x=9.0)
+
+
+@dataclasses.dataclass
+class OptionalUnit:
+    unit: DerivedUnit | None = None
+
+
+def test_child_group_creates_a_parent_annotated_with_pipe_none(registry):
+    registry.register_group_option("settings/parameters", "outer", OptionalUnit, default=True)
+    registry.register_group_option("settings/parameters/unit/leaf", "two", Derived(x=2.0), default=True)
+
+    result = instantiate(_compose(registry)).settings.parameters
+
+    assert result == OptionalUnit(unit=DerivedUnit(leaf=Derived(x=2.0)))
+
+
+def test_typed_settings_group_merges_over_inline_settings_of_same_type(registry):
+    registry.register_group_option("settings", "full", TypedSettings(parameters=DerivedUnitOuter()), default=True)
+    registry.create_run(model_name="M", model_path=Path("M.mo"), name="run", settings=TypedSettings())
+
+    cfg = registry.compose("run", overrides=["settings.parameters.unit.leaf.x=4"])
+
+    assert instantiate(cfg).settings.parameters.unit.leaf.d == 8.0

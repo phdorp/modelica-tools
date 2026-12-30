@@ -55,7 +55,8 @@ def test_an_unknown_key_is_a_config_error_naming_it(override, key):
         simulate(registry.compose("run", overrides=[override]))
 
     assert raised.value.diagnostics.startswith(f"{key}: ")
-    assert raised.value.diagnostics.endswith(" has no such key")
+    expected = "the _target_ takes no such argument" if key.startswith("settings.parameters.") else " has no such key"
+    assert raised.value.diagnostics.endswith(expected)
 
 
 def test_every_unknown_key_is_reported_at_once():

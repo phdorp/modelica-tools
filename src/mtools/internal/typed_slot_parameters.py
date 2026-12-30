@@ -81,10 +81,12 @@ def dataclass_value(config: object, name: str) -> object:
 
 
 def check_receiving_field(
-    parameters: object, segments: Sequence[str], expected: type, *, source: str, path: str
+    parameters: object, segments: Sequence[str], expected: type, *, source: str, path: str,
+    sources: Mapping[type, type] | None = None,
 ) -> None:
     """Require the terminal field's annotation and default to match `expected`."""
     prefix = f"{source}: {path} requires annotation {expected.__qualname__} and an exact base instance as default"
+    sources = sources or {}
     owner = parameters
     for index, name in enumerate(segments):
         if isinstance(owner, type) or not dataclasses.is_dataclass(owner):
@@ -95,11 +97,11 @@ def check_receiving_field(
         value = getattr(owner, name, MISSING)
         if index == len(segments) - 1:
             try:
-                hint = get_type_hints(type(owner), include_extras=True)[name]
+                hint = get_type_hints(sources.get(type(owner), type(owner)), include_extras=True)[name]
             except Exception as exc:
                 raise ValueError(f"{prefix}; could not resolve the field annotation: {exc}") from exc
             if hint is not expected:
                 raise ValueError(f"{prefix}; found annotation {hint!r}")
-            if type(value) is not expected:
+            if sources.get(type(value), type(value)) is not expected:
                 raise ValueError(f"{prefix}; found default {value!r} of type {type(value).__qualname__}")
         owner = value

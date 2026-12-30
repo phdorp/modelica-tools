@@ -78,4 +78,4 @@ def test_a_multirun_over_the_options_gives_each_job_its_parameters(tmp_path: Pat
     assert two.solutions["Composition.Holder"].iloc[-1]["cy"] == 7.0
     assert two.config.settings.parameters.c.onlyTwo == 7.0
     assert one.solutions["Composition.Holder"].iloc[-1]["cy"] == 1.0
-    assert not one.config.settings.parameters.c
+    assert hydra_zen.instantiate(one.config.settings.parameters.c) == ComponentParams()

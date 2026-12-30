@@ -1119,7 +1119,7 @@ class TestSlotOptionParameters:
             cfg = registry.compose("m", [])
 
             assert dict(cfg.build.class_choices) == {"vehicle": "Lib.Kin"}
-            assert dict(cfg.settings.parameters.vehicle) == {}
+            assert hydra_zen.instantiate(cfg.settings.parameters.vehicle) == VehicleParams()
 
     def test_an_option_with_parameters_fills_both_places(self):
         registry = self._registry()
@@ -1128,7 +1128,7 @@ class TestSlotOptionParameters:
         cfg = registry.compose("m", ["build/slot/vehicle=lag"])
 
         assert dict(cfg.build.class_choices) == {"vehicle": "Lib.Lag"}
-        assert dict(cfg.settings.parameters.vehicle) == {"tau": 0.5}
+        assert hydra_zen.instantiate(cfg.settings.parameters.vehicle) == LagParams()
         assert cfg.settings.parameters.k == 1.0
 
     def test_a_parameter_of_the_option_overrides_without_plus(self):
@@ -1154,7 +1154,7 @@ class TestSlotOptionParameters:
         self._run(registry)
         cfg = registry.compose("m", ["~build/slot/vehicle"])
         assert dict(cfg.build.class_choices) == {}
-        assert dict(cfg.settings.parameters.vehicle) == {}
+        assert hydra_zen.instantiate(cfg.settings.parameters.vehicle) == VehicleParams()
 
         registry.create_run(
             model_name="M",
@@ -1165,7 +1165,7 @@ class TestSlotOptionParameters:
         )
         cfg = registry.compose("m2", [])
         assert dict(cfg.build.class_choices) == {"vehicle": "Lib.Mine"}
-        assert dict(cfg.settings.parameters.vehicle) == {}
+        assert hydra_zen.instantiate(cfg.settings.parameters.vehicle) == VehicleParams()
 
     @pytest.mark.parametrize("nested_first", [True, False])
     def test_a_nested_option_composes_inside_the_parent_option(self, nested_first: bool):
@@ -1185,7 +1185,7 @@ class TestSlotOptionParameters:
         cfg = registry.compose("m", ["build/slot/unit=u", "build/slot/guidance=l"])
 
         assert dict(cfg.build.class_choices) == {"unit": "Lib.U", "unit.guidance": "Lib.L"}
-        assert OmegaConf.to_container(cfg.settings.parameters.unit) == {"guidance": {"tau": 0.5}, "gain": 1.0}
+        assert hydra_zen.instantiate(cfg.settings.parameters.unit) == PoweredUnitParams(guidance=LagParams())
 
         cfg = registry.compose(
             "m",
@@ -1225,7 +1225,7 @@ class TestSlotOptionParameters:
             cfg = compose("m", overrides=["build/slot/vehicle=lag"])
 
         assert dict(cfg.build.class_choices) == {"vehicle": "Lib.Lag"}
-        assert dict(cfg.settings.parameters.vehicle) == {"tau": 0.5}
+        assert hydra_zen.instantiate(cfg.settings.parameters.vehicle) == LagParams()
 
     @pytest.mark.parametrize("parameters", [LagParams, {"tau": 1}])
     def test_parameters_must_be_a_dataclass_instance(self, parameters: Any):

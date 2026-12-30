@@ -16,9 +16,7 @@ from omegaconf import DictConfig
 
 import mtools.internal.hydra_state as hydra_state
 import mtools.session_config as session_config
-from mtools.internal.nested_options import (Memo, bare_packages, bare_values,
-                                            is_plain_dataclass, overlap,
-                                            plain_fields, with_plain_fields)
+from mtools.internal.parameter_nodes import ParameterNodes
 from mtools.internal.typed_slot_parameters import (GroupSelection,
                                                    check_receiving_field,
                                                    dataclass_value,
@@ -94,11 +92,6 @@ def _defaults_include_group(defaults: list, group: str) -> bool:
             if entry in candidates or entry.replace(".", "/") in candidates:
                 return True
     return False
-
-
-def _has_defaults(config: object) -> bool:
-    """Whether a group option brings a Hydra defaults list of its own."""
-    return "defaults" in (config if isinstance(config, Mapping) else getattr(config, "__dataclass_fields__", {}))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -189,14 +182,10 @@ class HydraZenRegistry:
         # Map from slot group to its options by name, every option a ``SlotOption``.
         self._slot_options: dict[str, dict[str, SlotOption[Any]]] = {}
         self._typed_slots: dict[str, SlotRef[Any]] = {}
+        self._parameters = ParameterNodes()
         # Map from normalized package path -> option name -> registered config, so
         # the slot parameter check can inspect the options of ``settings`` groups.
         self._group_configs: dict[str, dict[str, Any]] = {}
-        # Map from (package path, option name) -> the form of the stored option (see
-        # `_stored_form`), to store it again when a registration changes it.
-        self._stored_forms: dict[tuple[str, str], tuple[frozenset[str], bool]] = {}
-        # What `bare_packages` has read from option values, so it reads them once.
-        self._memo: Memo = {}
         # Map from registered run config name to the run config type, so
         # callers (e.g. multirun sweeps) can retrieve it without keeping
         # their own reference.
@@ -208,7 +197,7 @@ class HydraZenRegistry:
         # Default run config per experiment, used when compose_experiment /
         # get_experiment_run_config are called without an explicit run config.
         self._experiment_default_run_config: dict[str, RunConfig] = {}
-        # Pre-built Hydra defaults list per experiment, adapted to the run configs on every rebind.
+        # Pre-built Hydra defaults list per experiment, reused on every rebind.
         self._experiment_defaults: dict[str, list] = {}
 
     @property
@@ -312,9 +301,9 @@ class HydraZenRegistry:
                 corresponding to a previously-registered group.
             name: Name of the option to register within the group.
             config: Config object or factory to register in the group's
-                ``ZenStore``. To fill a nested parameter block of another
-                option, register a plain dataclass instance, not a
-                ``hydra_zen.builds`` node. Do not change it afterwards.
+                ``ZenStore``. For nested parameter groups, supply an instance
+                of an importable dataclass. Composed parameter nodes expose
+                ``_target_`` and their constructor arguments.
             default: Adds option to the hydra default list.
 
         Raises:
@@ -334,58 +323,24 @@ class HydraZenRegistry:
             canonical_group = self._package_to_group[normalized_path]
 
         # Reuse or create the ZenStore for this package's normalized path.
-        if normalized_path not in self._group_stores:
-            self._group_stores[normalized_path] = self._store(group=canonical_group, package=normalized_path)
+        group_store = self._group_stores.get(normalized_path)
+        if group_store is None:
+            group_store = self._store(group=canonical_group, package=normalized_path)
+            self._group_stores[normalized_path] = group_store
 
-        options = {**self._group_configs.get(normalized_path, {}), name: config}
-        group_configs = {**self._group_configs, normalized_path: options}
-        bare = bare_packages(group_configs, self._run_configs.values(), self._memo)
-        # Stored first: the store rejects a repeated name before anything is recorded.
-        self._store_option(normalized_path, name, config, self._stored_form(normalized_path, config, group_configs, bare))
-        self._group_configs = group_configs
-        self._store_changed_options(bare)
-        if _has_defaults(config):
-            # An experiment adds no group while an option may list it.
-            for experiment in list(self._experiment_defaults):
-                self._rebind_experiment(experiment)
+        stored = config
+        if normalized_path == "settings":
+            stored = self._parameters.settings(config)
+        elif normalized_path == "settings.parameters" or normalized_path.startswith("settings.parameters."):
+            stored = self._parameters.convert(config)
+        group_store(stored, name=name)
+        self._group_configs.setdefault(normalized_path, {})[name] = config
 
         if default:
             if canonical_group in self._hydra_defaults:
                 raise ValueError(f"The `group_id` {canonical_group} is already present in the defaults list.")
             else:
                 self._hydra_defaults[canonical_group] = name
-
-    def _store_option(
-        self, package: str, name: str, config: Any, form: tuple[frozenset[str], bool], *, replace: bool = False
-    ) -> None:
-        """Store a group option in the ``form`` that :meth:`_stored_form` returns."""
-        plain, bare = form
-        # Built first: a failure leaves the old entry in place.
-        stored = bare_values(config) if bare else with_plain_fields(config, plain)
-        if replace:
-            self._group_stores[package].delete_entry(self._package_to_group[package], name)
-        self._group_stores[package](stored, name=name)
-        self._stored_forms[package, name] = form
-
-    def _stored_form(
-        self, package: str, config: Any, group_configs: Mapping[str, Mapping[str, Any]], bare: frozenset[str]
-    ) -> tuple[frozenset[str], bool]:
-        """Return the fields an option keeps plain and whether it is stored as bare values."""
-        prefix = f"{package}."
-        nested = [
-            other[len(prefix):] for other, options in group_configs.items()
-            if other.startswith(prefix) and other not in bare and any(map(is_plain_dataclass, options.values()))
-        ]
-        return plain_fields(config, nested), package in bare and is_plain_dataclass(config)
-
-    def _store_changed_options(self, bare: frozenset[str]) -> None:
-        """Store again the options whose form a registration changed, given the ``bare`` packages."""
-        # Only those: an entry stored again is queued again for Hydra's global store.
-        for (package, name), stored_form in list(self._stored_forms.items()):
-            config = self._group_configs[package][name]
-            form = self._stored_form(package, config, self._group_configs, bare)
-            if form != stored_form:
-                self._store_option(package, name, config, form, replace=True)
 
     def register_group_options(
         self,
@@ -528,7 +483,7 @@ class HydraZenRegistry:
             if option.parameters is None:
                 group_store({path: option.class_name}, name=option_name)
                 continue
-            nested: Any = option.parameters
+            nested: Any = self._parameters.convert(option.parameters)
             for segment in reversed(path.split(".")):
                 nested = {segment: nested}
             parameter_store(
@@ -676,7 +631,7 @@ class HydraZenRegistry:
                 raise ValueError(f"{label}: cannot check {path} as {expected.__qualname__}: {exc}") from exc
             if isinstance(config, str) and config == MISSING:
                 return False
-            check_receiving_field(config, segments, expected, source=label, path=path)
+            check_receiving_field(config, segments, expected, source=label, path=path, sources=self._parameters.sources)
             return True
 
         covered = run is not None and check(run, f"{source}, inline settings", is_settings=True, inline=True)
@@ -770,7 +725,7 @@ class HydraZenRegistry:
         run_config = hydra_zen.make_config(
             bases=(base,),
             build=build,
-            settings=settings,
+            settings=self._parameters.settings(settings),
             hydra_defaults=default,
         )
 
@@ -917,7 +872,6 @@ class HydraZenRegistry:
         """
         self._store(run_config, name=name)
         self._run_configs[name] = run_config
-        self._store_changed_options(bare_packages(self._group_configs, self._run_configs.values(), self._memo))
         defaults = _run_config_defaults(run_config)
         if defaults is not None and _defaults_include_group(defaults, EXPERIMENT_GROUP):
             for experiment_name in list(self._experiment_defaults):
@@ -987,51 +941,6 @@ class HydraZenRegistry:
                 targets.append(run_config)
         return targets
 
-    def _bound_experiment_defaults(self, name: str, targets: Sequence[RunConfig]) -> DefaultsList:
-        """Return the defaults of experiment ``name``, adding the groups no target lists.
-
-        Hydra overrides only a group that the run config lists, and adds only one that
-        it does not list, so one entry cannot serve targets that differ.
-        """
-        overrides: DefaultsList = []
-        added: dict[str, tuple[str, Any]] = {}
-        for entry in self._experiment_defaults[name]:
-            if isinstance(entry, dict):
-                key, option = next(iter(entry.items()))
-                group = key.removeprefix("override /")
-                package = self._group_names.get(group)
-                if package is not None and all(self._can_add_group(group, package, run) for run in targets):
-                    # The first entry of a group wins, as it does among overrides.
-                    added.setdefault(group, (package, option))
-                    continue
-            overrides.append(entry)
-        # A nested group follows the groups around it, as in a run config.
-        return overrides + [
-            {f"/{group}": option} for group, (_, option) in sorted(added.items(), key=lambda item: item[1][0])
-        ]
-
-    def _can_add_group(self, group: str, package: str, run_config: RunConfig) -> bool:
-        """Whether an experiment can add ``group`` after everything ``run_config`` lists."""
-        if package.partition(".")[0] == "_global_":
-            return False  # it would overwrite the listed groups without an error
-        defaults = _run_config_defaults(run_config) or []
-        last = defaults[-1] if defaults else None
-        if not (isinstance(last, dict) and EXPERIMENT_GROUP in last):
-            return False  # later entries would overwrite the added group
-        if any(_has_defaults(config) for options in self._group_configs.values() for config in options.values()):
-            return False  # an option may list the group itself
-        for listed in group_selections(defaults, self._group_names):
-            if listed == group:
-                return False
-            if listed in self._slots:
-                # A slot is composed after every other group.
-                target = f"settings.parameters.{self._slots[listed]}"
-                if any(overlap(package, slot_package) for slot_package in ("build.class_choices", target)):
-                    return False
-            elif self._group_names.get(listed, listed.replace("/", ".")).startswith(f"{package}."):
-                return False
-        return True
-
     def _rebind_experiment(self, name: str) -> None:
         """Re-register experiment ``name`` as a subclass of every experiment target."""
         bases = tuple(self._experiment_targets())
@@ -1045,7 +954,7 @@ class HydraZenRegistry:
                 bases=bases,
                 build=MISSING,
                 settings=MISSING,
-                hydra_defaults=self._bound_experiment_defaults(name, bases),
+                hydra_defaults=self._experiment_defaults[name],
             ),
             name=name,
         )
@@ -1191,10 +1100,6 @@ class HydraZenRegistry:
         calling the result as ``register_experiment(registry, base_run_config=...)``
         binds ``self`` as the first positional argument.
 
-        A group that no bound run config lists in its defaults is added by the
-        experiment. If only some of them list it, composing the experiment
-        for the others fails; list it there with ``selections={group: None}``.
-
         Args:
             name: Experiment name to register.
             base_run_config: Base run config type to extend. Must be a run config
@@ -1272,10 +1177,6 @@ class HydraZenRegistry:
         registries that reuse config and experiment names overwrite each other
         immediately before composing or launching their own runs. Without
         ``overwrite_ok``, a repeated call is a no-op after the first add.
-        Registering an option or a run config after the first call can change
-        how other options are stored (see "Config groups" in
-        ``docs/hydra-registry.md``), so the next call then needs
-        ``overwrite_ok=True``.
 
         Args:
             overwrite_ok: If True, existing entries in Hydra's config store

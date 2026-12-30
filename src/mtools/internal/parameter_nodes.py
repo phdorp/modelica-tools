@@ -1,0 +1,120 @@
+"""Translate parameter dataclasses into compatible Hydra target configs (ADR 0010)."""
+
+from __future__ import annotations
+
+import dataclasses
+import sys
+from functools import partial
+from types import UnionType
+from typing import Any, Optional, Union, get_args, get_origin, get_type_hints
+
+from hydra_zen import MISSING, ZenField
+
+from mtools.internal.typed_slot_parameters import dataclass_value
+from mtools.session_config import RunSettings
+
+
+def _parameter_type(cls: Any) -> bool:
+    """Only importable user dataclasses can be Hydra targets."""
+    if not isinstance(cls, type) or not dataclasses.is_dataclass(cls) or hasattr(cls, "_target_"):
+        return False
+    obj: Any = sys.modules.get(cls.__module__)
+    for name in cls.__qualname__.split("."):
+        obj = getattr(obj, name, None)
+    return obj is cls
+
+
+def _target_field(cls: type) -> tuple[str, type, Any]:
+    path = f"{cls.__module__}.{cls.__qualname__}"
+    return "_target_", str, dataclasses.field(default=path, init=False)
+
+
+class ParameterNodes:
+    """Share a node class per parameter type within one registry.
+
+    OmegaConf compares class identities on merge. Both the receiving field and
+    its options need the same class, even when registered in different orders.
+    """
+
+    def __init__(self) -> None:
+        self._nodes: dict[type, type] = {}
+        self.sources: dict[type, type] = {}
+        self._settings: dict[type, type] = {}
+
+    def _annotation(self, hint: Any) -> Any:
+        if _parameter_type(hint):
+            return self._node_type(hint)
+        origin = get_origin(hint)
+        args = get_args(hint)
+        if origin in (Union, UnionType) and type(None) in args and len(args) == 2:
+            return Optional[self._annotation(next(arg for arg in args if arg is not type(None)))]
+        if origin in (list, tuple, dict) and args:
+            return origin[tuple(self._annotation(arg) for arg in args)]
+        return ZenField(hint=hint).hint
+
+    def _node_type(self, cls: type) -> type:
+        if cls in self._nodes:
+            return self._nodes[cls]
+        bases = tuple(self._node_type(base) for base in cls.__bases__ if _parameter_type(base))
+        # builds(populate_full_signature=True) evaluates factories even for
+        # explicit instances. ZenField normalizes hints without reading defaults.
+        hints = get_type_hints(cls)
+        fields: list[tuple[str, Any, Any]] = [_target_field(cls)]
+        for field in dataclasses.fields(cls):
+            if field.init:
+                hint = self._annotation(hints[field.name])
+                default = dataclasses.field(default_factory=partial(self._default, cls, field.name))
+                fields.append((field.name, hint, default))
+        node = dataclasses.make_dataclass(f"{cls.__name__}Config", fields, bases=bases, kw_only=True)
+        self._nodes[cls] = node
+        self.sources[node] = cls
+        return node
+
+    def _default(self, cls: type, name: str) -> Any:
+        return self.convert(dataclass_value(cls, name))
+
+    def convert(self, value: Any) -> Any:
+        """Convert constructor inputs only, so post-init runs after all overrides."""
+        if isinstance(value, type):
+            if _parameter_type(value):
+                return self._node_type(value)()
+            # Explicit target configs can have a typed, missing parent which
+            # OmegaConf expands when a group fills a field below it.
+            if dataclasses.is_dataclass(value) and hasattr(value, "_target_"):
+                missing = [
+                    (f.name, self._annotation(f.type), MISSING)
+                    for f in dataclasses.fields(value)
+                    if isinstance(f.default, str) and f.default == MISSING and _parameter_type(f.type)
+                ]
+                if missing:
+                    return dataclasses.make_dataclass(value.__name__, missing, bases=(value,))
+            return value
+        if _parameter_type(type(value)):
+            return self._node_type(type(value))(**{
+                f.name: self.convert(getattr(value, f.name)) for f in dataclasses.fields(value) if f.init
+            })
+        if isinstance(value, (list, tuple)):
+            return [self.convert(item) for item in value]
+        if isinstance(value, dict):
+            return {key: self.convert(item) for key, item in value.items()}
+        return value
+
+    def settings(self, settings: Any) -> Any:
+        """Keep RunSettings structured and convert just its parameters."""
+        cls = settings if isinstance(settings, type) else type(settings)
+        if not issubclass(cls, RunSettings):
+            return settings
+        if cls not in self._settings:
+            hint = get_type_hints(cls)["parameters"]
+            annotation = self._annotation(hint)
+            # A typed receiver needs the node annotation during composition
+            # and the original settings constructor after instantiation.
+            self._settings[cls] = cls if annotation == hint else dataclasses.make_dataclass(
+                cls.__name__, [_target_field(cls), ("parameters", annotation)], bases=(cls,), kw_only=True,
+            )
+        cls = self._settings[cls]
+        if isinstance(settings, type):
+            return cls(parameters=self._default(settings, "parameters"))
+        values = {f.name: getattr(settings, f.name) for f in dataclasses.fields(settings) if f.init}
+        values["parameters"] = self.convert(settings.parameters)
+        return cls(**values)

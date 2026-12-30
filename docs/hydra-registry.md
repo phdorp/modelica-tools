@@ -106,18 +106,18 @@ To run an FMU instead of a native build, pass `fmu=FmuExport()` to `create_run`,
 - **`settings/parameters`** holds parameter dataclass instances. Select one with `settings/parameters=<option>`.
 - **`settings`** holds `RunSettings` instances. Their `parameters` are merged with the `settings/parameters` group, so leave them `MISSING`.
 
-A group can also fill a nested parameter block, for example `settings/parameters/atmosphere`, with a plain dataclass instance. The field may have a `default_factory`, whose default applies when no option is selected, or be `MISSING`, in which case an option must be selected. Register such options as instances, not as `hydra_zen.builds` nodes.
+A nested group can fill a dataclass field with a factory default or a field declared with `MISSING`. For example, given `Outer.inner: Inner = field(default_factory=Inner)` and `Inner.x` defaulting to `1.0`:
 
-Under an outer option registered as a type, such a block usually stays as hydra-zen generates it, and the option only sets its values: a frozen block can be filled and overridden, and its `init=False` values follow. Otherwise the block behaves as a plain structured config: a frozen block cannot be filled or overridden, its `init=False` values are not recomputed, a `Sequence[float]` field is rejected, and `_target_` mappings in the group no longer fit. That happens when:
+```python
+registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+registry.register_group_option("settings/parameters/inner", "two", Inner(x=2.0))
+registry.create_run(model_name="M", model_path=Path("M.mo"), name="run",
+                    selections={"settings/parameters/inner": "two"})
+```
 
-- an option of the group differs in type from the field's default, for example a subclass, or holds a dataclass where the default holds none, or in a list or mapping;
-- the block is `MISSING` or a plain instance in an outer option or in the inline settings of a run config;
-- the block is below a field that is `MISSING` or `None` and annotated with a dataclass, such as `unit: Unit = MISSING`;
-- an outer option registered as an instance, or a mapping in the parameters of `settings`, holds a value for the block;
-- an outer option is a mapping or a `hydra_zen.builds` node, or a group at or inside the block has a dataclass type or `builds` node as an option;
-- a block around or inside it is in one of these cases, and an option or the default of the outer one holds the inner one.
+Omit the selection to keep the factory default. A subclass of `Inner` can add fields. Use a base instance as the default when several subclasses are selectable. A concrete subclass default restricts replacements to its own type and subclasses. Register plain instances from importable dataclasses. Independently generated `builds` classes and inline schemas built outside the registry may have incompatible types.
 
-Such an option or run config counts even when it is not selected. A `settings` option with `parameters=MISSING` holds no block.
+The registry uses one [target config type per parameter dataclass](adr/0010-parameter-config-types.md), including in inline settings and slot payloads. Registering another parameter option leaves existing entries intact. Composed parameter blocks now include `_target_`, even for empty blocks. Instantiate the config to obtain the dataclass and any `init=False` values computed from the final overrides. Only constructor fields can be configured.
 
 Group options are shared by every run config in the registry.
 
@@ -211,7 +211,6 @@ registry.register_experiment(
 
 - `overrides` maps a group to a config instance that replaces that group's default. `selections` maps a group to the name of a registered option, or to `None` to drop that group's default for this experiment only.
 - Each experiment is bound to every run config whose defaults include the `experiment` group, both the ones registered now and the ones registered later. A reference model's run config therefore gets the same experiments.
-- An experiment can set a group that the run config does not select. This fails with "No match in the defaults list" when another bound run config does list the group, when a listed group or a slot fills part of the same block, when a group option has a `defaults` list of its own, or when the group fills `_global_`. Create the run config with `selections={group: None}` then, which lists the group without choosing an option.
 - `ExperimentSpec(name, overrides, selections)` with `register_experiments(specs, base_run_config=...)` replays one set of experiments in several registries.
 - `compose_experiment(name, run_config=...)` returns the composed config, and `get_experiment_run_config` returns the run config it uses. The `mtools.testing` base classes run experiments in pytest, and their sweep bases sweep slot options with `sweep_slots` (slot group name to option names, swept as `build/slot/<name>=a,b`).
 

@@ -12,8 +12,7 @@ import pytest
 from hydra import compose, initialize
 from hydra.core.config_store import ConfigStore
 from hydra.errors import ConfigCompositionException
-from hydra_zen import MISSING, ZenStore, make_config
-from omegaconf import OmegaConf
+from hydra_zen import MISSING, ZenStore, instantiate, make_config
 
 from mtools.hydra_registry import (HydraZenRegistry, RunConfig, SlotOption,
                                    SlotRef)
@@ -169,10 +168,10 @@ def test_typed_slot_composes_siblings_and_keeps_plain_defaults(source: str) -> N
 
     plain = registry.compose("m", ["build/slot/vehicle=plain"])
     assert plain.build.class_choices["vehicle"] == "Lib.Plain"
-    assert OmegaConf.to_container(plain.settings.parameters.vehicle) == {"k": 1.0}
+    assert instantiate(plain.settings.parameters.vehicle) == VehicleParameters()
     dropped = registry.compose("m", ["~build/slot/vehicle"])
     assert "vehicle" not in dropped.build.class_choices
-    assert OmegaConf.to_container(dropped.settings.parameters.vehicle) == {"k": 1.0}
+    assert instantiate(dropped.settings.parameters.vehicle) == VehicleParameters()
 
     with pytest.raises(ConfigCompositionException, match=r"settings\.parameters\.vehicle\.tau"):
         registry.compose("m", ["settings.parameters.vehicle.tau=bad"])
