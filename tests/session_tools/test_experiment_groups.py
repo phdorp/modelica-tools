@@ -200,3 +200,13 @@ def test_experiment_does_not_add_a_global_group(registry):
 
     with pytest.raises(ConfigCompositionException, match="No match in the defaults list"):
         registry.compose_experiment("global")
+
+
+def test_experiment_overrides_a_listed_parent_and_adds_its_child(registry):
+    registry.register_group_options("settings/parameters", {"base": Outer(), "other": Outer(Inner(4))}, default="base")
+    registry.register_experiment(
+        name="mixed", base_run_config=_experiment_run(registry),
+        selections={"settings/parameters": "other"}, overrides={"settings/parameters/inner": Inner(x=3.0)},
+    )
+
+    assert registry.compose_experiment("mixed").settings.parameters.inner.x == 3.0

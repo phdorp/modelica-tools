@@ -952,6 +952,7 @@ class HydraZenRegistry:
         Hydra overrides only a group that the run config lists, and adds only one that
         it does not list, so one entry cannot serve targets that differ.
         """
+        defaults: DefaultsList = []
         overrides: DefaultsList = []
         added: dict[str, tuple[str, Any]] = {}
         for entry in self._experiment_defaults[name]:
@@ -963,11 +964,13 @@ class HydraZenRegistry:
                     # The first entry of a group wins, as it does among overrides.
                     added.setdefault(group, (package, option))
                     continue
-            overrides.append(entry)
-        # A nested group follows the groups around it, as in a run config.
-        return overrides + [
-            {f"/{group}": option} for group, (_, option) in sorted(added.items(), key=lambda item: item[1][0])
-        ]
+                overrides.append(entry)
+            else:
+                defaults.append(entry)
+        # Hydra requires every override to follow the ordinary defaults.
+        for group, (_, option) in sorted(added.items(), key=lambda item: item[1][0]):
+            defaults.append({f"/{group}": option})
+        return defaults + overrides
 
     def _can_add_group(self, group: str, package: str, run_config: RunConfig) -> bool:
         """Whether an experiment can add ``group`` after everything ``run_config`` lists."""
