@@ -128,7 +128,9 @@ If a hand-written `hydra_zen.make_config` embeds `RunSettings(parameters=Outer()
 - To keep inline parameters, pass the same settings to `registry.build_run_config` and select the nested option with `selections` as above.
 - To keep `make_config`, use `RunSettings(parameters=MISSING)` and register `Outer()` as shown above. In `hydra_defaults`, put `{"settings/parameters": "outer"}` after `"_self_"` and before `{"settings/parameters/inner": "two"}`.
 
-Composed parameter blocks now contain `_target_`, so even a block with no parameters is truthy. To check for parameter fields, use `if set(block) - {"_target_"}:`. For parameter values, use `hydra_zen.instantiate(block)` to get the dataclass, including any `init=False` values computed from the final overrides. A settings subclass that declares a parameter block type or uses a post-init hook also gets a target so the hook sees instantiated parameters.
+Composed parameter blocks now contain `_target_`, so even a block with no parameters is truthy. To check for parameter fields, use `if set(block) - {"_target_"}:`. For parameter values, use `hydra_zen.instantiate(block)` to get the dataclass, including any `init=False` values computed from the final overrides.
+
+A `RunSettings` subclass that declares a parameter block type or uses a post-init hook also gets a target. Its hook can compute `init=False` fields from the instantiated parameters after overrides. When you pass a settings class to `build_run_config` or register it in the `settings` group, required constructor fields stay `MISSING` until you supply them, for example with `settings.gain=3`.
 
 Only constructor fields can be configured. The constructor must accept them as keyword arguments without extra required inputs such as a mandatory `InitVar`. Subclasses must keep all inherited constructor fields. Changing a base field to `init=False` fails at registration because Hydra would still pass that argument.
 

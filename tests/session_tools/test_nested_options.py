@@ -10,6 +10,7 @@ import hydra_zen
 import pytest
 from hydra.errors import ConfigCompositionException
 from hydra_zen import MISSING
+from omegaconf import OmegaConf
 
 from mtools.hydra_registry import HydraZenRegistry
 from mtools.internal.hydra_state import config_store_scope
@@ -938,21 +939,80 @@ class FactoryCheckedSettings(CheckedSettings):
         self.stop_time = self.parameters.block.d
 
 
-@pytest.mark.parametrize("source", ["inline", "group"])
-def test_settings_class_hook_runs_on_overridden_parameters(registry, source):
+@dataclasses.dataclass
+class DerivedSettings(FactoryCheckedSettings):
+    doubled: float = dataclasses.field(init=False)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.doubled = 2 * self.parameters.block.d
+
+
+@dataclasses.dataclass
+class DefaultedDerivedSettings(DerivedSettings):
+    doubled: float = dataclasses.field(init=False, default=0.0)
+
+
+def _register_settings(registry, source, settings):
     if source == "group":
-        registry.register_group_option("settings", "checked", FactoryCheckedSettings, default=True)
+        registry.register_group_option("settings", "checked", settings, default=True)
         registry.create_run(model_name="M", model_path=Path("M.mo"), name="checked")
     else:
         registry.build_run_config(
             base=SimulationRun,
             build=Build(model_name="M", model_path=Path("M.mo")),
-            settings=FactoryCheckedSettings,
+            settings=settings,
             name="checked",
         )
+
+
+@pytest.mark.parametrize("source", ["inline", "group"])
+def test_settings_class_hook_runs_on_overridden_parameters(registry, source):
+    _register_settings(registry, source, FactoryCheckedSettings)
 
     cfg = registry.compose("checked", overrides=["settings.parameters.block.x=4"])
     settings = instantiate(cfg).settings
 
     assert type(settings) is FactoryCheckedSettings
     assert settings.stop_time == 8.0
+
+
+@pytest.mark.parametrize("source", ["inline", "group"])
+@pytest.mark.parametrize("kind", [DerivedSettings, DefaultedDerivedSettings])
+def test_settings_compute_their_own_derived_fields_after_overrides(registry, source, kind):
+    _register_settings(registry, source, kind)
+
+    cfg = registry.compose("checked", overrides=["settings.parameters.block.x=4"])
+
+    assert instantiate(cfg).settings.doubled == 16.0
+
+
+@dataclasses.dataclass(kw_only=True)
+class RequiredSettings(RunSettings):
+    parameters: Any = dataclasses.field(default_factory=DerivedOuter)
+    gain: float
+
+
+@pytest.mark.parametrize("source", ["inline", "group"])
+def test_settings_class_leaves_required_fields_for_overrides(registry, source):
+    _register_settings(registry, source, RequiredSettings)
+
+    assert OmegaConf.is_missing(registry.compose("checked").settings, "gain")
+    cfg = registry.compose("checked", overrides=["settings.gain=3", "settings.parameters.block.x=4"])
+
+    assert instantiate(cfg).settings == RequiredSettings(gain=3.0, parameters=DerivedOuter(block=Derived(x=4.0)))
+
+
+@dataclasses.dataclass
+class WithGain(RequiredSettings):
+    def __post_init__(self) -> None:
+        self.stop_time = self.gain * self.parameters.block.d
+
+
+def test_settings_group_with_hook_merges_over_plain_inline_base(registry):
+    registry.register_group_option("settings", "scaled", WithGain(gain=3.0), default=True)
+    _register_settings(registry, "inline", RequiredSettings)
+
+    cfg = registry.compose("checked", overrides=["settings.parameters.block.x=4"])
+
+    assert instantiate(cfg).settings.stop_time == 24.0

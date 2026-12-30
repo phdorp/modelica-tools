@@ -118,28 +118,35 @@ class ParameterNodes:
             return {key: self.convert(item) for key, item in value.items()}
         return value
 
+    def _settings_type(self, cls: type[RunSettings]) -> type:
+        if cls in self._settings:
+            return self._settings[cls]
+        hints = get_type_hints(cls)
+        annotation = self._annotation(hints["parameters"])
+        node: type = cls
+        if annotation != hints["parameters"] or hasattr(cls, "__post_init__"):
+            # Mirror the settings hierarchy for OmegaConf merges. The user's
+            # hook and derived fields belong only to the instantiated target.
+            bases = tuple(self._settings_type(base) for base in cls.__bases__ if issubclass(base, RunSettings))
+            hints["parameters"] = annotation
+            fields = [(f.name, hints[f.name]) for f in dataclasses.fields(cls) if f.init]
+            node = dataclasses.make_dataclass(
+                cls.__name__, [_target_field(cls), *fields], bases=bases, kw_only=True,
+            )
+        self._settings[cls] = node
+        return node
+
     def settings(self, settings: Any) -> Any:
         """Keep RunSettings structured and convert just its parameters."""
         cls = settings if isinstance(settings, type) else type(settings)
         if not issubclass(cls, RunSettings):
             return settings
-        if cls not in self._settings:
-            hint = get_type_hints(cls)["parameters"]
-            annotation = self._annotation(hint)
-            # Keep the original constructor for instantiation. Even an untyped
-            # receiver's hook can depend on derived fields missing from the node.
-            needs_target = annotation != hint or hasattr(cls, "__post_init__")
-            self._settings[cls] = dataclasses.make_dataclass(
-                cls.__name__, [_target_field(cls), ("parameters", annotation)], bases=(cls,), kw_only=True,
-                namespace={"__post_init__": lambda self: None},
-            ) if needs_target else cls
-        cls = self._settings[cls]
-        if isinstance(settings, type):
-            return cls(parameters=self._default(settings, "parameters"))
+        cls = self._settings_type(cls)
         if cls is type(settings):
             result: Any = copy(settings)
             result.parameters = self.convert(result.parameters)
             return result
-        values = {f.name: getattr(settings, f.name) for f in dataclasses.fields(settings) if f.init}
-        values["parameters"] = self.convert(settings.parameters)
+        # A settings class can leave required fields for Hydra overrides.
+        values = {f.name: dataclass_value(settings, f.name) for f in dataclasses.fields(settings) if f.init}
+        values["parameters"] = self.convert(values["parameters"])
         return cls(**values)
