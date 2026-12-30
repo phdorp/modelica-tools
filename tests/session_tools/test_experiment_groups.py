@@ -228,13 +228,14 @@ def test_unrelated_defaults_leave_a_published_experiment_alone(registry):
 
 def test_relocated_option_can_list_the_experiment_group_to_override(registry):
     group = "settings/parameters/inner"
+    registry.register_group_option("settings/parameters", "outer", Outer())
     registry.register_group_option("scenario", "base", {"defaults": ["_self_", {f"/{group}": "two"}]})
     registry.register_group_option(group, "two", Inner(x=2.0))
     run = hydra_zen.make_config(
         bases=(SimulationRun,),
         build=Build(model_name="M", model_path=Path("M.mo")),
-        settings=RunSettings(parameters=Outer()),
-        hydra_defaults=["_self_", {"scenario@_global_": "base"}, {"experiment": None}],
+        settings=RunSettings(parameters=hydra_zen.MISSING),
+        hydra_defaults=["_self_", {"settings/parameters": "outer"}, {"scenario@_global_": "base"}, {"experiment": None}],
     )
     registry.register_run_config("run", run)
     registry.register_experiment(name="filled", base_run_config=run, overrides={group: Inner(x=3.0)})
