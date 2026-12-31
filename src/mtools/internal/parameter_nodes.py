@@ -28,24 +28,44 @@ def _check_importable(cls: type) -> None:
         )
 
 
-def _is_config(cls: type) -> bool:
-    if hasattr(cls, "_target_"):
-        return True
+def _plain_schema(cls: type) -> bool:
     # make_config uses the synthetic module "types". On Python 3.11
     # make_dataclass does too, so exclude classes that compute their own
     # values. Hydra's composition and conversion fields use init=False.
     return (
         cls.__module__ == "types"
+        and dataclasses.is_dataclass(cls)
+        and not hasattr(cls, "_target_")
         and not hasattr(cls, "__post_init__")
         and all(f.init or f.name in {"defaults", "_convert_", "_recursive_"} for f in dataclasses.fields(cls))
     )
 
 
 def _parameter_type(cls: Any) -> bool:
-    if not isinstance(cls, type) or not dataclasses.is_dataclass(cls) or _is_config(cls):
+    if not isinstance(cls, type) or not dataclasses.is_dataclass(cls) or hasattr(cls, "_target_"):
+        return False
+    if _plain_schema(cls):
         return False
     _check_importable(cls)
     return True
+
+
+def _check_schema_values(value: Any) -> None:
+    """Check concrete values inside a plain schema without rewriting its field types."""
+    if isinstance(value, dict):
+        for item in value.values():
+            _check_schema_values(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _check_schema_values(item)
+    elif dataclasses.is_dataclass(value) and not hasattr(value, "_target_"):
+        cls = value if isinstance(value, type) else type(value)
+        if not _plain_schema(cls):
+            _check_importable(cls)
+        if not isinstance(value, type):
+            for field in dataclasses.fields(value):
+                if field.init:
+                    _check_schema_values(getattr(value, field.name))
 
 
 def _target_field(cls: type) -> tuple[str, type, Any]:
@@ -116,6 +136,9 @@ class ParameterNodes:
         """Only a class registered directly as an option supplies its defaults."""
         if _parameter_type(value):
             return self._node_type(value)()
+        if isinstance(value, type) and _plain_schema(value):
+            # Store the snapshot we validate so factories run only once.
+            value = value(**{f.name: dataclass_value(value, f.name) for f in dataclasses.fields(value) if f.init})
         return self.convert(value)
 
     def convert(self, value: Any) -> Any:
@@ -138,6 +161,8 @@ class ParameterNodes:
             return self._node_type(type(value))(**{
                 f.name: self.convert(getattr(value, f.name)) for f in dataclasses.fields(value) if f.init
             })
+        if _plain_schema(type(value)):
+            _check_schema_values(value)
         if isinstance(value, (list, tuple)):
             return [self.convert(item) for item in value]
         if isinstance(value, dict):
@@ -145,8 +170,9 @@ class ParameterNodes:
         return value
 
     def _settings_type(self, cls: type[RunSettings]) -> type:
-        if not _is_config(cls):
-            _check_importable(cls)
+        if _plain_schema(cls) or hasattr(cls, "_target_"):
+            return cls
+        _check_importable(cls)
         if cls in self._settings:
             return self._settings[cls]
         bases = tuple(self._settings_type(base) for base in cls.__bases__ if issubclass(base, RunSettings))

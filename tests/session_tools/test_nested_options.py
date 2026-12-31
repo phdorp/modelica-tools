@@ -1111,7 +1111,7 @@ def test_generated_configs_remain_usable_as_settings_and_parameters(registry, pa
     _register_settings(registry, "inline", hydra_zen.make_config(bases=(RunSettings,), parameters=MISSING))
 
     cfg = registry.compose("checked", overrides=["settings.parameters.x=3"])
-    assert cfg.settings.parameters.x == 3.0
+    assert hydra_zen.instantiate(cfg.settings).parameters["x"] == 3.0
 
 
 def test_anonymous_dataclass_with_derived_values_cannot_pass_as_a_hydra_schema(registry):
@@ -1119,3 +1119,24 @@ def test_anonymous_dataclass_with_derived_values_cannot_pass_as_a_hydra_schema(r
 
     with pytest.raises(ValueError, match="DynamicDrive.*module scope"):
         registry.register_group_option("settings/parameters", "dynamic", dynamic(x=2.0))
+
+
+@pytest.mark.parametrize("as_instance", [False, True], ids=["type", "instance"])
+def test_plain_schema_cannot_hide_a_function_local_parameter(registry, as_instance):
+    @dataclasses.dataclass
+    class LocalDerived(Derived):
+        pass
+
+    schema = hydra_zen.make_config(inner=LocalDerived())
+    with pytest.raises(ValueError, match="LocalDerived.*module scope"):
+        registry.register_group_option("settings/parameters", "wrapped", schema() if as_instance else schema)
+
+
+def test_generated_settings_keep_hydra_conversion_flags_through_instantiation(registry):
+    settings = hydra_zen.make_config(
+        bases=(RunSettings,), parameters={"x": 1}, hydra_convert="object", hydra_recursive=True,
+    )
+    _register_settings(registry, "inline", settings)
+
+    cfg = registry.compose("checked", overrides=["settings.parameters.x=3"])
+    assert hydra_zen.instantiate(cfg.settings).parameters["x"] == 3
