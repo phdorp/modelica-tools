@@ -519,13 +519,25 @@ def test_outer_mapping_option_takes_the_plain_option(registry):
     assert instantiate(cfg).settings.parameters == Outer(inner=Inner(x=2.0))
 
 
-def test_outer_builds_option_of_another_type_rejects_the_plain_option(registry):
+def test_outer_builds_option_with_missing_inner_accepts_the_plain_option(registry):
     registry.register_group_option("settings/parameters", "typed", Outer, default=True)
-    outer = hydra_zen.builds(Outer, inner=Sub(), populate_full_signature=True)
+    outer = hydra_zen.builds(Outer, inner=MISSING, populate_full_signature=True)
     registry.register_group_option("settings/parameters", "other", outer)
     selections = _select_other_with_two(registry, "settings/parameters/inner")
 
-    with pytest.raises(ConfigCompositionException, match="Merge error"):
+    cfg = _compose(registry, selections=selections)
+
+    assert instantiate(cfg).settings.parameters == Outer(inner=Inner(x=2.0))
+
+
+@pytest.mark.parametrize("default", [Inner(), Sub()], ids=["same_type", "subclass"])
+def test_outer_builds_option_with_filled_inner_rejects_the_plain_option(registry, default):
+    registry.register_group_option("settings/parameters", "typed", Outer, default=True)
+    outer = hydra_zen.builds(Outer, inner=default, populate_full_signature=True)
+    registry.register_group_option("settings/parameters", "other", outer)
+    selections = _select_other_with_two(registry, "settings/parameters/inner")
+
+    with pytest.raises(ConfigCompositionException, match=r"settings/parameters/inner/two[\s\S]*Merge error"):
         _compose(registry, selections=selections)
 
 
