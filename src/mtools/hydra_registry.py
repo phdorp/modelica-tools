@@ -333,7 +333,12 @@ class HydraZenRegistry:
             stored = self._parameters.settings(config)
         elif normalized_path == "settings.parameters" or normalized_path.startswith("settings.parameters."):
             stored = self._parameters.option(config)
-        group_store(stored, name=name)
+        if isinstance(stored, type) and stored is not config:
+            # The adapted target is already a schema. Letting ZenStore rebuild
+            # it can lose keyword-only fields and replace the caller's target.
+            group_store(stored, name=name, to_config=lambda node: node)
+        else:
+            group_store(stored, name=name)
         # Typed slots require instances. Validate the same snapshot Hydra
         # receives, retaining a class input so the check can reject it.
         if not isinstance(config, type):
