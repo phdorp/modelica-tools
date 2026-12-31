@@ -601,8 +601,8 @@ def test_option_builds_its_type_without_an_outer_option(registry):
     assert instantiate(cfg).settings.parameters["block"].d == 4.0
 
 
-def test_option_does_not_lose_derived_values_in_an_unregistered_run_config(registry):
-    outer = dataclasses.make_dataclass("OuterDerivedMissing", [("block", Derived, MISSING)])
+def test_incompatible_external_schema_fails_in_an_unregistered_run_config(registry):
+    outer = hydra_zen.make_config(block=hydra_zen.ZenField(hint=Derived, default=MISSING))
     registry.register_group_option("settings/parameters", "outer", DerivedOuter)
     registry.register_group_option("settings/parameters/block", "plain", Derived(x=2.0))
     run_config = registry.build_run_config(
@@ -1101,10 +1101,21 @@ def test_inline_parameters_reject_a_nested_function_local_instance(registry):
         registry.create_run(model_name="M", model_path=Path("M.mo"), settings=settings)
 
 
-@pytest.mark.parametrize("parameters", [hydra_zen.make_config(x=1.0), hydra_zen.builds(dict, x=1.0)])
+@pytest.mark.parametrize("parameters", [
+    hydra_zen.make_config(x=1.0),
+    hydra_zen.make_config(x=1.0, hydra_convert="object", hydra_recursive=True),
+    hydra_zen.builds(dict, x=1.0),
+])
 def test_generated_configs_remain_usable_as_settings_and_parameters(registry, parameters):
     registry.register_group_option("settings/parameters", "generated", parameters, default=True)
     _register_settings(registry, "inline", hydra_zen.make_config(bases=(RunSettings,), parameters=MISSING))
 
     cfg = registry.compose("checked", overrides=["settings.parameters.x=3"])
     assert cfg.settings.parameters.x == 3.0
+
+
+def test_anonymous_dataclass_with_derived_values_cannot_pass_as_a_hydra_schema(registry):
+    dynamic = dataclasses.make_dataclass("DynamicDrive", [], bases=(Derived,))
+
+    with pytest.raises(ValueError, match="DynamicDrive.*module scope"):
+        registry.register_group_option("settings/parameters", "dynamic", dynamic(x=2.0))

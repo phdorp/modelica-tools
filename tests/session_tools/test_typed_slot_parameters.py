@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, field, make_dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -53,6 +53,26 @@ class Wrapper(UnitParameters):
 @dataclass
 class UntypedWrapper:
     vehicle: Any = field(default_factory=VehicleParameters)
+
+
+@dataclass
+class AnnotatedAsSubclass:
+    vehicle: LagParameters = field(default_factory=LagParameters)
+
+
+@dataclass
+class SubclassFactory:
+    vehicle: VehicleParameters = field(default_factory=LagParameters)
+
+
+@dataclass
+class NoneDefault:
+    vehicle: VehicleParameters = cast(Any, None)
+
+
+@dataclass
+class MissingDefault:
+    vehicle: VehicleParameters = MISSING
 
 
 @dataclass
@@ -183,10 +203,10 @@ def test_typed_slot_composes_siblings_and_keeps_plain_defaults(source: str) -> N
 @pytest.mark.parametrize("parameters", [
     UnrelatedParameters(),
     UntypedWrapper(),
-    make_dataclass("AnnotatedAsSubclass", [("vehicle", LagParameters, field(default_factory=LagParameters))])(),
-    make_dataclass("SubclassFactory", [("vehicle", VehicleParameters, field(default_factory=LagParameters))])(),
-    make_dataclass("NoneDefault", [("vehicle", VehicleParameters, field(default=None))])(),
-    make_dataclass("MissingDefault", [("vehicle", VehicleParameters, field(default=MISSING))])(),
+    AnnotatedAsSubclass(),
+    SubclassFactory(),
+    NoneDefault(),
+    MissingDefault(),
     Wrapper(LagParameters()),
 ])
 def test_receiving_field_requires_exact_annotation_and_default(entry: str, parameters: Any) -> None:

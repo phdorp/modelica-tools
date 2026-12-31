@@ -10,7 +10,7 @@ from functools import partial
 from types import UnionType
 from typing import Any, Optional, Union, get_args, get_origin, get_type_hints
 
-from hydra_zen import MISSING, DefaultBuilds, ZenField
+from hydra_zen import MISSING, ZenField
 
 from mtools.internal.typed_slot_parameters import dataclass_value
 from mtools.session_config import RunSettings
@@ -29,9 +29,16 @@ def _check_importable(cls: type) -> None:
 
 
 def _is_config(cls: type) -> bool:
-    # make_config uses make_dataclass, which assigns the module "types" on
-    # Python 3.11 and the caller's module on newer Python versions.
-    return hasattr(cls, "_target_") or cls.__module__ in ("types", DefaultBuilds.make_config.__module__)
+    if hasattr(cls, "_target_"):
+        return True
+    # make_config uses the synthetic module "types". On Python 3.11
+    # make_dataclass does too, so exclude classes that compute their own
+    # values. Hydra's composition and conversion fields use init=False.
+    return (
+        cls.__module__ == "types"
+        and not hasattr(cls, "__post_init__")
+        and all(f.init or f.name in {"defaults", "_convert_", "_recursive_"} for f in dataclasses.fields(cls))
+    )
 
 
 def _parameter_type(cls: Any) -> bool:
