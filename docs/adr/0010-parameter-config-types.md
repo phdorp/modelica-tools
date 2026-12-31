@@ -1,20 +1,29 @@
-# 10. Share a Hydra config type for each parameter dataclass
+# 10. Share Hydra config types for parameters and run settings
 
 ## Status
 
-accepted 2026-12-31
+proposed
 
 ## Context
 
-[Issue #163](https://github.com/phdorp/modelica-tools/issues/163) requires the same plain option to work with a nested factory default and a missing field. OmegaConf checks the identity and inheritance of structured config types. Two independent calls to `builds(Inner)` produce incompatible classes. An earlier design used mappings for exact matches and plain structured configs for subclasses. Registering an unused subclass could then change how existing runs computed derived values and force the registry to replace published options.
+[Issue #163](https://github.com/phdorp/modelica-tools/issues/163) requires the same plain option to work with a nested factory default and a missing field. OmegaConf checks the identity and inheritance of structured config types. Two independent calls to `builds(Inner)` produce incompatible classes. An earlier design switched a whole group between mappings and plain structured configs. Registering an unused subclass could then change computed values in existing runs and force the registry to replace published options.
+
+Run settings can declare the parameter type, validate parameters or derive values from them in `__post_init__`. Calling that hook on a config during registration would expose unfinished inputs. For example, a hook computing a stop time from a speed must see the speed after command-line overrides.
 
 ## Decision
 
-We will give each importable parameter dataclass one target config class per registry. Subclasses inherit their base classes' config types. Defaults, group options, inline parameters and slot payloads use these same types. Only constructor fields enter the config, so instantiation computes derived values after overrides. We will use the public `ZenField` API to normalize annotations and Python dataclasses to define targets without evaluating factories during class generation.
+We will share one target config class per importable parameter dataclass within a registry. Group options, factory defaults, inline parameters and slot payloads use the same types. We will normalize annotations with the public `ZenField` API and define targets with Python dataclasses so generating a class does not evaluate default factories.
+
+We will also generate a target for a `RunSettings` subclass when its parameter annotation needs conversion, it has a post-init hook, or it declares or inherits `init=False` fields. Otherwise we will keep the settings type. The config classes mirror both inheritance hierarchies so OmegaConf can merge a subclass over a base default.
+
+Only constructor inputs enter a generated config. Required inputs can remain missing until composition supplies them. At instantiation Hydra builds parameter objects first, then calls the settings constructor with those objects. This lets hooks compute and validate derived values from the final inputs, even when the caller supplied an instance with values computed earlier.
 
 ## Consequences
 
-The registry can add an option without inspecting or rewriting earlier ones. This preserves subclass selection and avoids a per-group mode flag or an error triggered by an unrelated option. Composed parameter nodes expose `_target_`, including for empty parameter blocks. Consumers that need parameter values should instantiate the config. A separately generated structured config can still be incompatible. A concrete subclass default still restricts what can replace it. A subclass must accept the inherited constructor fields because OmegaConf keeps those keys on merge.
+- Adding an option leaves earlier registrations intact. An independently generated schema can still be incompatible, and a concrete subclass default restricts replacements to its own type or subclasses.
+- Hydra resolves targets by module and qualified name. Define parameter dataclasses and settings subclasses at module scope. Function-local classes have no stable target path. Mixing plain local instances with generated nodes can fail at composition or leave stale values. A local settings target can fail at instantiation.
+- Generated blocks expose `_target_`, so even an empty parameter block is truthy. Read computed fields from instantiated objects. Unknown parameter keys can now produce an unexpected constructor argument diagnostic.
+- Parameter and settings constructors must accept their fields by keyword without extra required inputs. A subclass must retain inherited constructor fields because OmegaConf keeps those keys on merge. The registry rejects incompatible constructors at registration.
 
 ## Links
 
