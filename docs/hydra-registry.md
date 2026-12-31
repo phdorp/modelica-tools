@@ -121,7 +121,9 @@ registry.create_run(model_name="M", model_path=Path("M.mo"), name="run",
 
 Omit the selection to keep the factory default. A subclass of `Inner` can add fields. Use a base instance as the default when several subclasses are selectable. A concrete subclass default restricts replacements to its own type and subclasses.
 
-The registry shares one [target config type per importable parameter dataclass](adr/0010-parameter-config-types.md) across group options, inline settings and slot payloads. Registering another option leaves existing entries intact. Register plain instances such as `Inner(x=2.0)`. Independently generated `hydra_zen.builds` classes can be incompatible.
+The registry shares one [target config type per importable parameter dataclass](adr/0010-parameter-config-types.md) across group options, inline settings and slot payloads. Registering another option leaves existing entries intact. Register plain instances such as `Inner(x=2.0)` to use the shared type.
+
+If you register `hydra_zen.builds(Outer, inner=MISSING, populate_full_signature=True)`, the registry adapts the typed missing field so the nested option can fill it. With `inner=Inner()`, the field already has an independently generated config type. Hydra can reject `Inner(x=2.0)` even though both values are instances of `Inner`. Register `Outer()` directly to keep the default and allow the override.
 
 If a hand-written `hydra_zen.make_config` embeds `RunSettings(parameters=Outer())`, Hydra can reject the nested option during composition. Let the registry supply the parameter types in one of two ways.
 
