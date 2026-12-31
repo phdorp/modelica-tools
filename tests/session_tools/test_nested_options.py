@@ -221,8 +221,11 @@ def test_nested_group_elsewhere_leaves_the_option_alone(registry):
     assert parameters.derived.d == 8.0
 
 
-def test_unchanged_options_are_not_queued_again(registry):
+@pytest.mark.parametrize("nested", [False, True])
+def test_unchanged_options_are_not_queued_again(registry, nested):
     registry.register_group_option("settings/parameters", "outer", Outer)
+    if nested:
+        registry.register_group_option("settings/parameters/inner", "plain", Inner())
     with config_store_scope():
         registry.add_to_hydra_store()
         registry.register_group_option("settings/parameters/unrelated", "plain", Inner())
@@ -238,6 +241,20 @@ def test_target_mapping_option_still_fills_the_field(registry):
     cfg = _compose(registry, selections={"settings/parameters/inner": "mapping"})
 
     assert instantiate(cfg).settings.parameters == Outer(inner=Inner(x=2.0))
+
+
+def scaled_inner(x: float, scale: float = 1.0) -> Inner:
+    return Inner(x=x * scale)
+
+
+def test_explicit_target_replacing_a_generated_default_accepts_its_own_arguments(registry):
+    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+    mapping: Any = {"_target_": f"{__name__}.scaled_inner", "x": 2.0}
+    registry.register_group_option("settings/parameters/inner", "scaled", mapping)
+
+    cfg = _compose(registry, "+settings.parameters.inner.scale=4", selections={"settings/parameters/inner": "scaled"})
+
+    assert instantiate(cfg).settings.parameters.inner == Inner(x=8.0)
 
 
 def test_block_between_keeps_its_default_values(registry):
@@ -494,16 +511,6 @@ def test_experiment_override_recomputes_a_derived_block(registry):
     assert instantiate(cfg).settings.parameters.block.d == 6.0
 
 
-def test_unchanged_nested_options_are_not_queued_again(registry):
-    registry.register_group_option("settings/parameters", "outer", Outer)
-    registry.register_group_option("settings/parameters/inner", "plain", Inner())
-    with config_store_scope():
-        registry.add_to_hydra_store()
-        registry.register_group_option("settings/parameters/unrelated", "plain", Inner())
-
-        registry.add_to_hydra_store()
-
-
 def _select_other_with_two(registry: HydraZenRegistry, package: str) -> dict[str, str]:
     registry.register_group_option(package, "two", Inner(x=2.0))
     return {"settings/parameters": "other", package: "two"}
@@ -527,9 +534,41 @@ def test_unused_frozen_target_with_missing_inner_preserves_the_default(registry)
     assert instantiate(_compose(registry)).settings.parameters == Outer()
 
 
-def test_outer_builds_option_with_missing_inner_accepts_the_plain_option(registry):
+@dataclasses.dataclass
+class ExplicitOuterTarget:
+    _target_: str = f"{__name__}.Outer"
+    inner: "Inner" = MISSING
+
+
+@dataclasses.dataclass
+class OuterWithValue:
+    inner: Inner
+    x: float
+
+
+@dataclasses.dataclass
+class KeywordOnlyTarget:
+    _target_: str = dataclasses.field(default=f"{__name__}.OuterWithValue", init=False)
+    inner: Inner = dataclasses.field(default=MISSING, kw_only=True)
+    x: float
+
+
+def test_missing_field_adaptation_keeps_keyword_only_inputs(registry):
     registry.register_group_option("settings/parameters", "typed", Outer, default=True)
-    outer = hydra_zen.builds(Outer, inner=MISSING, populate_full_signature=True)
+    registry.register_group_option("settings/parameters", "other", KeywordOnlyTarget)
+    selections = _select_other_with_two(registry, "settings/parameters/inner")
+
+    cfg = _compose(registry, "settings.parameters.x=3", selections=selections)
+
+    assert instantiate(cfg).settings.parameters == OuterWithValue(inner=Inner(x=2.0), x=3.0)
+
+
+@pytest.mark.parametrize("outer", [
+    hydra_zen.builds(Outer, inner=MISSING, populate_full_signature=True),
+    ExplicitOuterTarget,
+], ids=["builds", "forward_reference"])
+def test_explicit_target_with_missing_inner_accepts_the_plain_option(registry, outer):
+    registry.register_group_option("settings/parameters", "typed", Outer, default=True)
     registry.register_group_option("settings/parameters", "other", outer)
     selections = _select_other_with_two(registry, "settings/parameters/inner")
 

@@ -5,7 +5,10 @@ from __future__ import annotations
 import dataclasses
 import inspect
 import sys
+from copy import copy
+from enum import Enum
 from functools import partial
+from pathlib import Path
 from types import UnionType
 from typing import Any, Optional, Union, get_args, get_origin, get_type_hints
 
@@ -88,8 +91,13 @@ class ParameterNodes:
             return self._node_type(hint)
         origin = get_origin(hint)
         args = get_args(hint)
-        if origin in (Union, UnionType) and type(None) in args and len(args) == 2:
-            return Optional[self._annotation(next(arg for arg in args if arg is not type(None)))]
+        if origin in (Union, UnionType):
+            if type(None) in args and len(args) == 2:
+                return Optional[self._annotation(next(arg for arg in args if arg is not type(None)))]
+            # ZenField widens these unions to Any. OmegaConf can check them.
+            if all(arg in (int, float, bool, str, bytes, type(None))
+                   or (isinstance(arg, type) and issubclass(arg, (Enum, Path))) for arg in args):
+                return hint
         if origin in (list, tuple, dict) and args:
             return origin[tuple(self._annotation(arg) for arg in args)]
         return ZenField(hint=hint).hint
@@ -121,24 +129,27 @@ class ParameterNodes:
             return self._node_type(value)()
         return self.convert(value)
 
+    def _explicit_target(self, cls: type) -> type:
+        """Adapt typed missing parents without changing the caller's field options."""
+        if getattr(cls, "__dataclass_params__").frozen:
+            return cls
+        missing = [f for f in dataclasses.fields(cls) if isinstance(f.default, str) and f.default == MISSING]
+        if not missing:
+            return cls
+        hints = get_type_hints(cls)
+        fields = [
+            (f.name, self._annotation(hints[f.name]), copy(f))
+            for f in missing if _parameter_type(hints[f.name])
+        ]
+        return dataclasses.make_dataclass(cls.__name__, fields, bases=(cls,)) if fields else cls
+
     def convert(self, value: Any) -> Any:
         """Convert constructor inputs only, so post-init runs after all overrides."""
         if isinstance(value, type):
             if _parameter_type(value):
                 return self._node_type(value)
-            # Explicit target configs can have a typed, missing parent which
-            # OmegaConf expands when a group fills a field below it.
             if dataclasses.is_dataclass(value) and hasattr(value, "_target_"):
-                # OmegaConf treats a frozen explicit schema as read-only.
-                if getattr(value, "__dataclass_params__").frozen:
-                    return value
-                missing = [
-                    (f.name, self._annotation(f.type), MISSING)
-                    for f in dataclasses.fields(value)
-                    if isinstance(f.default, str) and f.default == MISSING and _parameter_type(f.type)
-                ]
-                if missing:
-                    return dataclasses.make_dataclass(value.__name__, missing, bases=(value,))
+                return self._explicit_target(value)
             return value
         if _parameter_type(type(value)):
             return self._node_type(type(value))(**{

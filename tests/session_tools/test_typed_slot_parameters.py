@@ -179,6 +179,24 @@ def test_typed_slot_composes_siblings_and_keeps_plain_defaults(source: str) -> N
         registry.compose("m", ["build/slot/vehicle=plain", "settings.parameters.vehicle.tau=4.5"])
 
 
+@dataclass
+class NumericVehicle(VehicleParameters):
+    speed: int | float = 1.0
+    gains: list[int | float] = field(default_factory=lambda: [1.0])
+
+
+@pytest.mark.parametrize("key", ["speed", "gains.0"])
+def test_slot_payload_keeps_numeric_union_checks_during_composition(key: str) -> None:
+    registry = HydraZenRegistry(ZenStore())
+    registry.register_slot(
+        SlotRef("vehicle", VehicleParameters), {"numeric": SlotOption("Lib.Numeric", NumericVehicle())}, default="numeric",
+    )
+    _run(registry, name="m", settings=RunSettings(parameters=Wrapper()))
+
+    with pytest.raises(ConfigCompositionException, match=r"settings\.parameters\.vehicle"):
+        registry.compose("m", [f"settings.parameters.vehicle.{key}=bad"])
+
+
 @pytest.mark.parametrize("entry", ["activated", "global"])
 @pytest.mark.parametrize("parameters", [
     UnrelatedParameters(),

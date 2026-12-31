@@ -132,6 +132,23 @@ def _rejected_key(config: DictConfig, error: InstantiationException) -> str | No
     return f"{path}.{match[1]}" if path else match[1]
 
 
+def _field_owner(node: DictConfig, schema: type) -> str | None:
+    """Identify the type that declares the inputs, unless an explicit target owns them."""
+    source = schema_source(schema)
+    if source is not schema:
+        # A mapping can replace the target while OmegaConf retains the original
+        # schema. The replacement factory may take entirely different arguments.
+        if "_target_" in node and node["_target_"] != getattr(schema, "_target_"):
+            return None
+        return source.__name__
+    if "_target_" in node or issubclass(schema, dict):
+        return None
+    return next(
+        (base.__name__ for base in schema.__mro__ if base.__module__ == session_config.__name__),
+        schema.__name__,
+    )
+
+
 def _unknown_keys(node: Any, path: str) -> Iterator[tuple[str, str]]:
     """Yield the full key of every undeclared key in the config under ``node``, the node at
     ``path``, with the name of the config type that lacks it.
@@ -147,20 +164,12 @@ def _unknown_keys(node: Any, path: str) -> Iterator[tuple[str, str]]:
     elif isinstance(node, DictConfig):
         children = [(key, f"{path}.{key!s}" if path else str(key)) for key in node]
         config_type = OmegaConf.get_type(node)
-        if dataclasses.is_dataclass(config_type) and not issubclass(config_type, dict):
-            source = schema_source(config_type)
-            # Explicit targets own their argument handling. Registry targets
-            # retain the field contract even with a **kwargs constructor.
-            if source is not config_type or "_target_" not in node:
-                declared = {field.name for field in dataclasses.fields(config_type)} | _HYDRA_KEYS
-                owner = source.__name__ if source is not config_type else next(
-                    (base.__name__ for base in config_type.__mro__ if base.__module__ == session_config.__name__),
-                    config_type.__name__,
-                )
-                for key, name in children:
-                    if key in declared or name in _UNCHECKED or (not path and _is_config_group(node, key)):
-                        continue
-                    yield name, owner
+        if dataclasses.is_dataclass(config_type) and (owner := _field_owner(node, config_type)) is not None:
+            declared = {field.name for field in dataclasses.fields(config_type)} | _HYDRA_KEYS
+            for key, name in children:
+                if key in declared or name in _UNCHECKED or (not path and _is_config_group(node, key)):
+                    continue
+                yield name, owner
     else:
         return
     for key, name in children:
