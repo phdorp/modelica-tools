@@ -55,8 +55,53 @@ def test_an_unknown_key_is_a_config_error_naming_it(override, key):
         simulate(registry.compose("run", overrides=[override]))
 
     assert raised.value.diagnostics.startswith(f"{key}: ")
-    expected = "the _target_ takes no such argument" if key.startswith("settings.parameters.") else " has no such key"
-    assert raised.value.diagnostics.endswith(expected)
+    assert raised.value.diagnostics.endswith(" has no such key")
+
+
+@dataclasses.dataclass
+class _Permissive:
+    x: float = 1.0
+
+    def __init__(self, x=1.0, **kwargs):
+        self.x = x
+
+
+@dataclasses.dataclass
+class _Table:
+    values: list[_Permissive] = dataclasses.field(default_factory=lambda: [_Permissive()])
+
+
+@dataclasses.dataclass
+class _GuardedSettings(RunSettings):
+    computed: float = dataclasses.field(init=False)
+
+    def __init__(self, parameters, **kwargs):
+        raise AssertionError("invalid input reached the settings constructor")
+
+
+def test_generated_configs_report_all_unknown_inputs_before_running_constructors():
+    registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+    registry.register_group_option("settings/parameters", "table", _Table(), default=True)
+    registry.build_run_config(base=SimulationRun, build=build_default, settings=_GuardedSettings, name="run")
+    cfg = registry.compose("run", overrides=[
+        "+settings.parameters.values.0.typo=4", "+settings.computed=3", "+settings.stoptime=1",
+    ])
+
+    with pytest.raises(ConfigError) as raised:
+        simulate(cfg)
+
+    assert {line.split(":")[0] for line in raised.value.diagnostics.splitlines()} == {
+        "settings.parameters.values[0].typo", "settings.computed", "settings.stoptime",
+    }
+
+
+def test_explicit_target_can_still_accept_extra_keywords():
+    registry = HydraZenRegistry(store=hydra_zen.ZenStore())
+    registry.register_group_option("settings/parameters", "custom", hydra_zen.builds(_Permissive), default=True)
+    registry.create_run(model_name="M", model_path=MODEL_PATH, name="run")
+    cfg = registry.compose("run", overrides=["+settings.parameters.extra=4"])
+
+    assert run_config.instantiate(cfg).settings.parameters == _Permissive()
 
 
 def test_every_unknown_key_is_reported_at_once():

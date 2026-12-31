@@ -1,18 +1,16 @@
-"""Translate parameter dataclasses into compatible Hydra target configs (ADR 0010)."""
+"""Separate Hydra schemas from runtime parameters and settings (ADR 0010)."""
 
 from __future__ import annotations
 
 import dataclasses
 import inspect
 import sys
-from copy import copy
 from functools import partial
 from types import UnionType
 from typing import Any, Optional, Union, get_args, get_origin, get_type_hints
 
 from hydra_zen import MISSING, ZenField
 
-from mtools.internal.typed_slot_parameters import dataclass_value
 from mtools.session_config import RunSettings
 
 
@@ -26,9 +24,19 @@ def _parameter_type(cls: Any) -> bool:
     return obj is cls
 
 
-def _target_field(cls: type) -> tuple[str, type, Any]:
+def _target_schema(cls: type, bases: tuple[type, ...], fields: list[Any]) -> type:
+    """Keep the original type on the schema, outside the configurable fields."""
     path = f"{cls.__module__}.{cls.__qualname__}"
-    return "_target_", str, dataclasses.field(default=path, init=False)
+    target = ("_target_", str, dataclasses.field(default=path, init=False))
+    return dataclasses.make_dataclass(
+        f"{cls.__name__}Config", [target, *fields], bases=bases, kw_only=True,
+        namespace={"__mtools_source__": cls},
+    )
+
+
+def schema_source(schema: type) -> type:
+    """Return the runtime class behind a generated schema, or the original type."""
+    return vars(schema).get("__mtools_source__", schema)
 
 
 def _check_constructor(cls: type, bases: tuple[type, ...]) -> None:
@@ -45,6 +53,23 @@ def _check_constructor(cls: type, bases: tuple[type, ...]) -> None:
         raise ValueError(f"{cls.__qualname__} cannot be built from its dataclass fields: {exc}") from exc
 
 
+def dataclass_value(config: object, name: str) -> object:
+    """Read an instance field or materialize the default on a dataclass type."""
+    if not dataclasses.is_dataclass(config):
+        raise ValueError(f"{name!r} must come from a dataclass")
+    for field in dataclasses.fields(config):
+        if field.name != name:
+            continue
+        if not isinstance(config, type):
+            return getattr(config, name)
+        if field.default is not dataclasses.MISSING:
+            return field.default
+        if field.default_factory is not dataclasses.MISSING:
+            return field.default_factory()
+        break
+    return MISSING
+
+
 class ParameterNodes:
     """Share a node class per parameter type within one registry.
 
@@ -54,8 +79,9 @@ class ParameterNodes:
 
     def __init__(self) -> None:
         self._nodes: dict[type, type] = {}
-        self.sources: dict[type, type] = {}
-        self._settings: dict[type, type] = {}
+        # SimulationRun.settings requires this structured base. Its descendants
+        # are schemas with the same inheritance graph as the runtime classes.
+        self._settings: dict[type, type] = {RunSettings: RunSettings}
 
     def _annotation(self, hint: Any) -> Any:
         if _parameter_type(hint):
@@ -76,15 +102,14 @@ class ParameterNodes:
         # builds(populate_full_signature=True) evaluates factories even for
         # explicit instances. ZenField normalizes hints without reading defaults.
         hints = get_type_hints(cls)
-        fields: list[tuple[str, Any, Any]] = [_target_field(cls)]
+        fields: list[tuple[str, Any, Any]] = []
         for field in dataclasses.fields(cls):
             if field.init:
                 hint = self._annotation(hints[field.name])
                 default = dataclasses.field(default_factory=partial(self._default, cls, field.name))
                 fields.append((field.name, hint, default))
-        node = dataclasses.make_dataclass(f"{cls.__name__}Config", fields, bases=bases, kw_only=True)
+        node = _target_schema(cls, bases, fields)
         self._nodes[cls] = node
-        self.sources[node] = cls
         return node
 
     def _default(self, cls: type, name: str) -> Any:
@@ -104,6 +129,9 @@ class ParameterNodes:
             # Explicit target configs can have a typed, missing parent which
             # OmegaConf expands when a group fills a field below it.
             if dataclasses.is_dataclass(value) and hasattr(value, "_target_"):
+                # OmegaConf treats a frozen explicit schema as read-only.
+                if getattr(value, "__dataclass_params__").frozen:
+                    return value
                 missing = [
                     (f.name, self._annotation(f.type), MISSING)
                     for f in dataclasses.fields(value)
@@ -125,34 +153,26 @@ class ParameterNodes:
     def _settings_type(self, cls: type[RunSettings]) -> type:
         if cls in self._settings:
             return self._settings[cls]
+        # hydra_zen.make_config creates a structured schema in the synthetic
+        # types module. There is no importable settings target to call.
+        if cls.__module__ == "types" and not _parameter_type(cls):
+            return cls
         bases = tuple(self._settings_type(base) for base in cls.__bases__ if issubclass(base, RunSettings))
         _check_constructor(cls, bases)
         hints = get_type_hints(cls)
-        annotation = self._annotation(hints["parameters"])
-        node: type = cls
-        has_derived_fields = any(not field.init for field in dataclasses.fields(cls))
-        if annotation != hints["parameters"] or hasattr(cls, "__post_init__") or has_derived_fields:
-            # Mirror the settings hierarchy for OmegaConf merges. The user's
-            # hook and derived fields belong only to the instantiated target.
-            hints["parameters"] = annotation
-            fields = [(f.name, hints[f.name]) for f in dataclasses.fields(cls) if f.init]
-            node = dataclasses.make_dataclass(
-                cls.__name__, [_target_field(cls), *fields], bases=bases, kw_only=True,
-            )
+        hints["parameters"] = self._annotation(hints["parameters"])
+        fields = [(f.name, hints[f.name]) for f in dataclasses.fields(cls) if f.init]
+        node = _target_schema(cls, bases, fields)
         self._settings[cls] = node
         return node
 
     def settings(self, settings: Any) -> Any:
-        """Keep RunSettings structured and convert just its parameters."""
+        """Snapshot constructor inputs without invoking a user's settings class."""
         cls = settings if isinstance(settings, type) else type(settings)
-        if not issubclass(cls, RunSettings):
+        if not issubclass(cls, RunSettings) or hasattr(cls, "_target_"):
             return settings
-        cls = self._settings_type(cls)
-        if cls is type(settings):
-            result: Any = copy(settings)
-            result.parameters = self.convert(result.parameters)
-            return result
+        schema = self._settings_type(cls)
         # A settings class can leave required fields for Hydra overrides.
         values = {f.name: dataclass_value(settings, f.name) for f in dataclasses.fields(settings) if f.init}
         values["parameters"] = self.convert(values["parameters"])
-        return cls(**values)
+        return schema(**values)

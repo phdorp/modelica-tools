@@ -16,10 +16,10 @@ from omegaconf import DictConfig
 
 import mtools.internal.hydra_state as hydra_state
 import mtools.session_config as session_config
-from mtools.internal.parameter_nodes import ParameterNodes
+from mtools.internal.parameter_nodes import (ParameterNodes, dataclass_value,
+                                             schema_source)
 from mtools.internal.typed_slot_parameters import (GroupSelection,
                                                    check_receiving_field,
-                                                   dataclass_value,
                                                    group_selections)
 
 if TYPE_CHECKING:
@@ -581,7 +581,7 @@ class HydraZenRegistry:
                     plain.append(repr(name))
                 else:
                     check_receiving_field(
-                        option.parameters, segments[depth:], expected, sources=self._parameters.sources,
+                        option.parameters, segments[depth:], expected,
                         source=f"{source}, {group} option {name!r}", path=path,
                     )
             if not plain and selection.has_default(options):
@@ -606,7 +606,7 @@ class HydraZenRegistry:
             options = selection.options(self._group_configs.get(package, {}))
             for name, config in options.items():
                 label = f"{source}, {group} option {name!r}"
-                actual = self._parameters.sources.get(type(config), type(config))
+                actual = schema_source(type(config))
                 if path == package and actual is not expected:
                     raise ValueError(
                         f"{label}: {path} requires an exact {expected.__qualname__} default, "
@@ -614,7 +614,7 @@ class HydraZenRegistry:
                     )
                 if path.startswith(package + "."):
                     rest = path[len(package) + 1:].split(".")
-                    check_receiving_field(config, rest, expected, source=label, path=path, sources=self._parameters.sources)
+                    check_receiving_field(config, rest, expected, source=label, path=path)
             if path.startswith(package + ".") and selection.has_default(options):
                 covered = True
         return covered
@@ -640,7 +640,7 @@ class HydraZenRegistry:
                 raise ValueError(f"{label}: cannot check {path} as {expected.__qualname__}: {exc}") from exc
             if isinstance(config, str) and config == MISSING:
                 return False
-            check_receiving_field(config, segments, expected, source=label, path=path, sources=self._parameters.sources)
+            check_receiving_field(config, segments, expected, source=label, path=path)
             return True
 
         covered = run is not None and check(run, f"{source}, inline settings", is_settings=True, inline=True)

@@ -30,6 +30,7 @@ from mtools.internal import result_files
 from mtools.internal.fmu.config import FmuFileConfig
 from mtools.internal.fmu.description import FMU_TYPES, read_file, require_fmpy
 from mtools.internal.omc import run_cpp
+from mtools.internal.parameter_nodes import schema_source
 
 TARGETS = ("C", "Cpp")
 
@@ -61,6 +62,8 @@ def instantiate(config: session_config.SimulationRun | DictConfig) -> session_co
     if isinstance(config, session_config.SimulationRun):
         return config
     try:
+        if isinstance(config, DictConfig):
+            _reject_unknown_keys(config)
         run: session_config.SimulationRun = hydra_zen.instantiate(config, _convert_="object")
     except OmegaConfBaseException as error:
         model_name = OmegaConf.select(config, "build.model_name", default="", throw_on_missing=False)
@@ -72,41 +75,28 @@ def instantiate(config: session_config.SimulationRun | DictConfig) -> session_co
     except InstantiationException as error:
         if not isinstance(config, DictConfig) or (key := _rejected_key(config, error)) is None:
             raise
-        model_name = _fmu_model_name(
-            OmegaConf.select(config, "build.model_name", throw_on_missing=False),
-            OmegaConf.select(config, "build.fmu_path", throw_on_missing=False),
-        )
+        model_name = _config_model_name(config)
         raise ConfigError(
             backend.INVALID_CONFIG_HEADER.format(model_name),
             model_name=model_name,
             diagnostics=f"{key}: the _target_ takes no such argument",
         ) from None
-    # A hydra-zen config class or instance has no keys beyond its fields.
-    if isinstance(config, DictConfig):
-        _reject_unknown_keys(config, getattr(run, "build", None))
     return run
 
 
-def _reject_unknown_keys(config: DictConfig, build: Any) -> None:
-    """Instantiating a composed config node without a ``_target_`` drops the keys that its
-    config type has no field for, so a run would silently ignore them
-    (``+settings.stoptime=2``). A ``_target_`` receives every key, and fails on a stray one
-    itself.
+def _config_model_name(config: DictConfig) -> str:
+    return _fmu_model_name(
+        OmegaConf.select(config, "build.model_name", throw_on_missing=False),
+        OmegaConf.select(config, "build.fmu_path", throw_on_missing=False),
+    )
 
-    Args:
-        config: The composed run config.
-        build: What ``config``'s ``build`` node was instantiated to.
 
-    Raises:
-        ConfigError: Listing every such key.
-    """
+def _reject_unknown_keys(config: DictConfig) -> None:
+    """Check all declared inputs before a constructor can accept or discard stray keys."""
     problems = [f"{key}: {owner} has no such key" for key, owner in _unknown_keys(config, "")]
     if not problems:
         return
-    if isinstance(build, session_config.FmuFile):
-        model_name = _fmu_model_name(build.model_name, build.fmu_path)
-    else:
-        model_name = str(getattr(build, "model_name", ""))
+    model_name = _config_model_name(config)
     raise ConfigError(backend.INVALID_CONFIG_HEADER.format(model_name), model_name=model_name, diagnostics="\n".join(problems))
 
 
@@ -157,21 +147,20 @@ def _unknown_keys(node: Any, path: str) -> Iterator[tuple[str, str]]:
     elif isinstance(node, DictConfig):
         children = [(key, f"{path}.{key!s}" if path else str(key)) for key in node]
         config_type = OmegaConf.get_type(node)
-        # A dataclass that derives from ``Dict`` is a typed mapping.
-        if "_target_" not in node and dataclasses.is_dataclass(config_type) and not issubclass(config_type, dict):
-            declared = {field.name for field in dataclasses.fields(config_type)} | _HYDRA_KEYS
-            owner = next(
-                (base.__name__ for base in config_type.__mro__ if base.__module__ == session_config.__name__),
-                config_type.__name__,
-            )
-            is_run_config = not path
-            yield from (
-                (name, owner)
-                for key, name in children
-                if key not in declared
-                and name not in _UNCHECKED
-                and not (is_run_config and _is_config_group(node, key))
-            )
+        if dataclasses.is_dataclass(config_type) and not issubclass(config_type, dict):
+            source = schema_source(config_type)
+            # Explicit targets own their argument handling. Registry targets
+            # retain the field contract even with a **kwargs constructor.
+            if source is not config_type or "_target_" not in node:
+                declared = {field.name for field in dataclasses.fields(config_type)} | _HYDRA_KEYS
+                owner = source.__name__ if source is not config_type else next(
+                    (base.__name__ for base in config_type.__mro__ if base.__module__ == session_config.__name__),
+                    config_type.__name__,
+                )
+                for key, name in children:
+                    if key in declared or name in _UNCHECKED or (not path and _is_config_group(node, key)):
+                        continue
+                    yield name, owner
     else:
         return
     for key, name in children:

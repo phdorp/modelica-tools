@@ -519,6 +519,14 @@ def test_outer_mapping_option_takes_the_plain_option(registry):
     assert instantiate(cfg).settings.parameters == Outer(inner=Inner(x=2.0))
 
 
+def test_unused_frozen_target_with_missing_inner_preserves_the_default(registry):
+    registry.register_group_option("settings/parameters", "typed", Outer, default=True)
+    frozen = hydra_zen.builds(Outer, inner=MISSING, populate_full_signature=True, zen_dataclass={"frozen": True})
+    registry.register_group_option("settings/parameters", "frozen", frozen)
+
+    assert instantiate(_compose(registry)).settings.parameters == Outer()
+
+
 def test_outer_builds_option_with_missing_inner_accepts_the_plain_option(registry):
     registry.register_group_option("settings/parameters", "typed", Outer, default=True)
     outer = hydra_zen.builds(Outer, inner=MISSING, populate_full_signature=True)
@@ -613,8 +621,8 @@ def test_option_builds_its_type_without_an_outer_option(registry):
     assert instantiate(cfg).settings.parameters["block"].d == 4.0
 
 
-def test_option_does_not_lose_derived_values_in_an_unregistered_run_config(registry):
-    outer = dataclasses.make_dataclass("OuterDerivedMissing", [("block", Derived, MISSING)])
+def test_incompatible_external_schema_fails_in_an_unregistered_run_config(registry):
+    outer = hydra_zen.make_config(block=hydra_zen.ZenField(hint=Derived, default=MISSING))
     registry.register_group_option("settings/parameters", "outer", DerivedOuter)
     registry.register_group_option("settings/parameters/block", "plain", Derived(x=2.0))
     run_config = registry.build_run_config(
@@ -622,7 +630,7 @@ def test_option_does_not_lose_derived_values_in_an_unregistered_run_config(regis
         settings=RunSettings(parameters=outer()), selections={"settings/parameters/block": "plain"},
     )
 
-    with registry.activated(run_config=run_config), pytest.raises(ConfigCompositionException):
+    with registry.activated(run_config=run_config), pytest.raises(ConfigCompositionException, match="settings/parameters/block"):
         hydra_zen.launch(run_config, lambda cfg: cfg, version_base=None)
 
 
@@ -988,6 +996,80 @@ def _register_settings(registry, source, settings):
             settings=settings,
             name="checked",
         )
+
+
+@dataclasses.dataclass
+class ConstructorSettings(RunSettings):
+    parameters: Any = dataclasses.field(default_factory=Outer)
+
+    def __init__(self, parameters, **kwargs):
+        if not isinstance(parameters, Outer):
+            raise TypeError("expected instantiated parameters")
+        super().__init__(parameters, **kwargs)
+        self.stop_time = 2 * parameters.inner.x
+
+
+@pytest.mark.parametrize("source", ["inline", "group"])
+def test_custom_settings_constructor_sees_only_final_parameters(registry, source):
+    _register_settings(registry, source, ConstructorSettings)
+    cfg = registry.compose("checked", overrides=["settings.parameters.inner.x=5"])
+
+    assert cfg.settings.stop_time is None
+    assert instantiate(cfg).settings.stop_time == 10.0
+
+
+@dataclasses.dataclass
+class WiderSettings(TypedSettings):
+    parameters: Any = dataclasses.field(default_factory=DerivedUnitOuter)
+
+
+def test_settings_subclass_widening_parameters_merges_over_typed_base(registry):
+    registry.register_group_option("settings", "wide", WiderSettings, default=True)
+    _register_settings(registry, "inline", TypedSettings)
+
+    cfg = registry.compose("checked", overrides=["settings.parameters.unit.leaf.x=5"])
+
+    assert cfg.settings._target_ == f"{__name__}.WiderSettings"
+    settings = instantiate(cfg).settings
+    assert type(settings) is WiderSettings
+    assert settings.parameters.unit.leaf.d == 10.0
+
+
+def test_plain_settings_remain_structured(registry):
+    _register_settings(registry, "inline", RunSettings(parameters=Outer()))
+    cfg = registry.compose("checked")
+
+    assert "_target_" not in cfg.settings
+    assert OmegaConf.get_type(cfg.settings) is RunSettings
+    assert instantiate(cfg).settings == RunSettings(parameters=Outer())
+
+
+def test_plain_hydra_settings_schema_is_not_a_runtime_target(registry):
+    schema = hydra_zen.make_config(bases=(RunSettings,), parameters=MISSING)
+    registry.register_group_option("settings/parameters", "outer", Outer, default=True)
+    _register_settings(registry, "inline", schema)
+
+    cfg = registry.compose("checked")
+
+    assert "_target_" not in cfg.settings
+    assert instantiate(cfg).settings.parameters == Outer()
+
+
+@dataclasses.dataclass
+class ConditionalSettings(RunSettings):
+    parameters: Any = dataclasses.field(default_factory=Outer)
+
+    def __post_init__(self):
+        if self.stop_time is None:
+            self.stop_time = 2 * self.parameters.inner.x
+
+
+@pytest.mark.parametrize(("settings", "expected"), [(ConditionalSettings, 10.0), (ConditionalSettings(), 2.0)])
+def test_precomputed_constructor_inputs_are_preserved_on_instances(registry, settings, expected):
+    _register_settings(registry, "inline", settings)
+    cfg = registry.compose("checked", overrides=["settings.parameters.inner.x=5"])
+
+    assert instantiate(cfg).settings.stop_time == expected
 
 
 @pytest.mark.parametrize("source", ["inline", "group"])
