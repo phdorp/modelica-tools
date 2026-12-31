@@ -1056,3 +1056,55 @@ class PositionalSettings(RunSettings):
 def test_settings_constructor_must_accept_field_keywords(registry):
     with pytest.raises(ValueError, match="PositionalSettings.*parameters"):
         registry.register_group_option("settings", "positional", PositionalSettings(DerivedOuter()))
+
+
+@pytest.mark.parametrize("as_instance", [False, True], ids=["type", "instance"])
+@pytest.mark.parametrize("group", ["settings/parameters", "settings/parameters/inner"])
+def test_parameter_option_rejects_function_local_dataclasses(registry, group, as_instance):
+    @dataclasses.dataclass
+    class LocalInner(Inner):
+        y: float = 2.0
+
+    with pytest.raises(ValueError, match="LocalInner.*module scope"):
+        registry.register_group_option(group, "local", LocalInner() if as_instance else LocalInner)
+
+
+@pytest.mark.parametrize("source", ["inline", "group"])
+@pytest.mark.parametrize("as_instance", [False, True], ids=["type", "instance"])
+def test_settings_reject_function_local_subclasses(registry, source, as_instance):
+    @dataclasses.dataclass
+    class LocalSettings(RunSettings):
+        def __post_init__(self) -> None:
+            self.stop_time = 3.0
+
+    settings = LocalSettings(parameters=Inner()) if as_instance else LocalSettings
+    with pytest.raises(ValueError, match="LocalSettings.*module scope"):
+        _register_settings(registry, source, settings)
+
+
+def test_reused_settings_class_must_still_resolve_to_the_same_class(registry, monkeypatch):
+    original = FactoryCheckedSettings
+    registry.register_group_option("settings", "original", original)
+    monkeypatch.setitem(globals(), "FactoryCheckedSettings", RunSettings)
+
+    with pytest.raises(ValueError, match="FactoryCheckedSettings.*module scope"):
+        registry.register_group_option("settings", "stale", original)
+
+
+def test_inline_parameters_reject_a_nested_function_local_instance(registry):
+    @dataclasses.dataclass
+    class LocalInner(Inner):
+        pass
+
+    settings = RunSettings(parameters=Outer(inner=LocalInner()))
+    with pytest.raises(ValueError, match="LocalInner.*module scope"):
+        registry.create_run(model_name="M", model_path=Path("M.mo"), settings=settings)
+
+
+@pytest.mark.parametrize("parameters", [hydra_zen.make_config(x=1.0), hydra_zen.builds(dict, x=1.0)])
+def test_generated_configs_remain_usable_as_settings_and_parameters(registry, parameters):
+    registry.register_group_option("settings/parameters", "generated", parameters, default=True)
+    _register_settings(registry, "inline", hydra_zen.make_config(bases=(RunSettings,), parameters=MISSING))
+
+    cfg = registry.compose("checked", overrides=["settings.parameters.x=3"])
+    assert cfg.settings.parameters.x == 3.0

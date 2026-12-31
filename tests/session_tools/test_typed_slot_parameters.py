@@ -482,3 +482,16 @@ def test_class_as_a_default_cannot_supply_a_slot_receiver(parent: bool) -> None:
 
     with pytest.raises(ValueError, match=r"settings\.parameters\..*vehicle.*VehicleParameters"):
         registry.add_to_hydra_store()
+
+
+def test_slot_payload_rejects_a_function_local_subclass_before_storing_options() -> None:
+    @dataclass
+    class LocalVehicle(VehicleParameters):
+        pass
+
+    registry = HydraZenRegistry(ZenStore())
+    ref = SlotRef("vehicle", VehicleParameters)
+    with pytest.raises(ValueError, match="LocalVehicle.*module scope"):
+        registry.register_slot(ref, {"local": SlotOption("Lib.Local", LocalVehicle())})
+
+    registry.register_slot(ref, {"lag": SlotOption("Lib.Lag", LagParameters())})

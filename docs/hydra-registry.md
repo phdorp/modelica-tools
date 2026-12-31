@@ -123,6 +123,8 @@ Omit the selection to keep the factory default. A subclass of `Inner` can add fi
 
 The registry shares one [target config type per importable parameter dataclass](adr/0010-parameter-config-types.md) across group options, inline settings and slot payloads. Registering another option leaves existing entries intact. Register plain instances such as `Inner(x=2.0)`. Independently generated `hydra_zen.builds` classes can be incompatible.
 
+Move parameter dataclasses and `RunSettings` subclasses defined inside functions or tests to module scope. You can still create instances locally. The class's qualified name must resolve to the original class, including for nested parameters. Otherwise the registry raises `ValueError` when you register a group option or slot payload, or build a run with inline settings. Generated Hydra configs from `hydra_zen.make_config` and `hydra_zen.builds` remain supported.
+
 If a hand-written `hydra_zen.make_config` embeds `RunSettings(parameters=Outer())`, Hydra can reject the nested option during composition. Let the registry supply the parameter types in one of two ways.
 
 - To keep inline parameters, pass the same settings to `registry.build_run_config` and select the nested option with `selections` as above.

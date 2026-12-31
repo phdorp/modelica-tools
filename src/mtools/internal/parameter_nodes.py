@@ -10,20 +10,35 @@ from functools import partial
 from types import UnionType
 from typing import Any, Optional, Union, get_args, get_origin, get_type_hints
 
-from hydra_zen import MISSING, ZenField
+from hydra_zen import MISSING, DefaultBuilds, ZenField
 
 from mtools.internal.typed_slot_parameters import dataclass_value
 from mtools.session_config import RunSettings
 
 
-def _parameter_type(cls: Any) -> bool:
-    """Only importable user dataclasses can be Hydra targets."""
-    if not isinstance(cls, type) or not dataclasses.is_dataclass(cls) or hasattr(cls, "_target_"):
-        return False
+def _check_importable(cls: type) -> None:
+    """Require Hydra to be able to resolve the class by its qualified name."""
     obj: Any = sys.modules.get(cls.__module__)
     for name in cls.__qualname__.split("."):
         obj = getattr(obj, name, None)
-    return obj is cls
+    if obj is not cls:
+        raise ValueError(
+            f"Hydra cannot import {cls.__module__}.{cls.__qualname__}. "
+            "Define the class at module scope and keep its name bound to it."
+        )
+
+
+def _is_config(cls: type) -> bool:
+    # make_config uses make_dataclass, which assigns the module "types" on
+    # Python 3.11 and the caller's module on newer Python versions.
+    return hasattr(cls, "_target_") or cls.__module__ in ("types", DefaultBuilds.make_config.__module__)
+
+
+def _parameter_type(cls: Any) -> bool:
+    if not isinstance(cls, type) or not dataclasses.is_dataclass(cls) or _is_config(cls):
+        return False
+    _check_importable(cls)
+    return True
 
 
 def _target_field(cls: type) -> tuple[str, type, Any]:
@@ -123,6 +138,8 @@ class ParameterNodes:
         return value
 
     def _settings_type(self, cls: type[RunSettings]) -> type:
+        if not _is_config(cls):
+            _check_importable(cls)
         if cls in self._settings:
             return self._settings[cls]
         bases = tuple(self._settings_type(base) for base in cls.__bases__ if issubclass(base, RunSettings))
