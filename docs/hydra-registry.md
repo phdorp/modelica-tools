@@ -41,7 +41,13 @@ Parameters:
 
 `simulate` validates the whole run config before building anything, and reports every invalid value by its path in one `ConfigError`.
 
-Unknown keys are invalid too: `+build.nonsense=1`, `+settings.stoptime=2` or `+nonsense=1` raise `ConfigError` instead of being ignored. What is known is set by the config type of each node, so the helper fields of a `make_config` class are known, and a mapping such as `build.omc_flags` takes any key. A top-level config group of a hand-written run config's defaults list is known too (for example one that only serves as an interpolation source); it is recognised by its config type, so only a group option that is a dataclass (or a `hydra_zen.builds` node) qualifies; a plain dict option, like a top-level key that an override adds, is still unknown. The keys inside such a group are checked against its dataclass, but not those of a `builds` node, which nothing instantiates when it only serves as an interpolation source. This includes a parameter dataclass and the dataclasses nested in it; the names in mapping parameters are checked against the model when the run starts. For registry-generated targets, mtools checks the declared input fields before instantiation, even if a constructor accepts `**kwargs`. A typo in a list element is reported with its full path, for example `settings.parameters.values[0].typo`. Explicit Hydra targets handle their own arguments. A key that the target rejects is a `ConfigError` as well.
+Unknown keys such as `+build.nonsense=1`, `+settings.stoptime=2` and `+nonsense=1` raise `ConfigError`. Each node’s config type declares its keys, including helper fields on a `make_config` class. Mappings such as `build.omc_flags` can hold arbitrary keys. The model checks the names in mapping parameters when the run starts.
+
+A hand-written run config can use a top-level group in its defaults list as an interpolation source. The option must be a dataclass or a `hydra_zen.builds` node. A plain dict at the top level is still unknown. mtools checks a dataclass group’s fields, including nested dataclasses. An explicit `builds` node used only for interpolation is never instantiated, so its arguments are unchecked.
+
+For registry-generated targets, mtools checks declared inputs before instantiation, even if a constructor accepts `**kwargs`. A typo in a list element is reported with its full path, for example `settings.parameters.values[0].typo`.
+
+Explicit Hydra targets handle their own arguments. A mapping that replaces a generated target with another factory can supply that factory’s arguments. Keeping the same target on the generated schema retains its field checks. A key that the target rejects also raises `ConfigError`.
 
 ## Creating a run config
 
@@ -132,7 +138,7 @@ If a hand-written `hydra_zen.make_config` embeds `RunSettings(parameters=Outer()
 
 ### Migrating settings and parameter configs
 
-Plain `RunSettings` stays a structured config. Every registry-managed subclass now has a `_target_` entry in `cfg.settings`, even if it just adds a field. Generated parameter blocks also contain `_target_`, so even an empty parameter block is truthy. Update serialized snapshots and whole-mapping comparisons. To check for parameter fields, use `if set(block) - {"_target_"}:`. Individual inputs such as `cfg.settings.stop_time` remain accessible.
+Plain `RunSettings` stays a structured config. Every registry-managed subclass now has a `_target_` entry in `cfg.settings`, even if it just adds a field. Generated parameter blocks also contain `_target_`, so even an empty parameter block is truthy. Update serialized snapshots and whole-mapping comparisons. To check for parameter fields, use `if set(block) - {"_target_"}:`. Individual inputs such as `cfg.settings.stop_time` remain accessible. Widening a subclass’s `parameters` annotation to `Any` still requires a compatible replacement for an existing parameter block.
 
 Read computed values from the instantiated object, for example `settings = hydra_zen.instantiate(cfg.settings, _convert_="object")`. When running a simulation, mtools validates the composed fields before Hydra constructs the parameters and passes them to the settings constructor. Validation in a custom constructor or `__post_init__` runs at instantiation. The registry checks the signature earlier, when registering an option or building a run.
 
