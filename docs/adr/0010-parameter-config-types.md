@@ -18,10 +18,12 @@ We will also generate a target for a `RunSettings` subclass when its parameter a
 
 Only constructor inputs enter a generated config. Required inputs can remain missing until composition supplies them. At instantiation Hydra builds parameter objects first, then calls the settings constructor with those objects. This lets hooks compute and validate derived values from the final inputs, even when the caller supplied an instance with values computed earlier.
 
+We will require registry-managed parameter and settings classes to resolve to the original class by module and qualified name. The follow-up to #165 will enforce this at registration or when building a run, before Hydra tries to compose it. Explicit targets and plain generated Hydra schemas keep their existing handling.
+
 ## Consequences
 
 - Adding an option leaves earlier registrations intact. An independently generated schema can still be incompatible, and a concrete subclass default restricts replacements to its own type or subclasses.
-- Hydra resolves targets by module and qualified name. Define parameter dataclasses and settings subclasses at module scope. Function-local classes have no stable target path. Mixing plain local instances with generated nodes can fail at composition or leave stale values. A local settings target can fail at instantiation.
+- Hydra resolves targets by module and qualified name. Define parameter dataclasses and settings subclasses at module scope. Function-local classes have no stable target path. Without the early check, plain local instances can fail to merge or retain stale values, and local settings targets can fail at instantiation.
 - Generated blocks expose `_target_`, so even an empty parameter block is truthy. Read computed fields from instantiated objects. Unknown parameter keys can now produce an unexpected constructor argument diagnostic.
 - Parameter and settings constructors must accept their fields by keyword without extra required inputs. A subclass must retain inherited constructor fields because OmegaConf keeps those keys on merge. The registry rejects incompatible constructors at registration.
 
