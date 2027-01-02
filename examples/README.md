@@ -14,6 +14,8 @@ signals under the `vehicle.*` path.
 src/kinematic_vehicle/
 ├── __init__.py
 ├── __main__.py              # Hydra entry point: composes config and runs simulation
+├── drive.py                 # Nested drive options and preview settings
+├── preview.py               # Print a drive without running a simulation
 ├── IKinematicVehicle.mo     # Interface: inputs v_norm and phi, outputs px, py, and theta
 ├── KinematicVehicle.mo      # Implementation: bicycle equations and zero initial state
 ├── WrapperKinematicVehicle.mo  # Simulated block: parameters drive the implementation
@@ -27,6 +29,7 @@ tests/
 │   ├── IKinematicVehicle.mo
 │   ├── KinematicVehicle.mo
 │   └── WrapperKinematicVehicle.mo
+├── test_drive_preview.py   # Nested options, derived distance and track length check
 ├── test_entry_point.py     # `python -m kinematic_vehicle` saves .mat or .csv
 ├── fmu_registry.py         # Registry with the candidate and reference FMU run configs
 ├── test_fmu_reference_comparison.py  # Candidate vs reference, both as exported FMUs
@@ -58,6 +61,41 @@ The example is part of the `modelica-tools` workspace. Install from the reposito
 git clone https://github.com/phdorp/modelica-tools.git
 cd modelica-tools
 uv sync --dev
+```
+
+## Preview nested parameter options
+
+From `examples/`, preview a drive without building or simulating the vehicle. The preview
+uses its own registry. Its fields describe a planned drive and are never passed to the
+Modelica wrapper.
+
+In [drive.py](src/kinematic_vehicle/drive.py), the `settings/parameters` group supplies
+the `PreviewParameters` class. Its `drive` field has `default_factory=Drive`.
+The run's `selections={"settings/parameters/drive": None}` lets you select an option
+on the command line while keeping the factory value when you omit the selection.
+
+```bash
+uv run python -m kinematic_vehicle.preview
+# Drive(speed_m_s=10.0, duration_s=10.0, distance_m=100.0)
+
+uv run python -m kinematic_vehicle.preview settings/parameters/drive=slow
+# Drive(speed_m_s=5.0, duration_s=10.0, distance_m=50.0)
+
+uv run python -m kinematic_vehicle.preview settings/parameters/drive=turn settings.parameters.drive.speed_m_s=15
+# Turn(speed_m_s=15.0, duration_s=10.0, distance_m=150.0, steering_rad=0.1)
+```
+
+The slash path selects a plain `Drive` instance (`slow`) or a `Turn` subclass instance
+(`turn`). The dotted path overrides a field. In [preview.py](src/kinematic_vehicle/preview.py),
+`hydra_zen.instantiate(config.settings)` constructs the drive with the final speed and
+duration. Its `__post_init__` computes `distance_m`, an `init=False` field.
+
+`PreviewSettings` extends `RunSettings` and checks the computed distance in its own
+`__post_init__`. This command deliberately exceeds the 200 m track by 10 m and exits
+with `drive exceeds the track length`.
+
+```bash
+uv run python -m kinematic_vehicle.preview settings.parameters.drive.speed_m_s=21
 ```
 
 ## Run simulation
