@@ -12,8 +12,7 @@ import pytest
 from hydra import compose, initialize
 from hydra.core.config_store import ConfigStore
 from hydra.errors import ConfigCompositionException
-from hydra_zen import MISSING, ZenStore, make_config
-from omegaconf import OmegaConf
+from hydra_zen import MISSING, ZenStore, instantiate, make_config
 
 from mtools.hydra_registry import (HydraZenRegistry, RunConfig, SlotOption,
                                    SlotRef)
@@ -169,15 +168,33 @@ def test_typed_slot_composes_siblings_and_keeps_plain_defaults(source: str) -> N
 
     plain = registry.compose("m", ["build/slot/vehicle=plain"])
     assert plain.build.class_choices["vehicle"] == "Lib.Plain"
-    assert OmegaConf.to_container(plain.settings.parameters.vehicle) == {"k": 1.0}
+    assert instantiate(plain.settings.parameters.vehicle) == VehicleParameters()
     dropped = registry.compose("m", ["~build/slot/vehicle"])
     assert "vehicle" not in dropped.build.class_choices
-    assert OmegaConf.to_container(dropped.settings.parameters.vehicle) == {"k": 1.0}
+    assert instantiate(dropped.settings.parameters.vehicle) == VehicleParameters()
 
     with pytest.raises(ConfigCompositionException, match=r"settings\.parameters\.vehicle\.tau"):
         registry.compose("m", ["settings.parameters.vehicle.tau=bad"])
     with pytest.raises(ConfigCompositionException, match=r"settings\.parameters\.vehicle\.tau"):
         registry.compose("m", ["build/slot/vehicle=plain", "settings.parameters.vehicle.tau=4.5"])
+
+
+@dataclass
+class NumericVehicle(VehicleParameters):
+    speed: int | float = 1.0
+    gains: list[int | float] = field(default_factory=lambda: [1.0])
+
+
+@pytest.mark.parametrize("key", ["speed", "gains.0"])
+def test_slot_payload_keeps_numeric_union_checks_during_composition(key: str) -> None:
+    registry = HydraZenRegistry(ZenStore())
+    registry.register_slot(
+        SlotRef("vehicle", VehicleParameters), {"numeric": SlotOption("Lib.Numeric", NumericVehicle())}, default="numeric",
+    )
+    _run(registry, name="m", settings=RunSettings(parameters=Wrapper()))
+
+    with pytest.raises(ConfigCompositionException, match=r"settings\.parameters\.vehicle"):
+        registry.compose("m", [f"settings.parameters.vehicle.{key}=bad"])
 
 
 @pytest.mark.parametrize("entry", ["activated", "global"])
@@ -426,3 +443,60 @@ def test_unnamed_generated_run_is_validated_when_used() -> None:
         pass
     with pytest.raises(ValueError, match=r"settings\.parameters\.vehicle.*VehicleParameters"):
         simulate(invalid, overrides=["build/slot/vehicle=lag,other"], multirun=True, registry=registry)
+
+
+@dataclass
+class DerivedReceiver:
+    vehicle: VehicleParameters = field(init=False, default_factory=VehicleParameters)
+
+
+@pytest.mark.parametrize("source", ["group", "settings", "parent", "derived"])
+def test_validation_checks_the_receiver_hydra_will_merge(source: str) -> None:
+    registry = HydraZenRegistry(ZenStore())
+    wrapper = Wrapper(vehicle=LagParameters())
+    if source == "parent":
+        _register_vehicle(registry, path="unit.vehicle")
+        registry.register_slot(SlotRef("unit", UnitParameters), {"u": SlotOption("Lib.U", wrapper)}, default="u")
+    else:
+        _register_vehicle(registry)
+        if source == "settings":
+            registry.register_group_option("settings", "base", RunSettings(parameters=wrapper), default=True)
+        else:
+            registry.register_group_option(
+                "settings/parameters", "base", DerivedReceiver() if source == "derived" else wrapper, default=True
+            )
+    wrapper.vehicle = VehicleParameters()
+    _run(registry, name="m", settings=RunSettings(parameters=WithoutFallback()) if source == "parent" else None)
+
+    with pytest.raises(ValueError, match=r"settings\.parameters\..*vehicle.*VehicleParameters"):
+        registry.add_to_hydra_store()
+
+
+@dataclass
+class FixedVehicle(VehicleParameters):
+    k: float = field(init=False, default=3.0)
+
+
+def test_failed_payload_conversion_leaves_slot_available_for_retry() -> None:
+    registry = HydraZenRegistry(ZenStore())
+    ref = SlotRef("vehicle", VehicleParameters)
+    with pytest.raises(ValueError, match="FixedVehicle"):
+        registry.register_slot(ref, {"plain": "Lib.A", "fixed": SlotOption("Lib.B", FixedVehicle())})
+
+    assert registry.register_slot(ref, {"plain": "Lib.A"}) == "build/slot/vehicle"
+
+
+@pytest.mark.parametrize("parent", [False, True])
+def test_class_as_a_default_cannot_supply_a_slot_receiver(parent: bool) -> None:
+    registry = HydraZenRegistry(ZenStore())
+    wrapper = Wrapper(vehicle=cast(Any, VehicleParameters))
+    if parent:
+        _register_vehicle(registry, path="unit.vehicle")
+        registry.register_slot(SlotRef("unit", UnitParameters), {"u": SlotOption("Lib.U", wrapper)}, default="u")
+        _run(registry, name="m", settings=RunSettings(parameters=WithoutFallback()))
+    else:
+        _register_vehicle(registry)
+        _run(registry, name="m", settings=RunSettings(parameters=wrapper))
+
+    with pytest.raises(ValueError, match=r"settings\.parameters\..*vehicle.*VehicleParameters"):
+        registry.add_to_hydra_store()

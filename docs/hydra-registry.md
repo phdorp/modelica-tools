@@ -41,7 +41,13 @@ Parameters:
 
 `simulate` validates the whole run config before building anything, and reports every invalid value by its path in one `ConfigError`.
 
-Unknown keys are invalid too: `+build.nonsense=1`, `+settings.stoptime=2` or `+nonsense=1` raise `ConfigError` instead of being ignored. What is known is set by the config type of each node, so the helper fields of a `make_config` class are known, and a mapping such as `build.omc_flags` takes any key. A top-level config group of a hand-written run config's defaults list is known too (for example one that only serves as an interpolation source); it is recognised by its config type, so only a group option that is a dataclass (or a `hydra_zen.builds` node) qualifies; a plain dict option, like a top-level key that an override adds, is still unknown. The keys inside such a group are checked against its dataclass, but not those of a `builds` node, which nothing instantiates when it only serves as an interpolation source. This includes a parameter dataclass and the dataclasses nested in it; the names in mapping parameters are checked against the model when the run starts. A node with a `_target_` hands its keys to the target instead, and a key that the target does not take is a `ConfigError` as well.
+Unknown keys such as `+build.nonsense=1`, `+settings.stoptime=2` and `+nonsense=1` raise `ConfigError`. Each node’s config type declares its keys, including helper fields on a `make_config` class. Mappings such as `build.omc_flags` can hold arbitrary keys. The model checks the names in mapping parameters when the run starts.
+
+A hand-written run config can use a top-level group in its defaults list as an interpolation source. The option must be a dataclass or a `hydra_zen.builds` node. A plain dict at the top level is still unknown. mtools checks a dataclass group’s fields, including nested dataclasses. An explicit `builds` node used only for interpolation is never instantiated, so its arguments are unchecked.
+
+For registry-generated targets, mtools checks declared inputs before instantiation, even if a constructor accepts `**kwargs`. A typo in a list element is reported with its full path, for example `settings.parameters.values[0].typo`.
+
+Explicit Hydra targets handle their own arguments. A mapping that replaces a generated target with another factory can supply that factory’s arguments. Keeping the same target on the generated schema retains its field checks. A key that the target rejects also raises `ConfigError`.
 
 ## Creating a run config
 
@@ -107,6 +113,88 @@ To run an FMU instead of a native build, pass `fmu=FmuExport()` to `create_run`,
 - **`settings`** holds `RunSettings` instances. Their `parameters` are merged with the `settings/parameters` group, so leave them `MISSING`.
 
 Group options are shared by every run config in the registry.
+
+### Choosing between parameter subclasses
+
+When only the parameters vary, use one settings class and declare `parameters` with the common base of the options. Here the group selects speed control by default. A run can select torque control instead.
+
+```python
+from dataclasses import dataclass
+from pathlib import Path
+
+from hydra_zen import MISSING, ZenStore
+
+from mtools.hydra_registry import HydraZenRegistry
+from mtools.session_config import RunSettings
+
+
+@dataclass
+class VehicleParameters:
+    pass
+
+
+@dataclass
+class SpeedParameters(VehicleParameters):
+    target_speed: float = 20.0
+
+
+@dataclass
+class TorqueParameters(VehicleParameters):
+    target_torque: float = 150.0
+
+
+@dataclass
+class VehicleSettings(RunSettings):
+    parameters: VehicleParameters = MISSING
+
+
+registry = HydraZenRegistry(store=ZenStore())
+registry.register_group_options(
+    "settings/parameters",
+    {"speed": SpeedParameters(), "torque": TorqueParameters()},
+    default="speed",
+)
+registry.create_run(
+    model_name="M", model_path=Path("M.mo"), settings=VehicleSettings(), name="vehicle"
+)
+cfg = registry.compose("vehicle", overrides=["settings/parameters=torque"])
+```
+
+`MISSING` leaves the choice to the group while the annotation still requires a `VehicleParameters` instance. Setting the field itself to a `SpeedParameters` instance would prevent OmegaConf from merging its sibling `TorqueParameters`. For [typed slots](#slots), the receiving field must also default to an instance of the exact base type.
+
+### Nested parameter options
+
+A nested group can fill a dataclass field with a factory default or a field declared with `MISSING`. For example, given `Outer.inner: Inner = field(default_factory=Inner)` and `Inner.x` defaulting to `1.0`:
+
+```python
+registry.register_group_option("settings/parameters", "outer", Outer(), default=True)
+registry.register_group_option("settings/parameters/inner", "two", Inner(x=2.0))
+registry.create_run(model_name="M", model_path=Path("M.mo"), name="run",
+                    selections={"settings/parameters/inner": "two"})
+```
+
+Omit the selection to keep the factory default. A subclass of `Inner` can add fields. Use a base instance as the default when several subclasses are selectable. A concrete subclass default restricts replacements to its own type and subclasses.
+
+The registry shares one [target config type per importable parameter dataclass](adr/0010-parameter-config-types.md) across group options, inline settings and slot payloads. Registering another option leaves existing entries intact. Register plain instances such as `Inner(x=2.0)` to use the shared type.
+
+If you register `hydra_zen.builds(Outer, inner=MISSING, populate_full_signature=True)`, the registry adapts the typed missing field so the nested option can fill it. With `inner=Inner()`, the field already has an independently generated config type. Hydra can reject `Inner(x=2.0)` even though both values are instances of `Inner`. Register `Outer()` directly to keep the default and allow the override. Frozen `builds` schemas remain read-only. The registry leaves their missing fields untouched.
+
+If a hand-written `hydra_zen.make_config` embeds `RunSettings(parameters=Outer())`, Hydra can reject the nested option during composition. Let the registry supply the parameter types in one of two ways.
+
+- To keep inline parameters, pass the same settings to `registry.build_run_config` and select the nested option with `selections` as above.
+- To keep `make_config`, use `RunSettings(parameters=MISSING)` and register `Outer()` as shown above. In `hydra_defaults`, put `{"settings/parameters": "outer"}` after `"_self_"` and before `{"settings/parameters/inner": "two"}`.
+
+### Migrating settings and parameter configs
+
+Plain `RunSettings` stays a structured config. Every registry-managed subclass now has a `_target_` entry in `cfg.settings`, even if it just adds a field. Generated parameter blocks also contain `_target_`, so even an empty parameter block is truthy. Update serialized snapshots and whole-mapping comparisons. To check for parameter fields, use `if set(block) - {"_target_"}:`. Individual inputs such as `cfg.settings.stop_time` remain accessible.
+
+Read computed values from the instantiated object, for example `settings = hydra_zen.instantiate(cfg.settings, _convert_="object")`. When running a simulation, mtools validates the composed fields before Hydra constructs the parameters and passes them to the settings constructor. Validation in a custom constructor or `__post_init__` runs at instantiation. The registry checks the signature earlier, when registering an option or building a run.
+
+Passing a class to `build_run_config` or the `settings` group lets Hydra supply missing inputs such as `settings.gain=3`. Passing an instance preserves its current constructor inputs. Suppose `__post_init__` sets `stop_time = 2 * parameters.speed` only when `stop_time is None`. An instance created with speed 1 already holds 2. Overriding speed to 5 leaves that 2 in place. Pass the class with `stop_time=None` as its default to get 10, or recompute the value unconditionally if it should always follow speed.
+
+Only constructor fields can be configured. The constructor must accept them as keyword arguments without extra required inputs such as a mandatory `InitVar`. Both settings and parameter subclasses must keep all inherited constructor fields. Changing a base constructor field such as `RunSettings.stop_time` to `init=False` fails at registration because Hydra would still pass that argument.
+
+The registry checks typed slots against the registered values, so later edits to the original parameter instance have no effect on that check.
 
 ## Slots
 

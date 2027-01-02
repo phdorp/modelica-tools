@@ -16,9 +16,10 @@ from omegaconf import DictConfig
 
 import mtools.internal.hydra_state as hydra_state
 import mtools.session_config as session_config
+from mtools.internal.parameter_nodes import (ParameterNodes, dataclass_value,
+                                             schema_source)
 from mtools.internal.typed_slot_parameters import (GroupSelection,
                                                    check_receiving_field,
-                                                   dataclass_value,
                                                    group_selections)
 
 if TYPE_CHECKING:
@@ -181,6 +182,7 @@ class HydraZenRegistry:
         # Map from slot group to its options by name, every option a ``SlotOption``.
         self._slot_options: dict[str, dict[str, SlotOption[Any]]] = {}
         self._typed_slots: dict[str, SlotRef[Any]] = {}
+        self._parameters = ParameterNodes()
         # Map from normalized package path -> option name -> registered config, so
         # the slot parameter check can inspect the options of ``settings`` groups.
         self._group_configs: dict[str, dict[str, Any]] = {}
@@ -299,7 +301,9 @@ class HydraZenRegistry:
                 corresponding to a previously-registered group.
             name: Name of the option to register within the group.
             config: Config object or factory to register in the group's
-                ``ZenStore``.
+                ``ZenStore``. For nested parameter groups, supply an instance
+                of an importable dataclass. Composed parameter nodes expose
+                ``_target_`` and their constructor arguments.
             default: Adds option to the hydra default list.
 
         Raises:
@@ -324,7 +328,21 @@ class HydraZenRegistry:
             group_store = self._store(group=canonical_group, package=normalized_path)
             self._group_stores[normalized_path] = group_store
 
-        group_store(config, name=name)
+        stored = config
+        if normalized_path == "settings":
+            stored = self._parameters.settings(config)
+        elif normalized_path == "settings.parameters" or normalized_path.startswith("settings.parameters."):
+            stored = self._parameters.option(config)
+        if isinstance(stored, type) and stored is not config:
+            # The adapted target is already a schema. Letting ZenStore rebuild
+            # it can lose keyword-only fields and replace the caller's target.
+            group_store(stored, name=name, to_config=lambda node: node)
+        else:
+            group_store(stored, name=name)
+        # Typed slots require instances. Validate the same snapshot Hydra
+        # receives, retaining a class input so the check can reject it.
+        if not isinstance(config, type):
+            config = stored
         self._group_configs.setdefault(normalized_path, {})[name] = config
 
         if default:
@@ -468,6 +486,10 @@ class HydraZenRegistry:
                     f"got {parameters!r}"
                 )
 
+            # Prepare every payload before publishing any entry so a caller
+            # can correct a failed conversion and retry this registration.
+            slot_options[option_name] = SlotOption(option.class_name, self._parameters.convert(parameters))
+
         group_store = self._store(group=group, package="build.class_choices")
         parameter_store = self._store(group=group, package="_global_", to_config=lambda node: node)
         for option_name, option in slot_options.items():
@@ -589,10 +611,11 @@ class HydraZenRegistry:
             options = selection.options(self._group_configs.get(package, {}))
             for name, config in options.items():
                 label = f"{source}, {group} option {name!r}"
-                if path == package and type(config) is not expected:
+                actual = schema_source(type(config))
+                if path == package and actual is not expected:
                     raise ValueError(
                         f"{label}: {path} requires an exact {expected.__qualname__} default, "
-                        f"got {type(config).__qualname__}"
+                        f"got {actual.__qualname__}"
                     )
                 if path.startswith(package + "."):
                     rest = path[len(package) + 1:].split(".")
@@ -716,7 +739,7 @@ class HydraZenRegistry:
         run_config = hydra_zen.make_config(
             bases=(base,),
             build=build,
-            settings=settings,
+            settings=self._parameters.settings(settings),
             hydra_defaults=default,
         )
 
