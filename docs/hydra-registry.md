@@ -114,6 +114,54 @@ To run an FMU instead of a native build, pass `fmu=FmuExport()` to `create_run`,
 
 Group options are shared by every run config in the registry.
 
+### Choosing between parameter subclasses
+
+When only the parameters vary, use one settings class and declare `parameters` with the common base of the options. Here the group selects speed control by default. A run can select torque control instead.
+
+```python
+from dataclasses import dataclass
+from pathlib import Path
+
+from hydra_zen import MISSING, ZenStore
+
+from mtools.hydra_registry import HydraZenRegistry
+from mtools.session_config import RunSettings
+
+
+@dataclass
+class VehicleParameters:
+    pass
+
+
+@dataclass
+class SpeedParameters(VehicleParameters):
+    target_speed: float = 20.0
+
+
+@dataclass
+class TorqueParameters(VehicleParameters):
+    target_torque: float = 150.0
+
+
+@dataclass
+class VehicleSettings(RunSettings):
+    parameters: VehicleParameters = MISSING
+
+
+registry = HydraZenRegistry(store=ZenStore())
+registry.register_group_options(
+    "settings/parameters",
+    {"speed": SpeedParameters(), "torque": TorqueParameters()},
+    default="speed",
+)
+registry.create_run(
+    model_name="M", model_path=Path("M.mo"), settings=VehicleSettings(), name="vehicle"
+)
+cfg = registry.compose("vehicle", overrides=["settings/parameters=torque"])
+```
+
+`MISSING` leaves the choice to the group while the annotation still requires a `VehicleParameters` instance. Setting the field itself to a `SpeedParameters` instance would prevent OmegaConf from merging its sibling `TorqueParameters`. For [typed slots](#slots), the receiving field must also default to an instance of the exact base type.
+
 ### Nested parameter options
 
 A nested group can fill a dataclass field with a factory default or a field declared with `MISSING`. For example, given `Outer.inner: Inner = field(default_factory=Inner)` and `Inner.x` defaulting to `1.0`:
@@ -138,7 +186,7 @@ If a hand-written `hydra_zen.make_config` embeds `RunSettings(parameters=Outer()
 
 ### Migrating settings and parameter configs
 
-Plain `RunSettings` stays a structured config. Every registry-managed subclass now has a `_target_` entry in `cfg.settings`, even if it just adds a field. Generated parameter blocks also contain `_target_`, so even an empty parameter block is truthy. Update serialized snapshots and whole-mapping comparisons. To check for parameter fields, use `if set(block) - {"_target_"}:`. Individual inputs such as `cfg.settings.stop_time` remain accessible. Widening a subclass’s `parameters` annotation to `Any` still requires a compatible replacement for an existing parameter block.
+Plain `RunSettings` stays a structured config. Every registry-managed subclass now has a `_target_` entry in `cfg.settings`, even if it just adds a field. Generated parameter blocks also contain `_target_`, so even an empty parameter block is truthy. Update serialized snapshots and whole-mapping comparisons. To check for parameter fields, use `if set(block) - {"_target_"}:`. Individual inputs such as `cfg.settings.stop_time` remain accessible.
 
 Read computed values from the instantiated object, for example `settings = hydra_zen.instantiate(cfg.settings, _convert_="object")`. When running a simulation, mtools validates the composed fields before Hydra constructs the parameters and passes them to the settings constructor. Validation in a custom constructor or `__post_init__` runs at instantiation. The registry checks the signature earlier, when registering an option or building a run.
 
