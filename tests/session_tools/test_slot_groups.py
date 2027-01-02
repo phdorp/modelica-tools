@@ -100,11 +100,12 @@ def test_a_path_with_two_slot_groups_gets_the_plain_hint() -> None:
     assert exc.value.diagnostics.endswith("remove 'c.filter' from build.class_choices")
 
 
-def test_the_hint_map_finds_the_path_of_a_parameter_option() -> None:
-    @dataclasses.dataclass
-    class Params:
-        c: TwoParams = dataclasses.field(default_factory=TwoParams)
+@dataclasses.dataclass
+class Params:
+    c: TwoParams = dataclasses.field(default_factory=TwoParams)
 
+
+def test_the_hint_map_finds_the_path_of_a_parameter_option() -> None:
     registry = HydraZenRegistry(store=hydra_zen.ZenStore())
     registry.register_group_options("settings/parameters", {"default": Params()}, default="default")
     registry.register_slot(

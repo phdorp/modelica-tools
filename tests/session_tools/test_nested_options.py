@@ -1189,3 +1189,87 @@ class PositionalSettings(RunSettings):
 def test_settings_constructor_must_accept_field_keywords(registry):
     with pytest.raises(ValueError, match="PositionalSettings.*parameters"):
         registry.register_group_option("settings", "positional", PositionalSettings(DerivedOuter()))
+
+
+@pytest.mark.parametrize("as_instance", [False, True], ids=["type", "instance"])
+@pytest.mark.parametrize("group", ["settings/parameters", "settings/parameters/inner"])
+def test_parameter_option_rejects_function_local_dataclasses(registry, group, as_instance):
+    @dataclasses.dataclass
+    class LocalInner(Inner):
+        y: float = 2.0
+
+    with pytest.raises(ValueError, match="LocalInner.*module scope"):
+        registry.register_group_option(group, "local", LocalInner() if as_instance else LocalInner)
+
+
+@pytest.mark.parametrize("source", ["inline", "group"])
+@pytest.mark.parametrize("as_instance", [False, True], ids=["type", "instance"])
+def test_settings_reject_function_local_subclasses(registry, source, as_instance):
+    @dataclasses.dataclass
+    class LocalSettings(RunSettings):
+        def __post_init__(self) -> None:
+            self.stop_time = 3.0
+
+    settings = LocalSettings(parameters=Inner()) if as_instance else LocalSettings
+    with pytest.raises(ValueError, match="LocalSettings.*module scope"):
+        _register_settings(registry, source, settings)
+
+
+def test_reused_settings_class_must_still_resolve_to_the_same_class(registry, monkeypatch):
+    original = FactoryCheckedSettings
+    registry.register_group_option("settings", "original", original)
+    monkeypatch.setitem(globals(), "FactoryCheckedSettings", RunSettings)
+
+    with pytest.raises(ValueError, match="FactoryCheckedSettings.*module scope"):
+        registry.register_group_option("settings", "stale", original)
+
+
+def test_inline_parameters_reject_a_nested_function_local_instance(registry):
+    @dataclasses.dataclass
+    class LocalInner(Inner):
+        pass
+
+    settings = RunSettings(parameters=Outer(inner=LocalInner()))
+    with pytest.raises(ValueError, match="LocalInner.*module scope"):
+        registry.create_run(model_name="M", model_path=Path("M.mo"), settings=settings)
+
+
+@pytest.mark.parametrize("parameters", [
+    hydra_zen.make_config(x=1.0),
+    hydra_zen.make_config(x=1.0, hydra_convert="object", hydra_recursive=True),
+    hydra_zen.builds(dict, x=1.0),
+])
+def test_generated_configs_remain_usable_as_settings_and_parameters(registry, parameters):
+    registry.register_group_option("settings/parameters", "generated", parameters, default=True)
+    _register_settings(registry, "inline", hydra_zen.make_config(bases=(RunSettings,), parameters=MISSING))
+
+    cfg = registry.compose("checked", overrides=["settings.parameters.x=3"])
+    assert hydra_zen.instantiate(cfg.settings).parameters["x"] == 3.0
+
+
+def test_anonymous_dataclass_with_derived_values_cannot_pass_as_a_hydra_schema(registry):
+    dynamic = dataclasses.make_dataclass("DynamicDrive", [], bases=(Derived,))
+
+    with pytest.raises(ValueError, match="DynamicDrive.*module scope"):
+        registry.register_group_option("settings/parameters", "dynamic", dynamic(x=2.0))
+
+
+@pytest.mark.parametrize("as_instance", [False, True], ids=["type", "instance"])
+def test_plain_schema_cannot_hide_a_function_local_parameter(registry, as_instance):
+    @dataclasses.dataclass
+    class LocalDerived(Derived):
+        pass
+
+    schema = hydra_zen.make_config(inner=LocalDerived())
+    with pytest.raises(ValueError, match="LocalDerived.*module scope"):
+        registry.register_group_option("settings/parameters", "wrapped", schema() if as_instance else schema)
+
+
+def test_generated_settings_keep_hydra_conversion_flags_through_instantiation(registry):
+    settings = hydra_zen.make_config(
+        bases=(RunSettings,), parameters={"x": 1}, hydra_convert="object", hydra_recursive=True,
+    )
+    _register_settings(registry, "inline", settings)
+
+    cfg = registry.compose("checked", overrides=["settings.parameters.x=3"])
+    assert hydra_zen.instantiate(cfg.settings).parameters["x"] == 3

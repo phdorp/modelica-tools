@@ -179,6 +179,10 @@ The registry shares one [target config type per importable parameter dataclass](
 
 If you register `hydra_zen.builds(Outer, inner=MISSING, populate_full_signature=True)`, the registry adapts the typed missing field so the nested option can fill it. With `inner=Inner()`, the field already has an independently generated config type. Hydra can reject `Inner(x=2.0)` even though both values are instances of `Inner`. Register `Outer()` directly to keep the default and allow the override. Frozen `builds` schemas remain read-only. The registry leaves their missing fields untouched.
 
+Move parameter dataclasses and `RunSettings` subclasses defined inside functions or tests to module scope. You can still create instances locally. The class's qualified name must resolve to the original class, including for nested parameters. Otherwise the registry raises `ValueError` when you register a group option or slot payload, or build a run with inline settings. Explicit Hydra targets keep their existing behavior. When you register a plain `hydra_zen.make_config` class as a parameter option, the registry takes a snapshot of its defaults and checks nested values at registration.
+
+Use a named `@dataclass` for parameter objects. On Python 3.11, `dataclasses.make_dataclass` can create anonymous classes in the same `types` module as Hydra schemas. The registry treats these classes as plain schemas unless they have a post-init hook or non-Hydra `init=False` fields. In those cases it requires an importable class.
+
 If a hand-written `hydra_zen.make_config` embeds `RunSettings(parameters=Outer())`, Hydra can reject the nested option during composition. Let the registry supply the parameter types in one of two ways.
 
 - To keep inline parameters, pass the same settings to `registry.build_run_config` and select the nested option with `selections` as above.

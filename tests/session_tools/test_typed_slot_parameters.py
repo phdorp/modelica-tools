@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, field, make_dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -53,6 +53,26 @@ class Wrapper(UnitParameters):
 @dataclass
 class UntypedWrapper:
     vehicle: Any = field(default_factory=VehicleParameters)
+
+
+@dataclass
+class AnnotatedAsSubclass:
+    vehicle: LagParameters = field(default_factory=LagParameters)
+
+
+@dataclass
+class SubclassFactory:
+    vehicle: VehicleParameters = field(default_factory=LagParameters)
+
+
+@dataclass
+class NoneDefault:
+    vehicle: VehicleParameters = cast(Any, None)
+
+
+@dataclass
+class MissingDefault:
+    vehicle: VehicleParameters = MISSING
 
 
 @dataclass
@@ -201,10 +221,10 @@ def test_slot_payload_keeps_numeric_union_checks_during_composition(key: str) ->
 @pytest.mark.parametrize("parameters", [
     UnrelatedParameters(),
     UntypedWrapper(),
-    make_dataclass("AnnotatedAsSubclass", [("vehicle", LagParameters, field(default_factory=LagParameters))])(),
-    make_dataclass("SubclassFactory", [("vehicle", VehicleParameters, field(default_factory=LagParameters))])(),
-    make_dataclass("NoneDefault", [("vehicle", VehicleParameters, field(default=None))])(),
-    make_dataclass("MissingDefault", [("vehicle", VehicleParameters, field(default=MISSING))])(),
+    AnnotatedAsSubclass(),
+    SubclassFactory(),
+    NoneDefault(),
+    MissingDefault(),
     Wrapper(LagParameters()),
 ])
 def test_receiving_field_requires_exact_annotation_and_default(entry: str, parameters: Any) -> None:
@@ -500,3 +520,16 @@ def test_class_as_a_default_cannot_supply_a_slot_receiver(parent: bool) -> None:
 
     with pytest.raises(ValueError, match=r"settings\.parameters\..*vehicle.*VehicleParameters"):
         registry.add_to_hydra_store()
+
+
+def test_slot_payload_rejects_a_function_local_subclass_before_storing_options() -> None:
+    @dataclass
+    class LocalVehicle(VehicleParameters):
+        pass
+
+    registry = HydraZenRegistry(ZenStore())
+    ref = SlotRef("vehicle", VehicleParameters)
+    with pytest.raises(ValueError, match="LocalVehicle.*module scope"):
+        registry.register_slot(ref, {"local": SlotOption("Lib.Local", LocalVehicle())})
+
+    registry.register_slot(ref, {"lag": SlotOption("Lib.Lag", LagParameters())})
